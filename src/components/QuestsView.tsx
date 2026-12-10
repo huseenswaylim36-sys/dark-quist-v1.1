@@ -1,0 +1,656 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  KeyRound,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
+import {
+  formatDuration,
+  getQuestProgressPercent,
+  getQuestTypeLabel,
+  validateDiscordTokenFormat,
+} from '../lib/questEngine';
+import type {
+  ManagedAccountSummary,
+  PresenceConfig,
+  QuestStatus,
+} from '../lib/types';
+
+interface QuestsViewProps {
+  accounts: ManagedAccountSummary[];
+  selectedAccount: ManagedAccountSummary | null;
+  presence: PresenceConfig;
+  safeQuestMode: boolean;
+  onAddAccount: (token: string) => Promise<void>;
+  onSelectAccount: (accountId: string) => Promise<void>;
+  onRefreshQuests: (accountId: string) => Promise<void>;
+  onToggleSafeMode: (safe: boolean) => Promise<void>;
+  onToggleQuest: (questId: string) => void;
+  onGoPresence: () => void;
+}
+
+type FilterTab = 'all' | 'incomplete' | QuestStatus;
+
+export const QuestsView: React.FC<QuestsViewProps> = ({
+  accounts,
+  selectedAccount,
+  presence,
+  safeQuestMode,
+  onAddAccount,
+  onSelectAccount,
+  onRefreshQuests,
+  onToggleSafeMode,
+  onToggleQuest,
+  onGoPresence,
+}) => {
+  const [tokenInput, setTokenInput] = useState('');
+  const [showAddAccountBox, setShowAddAccountBox] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [filter, setFilter] = useState<FilterTab>('all');
+  const [query, setQuery] = useState('');
+
+  const quests = selectedAccount?.quests ?? [];
+
+  const counts = useMemo(() => {
+    let available = 0;
+    let running = 0;
+    let completed = 0;
+    for (const q of quests) {
+      if (q.status === 'available') available += 1;
+      else if (q.status === 'running') running += 1;
+      else completed += 1;
+    }
+    return {
+      available,
+      running,
+      incomplete: available + running,
+      completed,
+      total: quests.length,
+    };
+  }, [quests]);
+
+  const filteredQuests = useMemo(() => {
+    const qLower = query.trim().toLowerCase();
+    return quests.filter((quest) => {
+      if (filter === 'incomplete' && quest.status === 'completed') return false;
+      if (
+        filter !== 'all' &&
+        filter !== 'incomplete' &&
+        quest.status !== filter
+      ) {
+        return false;
+      }
+      if (!qLower) return true;
+      return (
+        quest.title.toLowerCase().includes(qLower) ||
+        quest.gameTitle.toLowerCase().includes(qLower) ||
+        quest.rewardName.toLowerCase().includes(qLower)
+      );
+    });
+  }, [quests, filter, query]);
+
+  const handleConnectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setConnectError(null);
+    const check = validateDiscordTokenFormat(tokenInput, 'user');
+    if (!check.valid) {
+      setConnectError(check.reason ?? 'صيغة التوكن غير صالحة.');
+      return;
+    }
+    setConnecting(true);
+    try {
+      await onAddAccount(tokenInput.trim());
+      setTokenInput('');
+      setShowAddAccountBox(false);
+    } catch (err) {
+      setConnectError(
+        err instanceof Error ? err.message : 'تعذر ربط حساب ديسكورد.'
+      );
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!selectedAccount) return;
+    setRefreshing(true);
+    try {
+      await onRefreshQuests(selectedAccount.id);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const activePresenceList = presence.active
+    ? presence.activities.filter((a) => a.enabled && a.name.trim())
+    : [];
+
+  // Unconnected Screen: Direct Real Discord Account Connection
+  if (!selectedAccount) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-6">
+        <section className="rounded-xl bg-[#121722] border border-white/8 p-6 sm:p-8 space-y-6">
+          <div className="flex items-start gap-4">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#5865F2]/20 border border-[#5865F2]/40 text-[#818CF8] shrink-0">
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">
+                اربط حسابك في ديسكورد لعرض مهامك الحقيقية
+              </h2>
+              <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">
+                بمجرد إضافة حسابك (أو عدة حسابات معاً)، يجلب الخادم المهام الحقيقية (المنجزة وغير المنجزة) مباشرة من ديسكورد وينجزها بتوقيت آمن لمنع حظر الكويستات.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleConnectSubmit} className="space-y-4">
+            <div>
+              <label
+                htmlFor="direct-user-token"
+                className="block text-xs font-medium text-slate-300 mb-2"
+              >
+                توكن حساب ديسكورد (Discord Account Token)
+              </label>
+              <input
+                id="direct-user-token"
+                type="password"
+                autoComplete="off"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                placeholder="الصق توكن حساب ديسكورد هنا..."
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/12 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              />
+            </div>
+
+            {connectError && (
+              <p role="alert" className="text-xs font-medium text-red-400">
+                {connectError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>التوكن يُحفظ في ذاكرة الجلسة المؤقتة فقط مع حماية ضد حظر الكويستات.</span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={connecting}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#5865F2] px-6 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                {connecting ? 'جاري التحقق وجلب المهام...' : 'ربط الحساب وجلب المهام الحقيقية'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-3">
+          <h3 className="font-display text-sm font-bold text-white">
+            المزايا المدمجة لحساباتك
+          </h3>
+          <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pr-5">
+            <li>إضافة عدة حسابات ديسكورد في نفس الوقت والتبديل بينها أو تشغيلها معاً.</li>
+            <li>جلب المهام الحقيقية عبر بوابة ديسكورد الحديثة وإنجازها بوضع الأمان المتسلسل (Anti-Ban).</li>
+            <li>تفعيل وحفظ أي حالة نشاط: لعب لعبة، استماع لأغنية، مشاهدة، بث مباشر، أو منافسة (Competing).</li>
+            <li>تثبيت الرومات الصوتية وحفظ الجلسة بحيث تبقى فعالة ومُظهرة حتى بعد تحديث الصفحة.</li>
+          </ul>
+        </section>
+      </div>
+    );
+  }
+
+  const filterButtons: Array<{ id: FilterTab; label: string; count: number }> = [
+    { id: 'all', label: 'الكل', count: counts.total },
+    { id: 'incomplete', label: 'غير المنجزة', count: counts.incomplete },
+    { id: 'running', label: 'قيد الإنجاز', count: counts.running },
+    { id: 'completed', label: 'المنجزة', count: counts.completed },
+  ];
+
+  return (
+    <div className="space-y-7">
+      {/* Multi-Account Switcher & Quick Add */}
+      <section className="rounded-xl bg-[#121722] border border-white/8 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 ml-1">
+              <Users className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+              الحسابات المربوطة ({accounts.length}):
+            </span>
+            {accounts.map((acc) => {
+              const active = acc.id === selectedAccount.id;
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  onClick={() => void onSelectAccount(acc.id)}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#5865F2]/20 border-[#5865F2]/60 text-white'
+                      : 'bg-[#0B0E14] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      acc.gatewayStatus === 'ready'
+                        ? 'bg-emerald-400'
+                        : acc.gatewayStatus === 'connecting'
+                          ? 'bg-amber-400'
+                          : 'bg-slate-500'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{acc.globalName || acc.username}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAddAccountBox((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            إضافة حساب آخر
+          </button>
+        </div>
+
+        {showAddAccountBox && (
+          <form
+            onSubmit={handleConnectSubmit}
+            className="pt-3 border-t border-white/8 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
+          >
+            <input
+              type="password"
+              autoComplete="off"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="الصق توكن الحساب الإضافي هنا..."
+              className="flex-1 rounded-lg bg-[#0B0E14] border border-white/12 px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={connecting}
+              className="rounded-lg bg-[#5865F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {connecting ? 'جاري الإضافة...' : 'ربط الحساب الآن'}
+            </button>
+            {connectError && (
+              <p role="alert" className="text-xs text-red-400 sm:mr-2">
+                {connectError}
+              </p>
+            )}
+          </form>
+        )}
+      </section>
+
+      {/* 4-Column KPI Strip */}
+      <section aria-label="ملخص المهام الحقيقية" className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="rounded-xl bg-[#121722] border border-white/8 p-5">
+          <p className="text-xs text-slate-400">مهام غير منجزة</p>
+          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
+            {counts.incomplete}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">على حساب {selectedAccount.username}</p>
+        </div>
+
+        <div className="rounded-xl bg-[#121722] border border-white/8 p-5">
+          <p className="text-xs text-slate-400">قيد الإنجاز الآن</p>
+          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-[#818CF8]">
+            {counts.running}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            {safeQuestMode ? 'طابور آمن متسلسل' : 'تشغيل مباشر'}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-[#121722] border border-white/8 p-5">
+          <p className="text-xs text-slate-400">مهام منجزة</p>
+          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-emerald-400">
+            {counts.completed}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">مكتملة على حسابك</p>
+        </div>
+
+        <div className="rounded-xl bg-[#121722] border border-white/8 p-5 flex flex-col justify-between">
+          <div>
+            <p className="text-xs text-slate-400">الحالات المخصصة النشطة</p>
+            <p className="mt-2 text-sm font-semibold text-white truncate">
+              {activePresenceList.length > 0
+                ? `${activePresenceList.length} حالات مفعّلة معاً`
+                : selectedAccount.gatewayStatus === 'ready'
+                  ? 'جاهز للتخصيص'
+                  : 'جاري المزامنة'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGoPresence}
+            className="mt-1 text-right text-xs text-[#818CF8] hover:underline truncate"
+          >
+            {activePresenceList.length > 0
+              ? activePresenceList.map((a) => a.name).join(' + ')
+              : 'فتح استوديو الحالة والنشاط ←'}
+          </button>
+        </div>
+      </section>
+
+      {/* Filter & Safe Anti-Ban Toolbar */}
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-white/8 pb-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            role="tablist"
+            aria-label="تصفية مهام الحساب"
+            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#121722] border border-white/8"
+          >
+            {filterButtons.map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2] ${
+                    active
+                      ? 'bg-[#5865F2] text-white'
+                      : 'text-slate-300 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+              aria-hidden="true"
+            />
+            <label htmlFor="quest-search" className="sr-only">
+              بحث في مهام الحساب
+            </label>
+            <input
+              id="quest-search"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ابحث في مهامك..."
+              className="w-52 rounded-lg bg-[#121722] border border-white/8 py-2 pr-9 pl-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {(selectedAccount.expiredHiddenCount ?? 0) > 0 && (
+            <span className="text-xs text-slate-400 whitespace-nowrap">
+              تم إخفاء {selectedAccount.expiredHiddenCount} مهمة منتهية
+            </span>
+          )}
+          <label className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 cursor-pointer whitespace-nowrap shrink-0">
+            <input
+              type="checkbox"
+              checked={safeQuestMode}
+              onChange={(e) => void onToggleSafeMode(e.target.checked)}
+              className="h-3.5 w-3.5 accent-emerald-400"
+            />
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>حماية الحساب ومنع الليميت (Anti-Ban)</span>
+          </label>
+
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-4 py-2 text-xs font-medium text-slate-200 hover:bg-white/5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {refreshing ? 'جاري التحديث...' : 'تحديث المهام من ديسكورد'}
+          </button>
+        </div>
+      </section>
+
+      {selectedAccount.rateLimitedUntil && (
+        <div
+          role="status"
+          className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 flex items-center gap-2.5 text-xs text-amber-200"
+        >
+          <ShieldCheck className="h-4 w-4 text-amber-400 shrink-0" aria-hidden="true" />
+          <span>
+            حماية الحساب نشطة: تم إبطاء الطلبات مؤقتاً لحماية حسابك من أي تايم أوت أو ليميت من ديسكورد.
+          </span>
+        </div>
+      )}
+
+      {/* Diagnostic Alert if Discord rejected or returned an error for Quests */}
+      {selectedAccount.lastQuestsError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-amber-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-white">تعذر جلب المهام من ديسكورد لهذا الحساب:</p>
+              <p className="mt-0.5 text-amber-200/90">{selectedAccount.lastQuestsError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            className="rounded-lg bg-amber-500/20 px-3.5 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/30 whitespace-nowrap shrink-0"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {/* Real Quests Grid */}
+      {filteredQuests.length === 0 ? (
+        <div className="rounded-xl bg-[#121722] border border-white/8 p-8 text-center space-y-2">
+          <p className="text-sm font-medium text-slate-200">
+            {quests.length === 0
+              ? 'لا توجد مهام (Quests) ظاهرة على هذا الحساب حالياً.'
+              : 'لا توجد مهام مطابقة للتصفية الحالية.'}
+          </p>
+          <p className="text-xs text-slate-400">
+            {quests.length === 0
+              ? 'اضغط «تحديث المهام من ديسكورد» للتأكد من مزامنة جميع المهام الحقيقية لحسابك.'
+              : 'جرّب اختيار تبويب آخر لعرض باقي المهام.'}
+          </p>
+        </div>
+      ) : (
+        <section
+          aria-label="مهام حساب ديسكورد"
+          className="grid grid-cols-1 md:grid-cols-2 gap-5"
+        >
+          {filteredQuests.map((quest) => {
+            const percent = getQuestProgressPercent(quest);
+            const remaining = Math.max(0, quest.targetSeconds - quest.progressSeconds);
+            const isCompleted = quest.status === 'completed';
+            const isRunning = quest.status === 'running';
+
+            return (
+              <article
+                key={quest.id}
+                data-testid={`quest-card-${quest.id}`}
+                className="rounded-xl bg-[#121722] border border-white/8 overflow-hidden flex flex-col justify-between transition-colors hover:border-white/15"
+              >
+                <div>
+                  <div className="relative h-44 w-full bg-[#1A202E] overflow-hidden">
+                    <img
+                      src={quest.coverImage}
+                      alt={quest.gameTitle}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackStep === '2') return;
+                        if (!img.dataset.fallbackStep && img.src.endsWith('.jpg')) {
+                          img.dataset.fallbackStep = '1';
+                          img.src = img.src.replace(/\.jpg$/, '.png');
+                          return;
+                        }
+                        img.dataset.fallbackStep = '2';
+                        img.src =
+                          quest.gameTileUrl && quest.gameTileUrl !== img.src
+                            ? quest.gameTileUrl
+                            : '/src/assets/images/quest_tactical_arena_1796928690834.jpg';
+                      }}
+                      className="h-full w-full object-cover"
+                    />
+                    <div
+                      className="absolute inset-0 bg-gradient-to-t from-[#121722] via-[#121722]/45 to-transparent"
+                      aria-hidden="true"
+                    />
+                    <div className="absolute bottom-3 right-4 left-4 flex items-end justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {quest.gameTileUrl && (
+                          <img
+                            src={quest.gameTileUrl}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                            className="h-10 w-10 rounded-lg object-cover border border-white/20 bg-[#0B0E14] shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs text-slate-300 truncate">{quest.gameTitle}</p>
+                          <h3 className="font-display text-base font-bold text-white truncate">
+                            {quest.title}
+                          </h3>
+                        </div>
+                      </div>
+                      <span
+                        className={`text-xs font-medium whitespace-nowrap shrink-0 ${
+                          isCompleted
+                            ? 'text-emerald-400'
+                            : isRunning
+                              ? 'text-[#818CF8]'
+                              : 'text-amber-300'
+                        }`}
+                      >
+                        {isCompleted
+                          ? 'منجزة'
+                          : isRunning
+                            ? 'قيد الإنجاز'
+                            : 'غير منجزة'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-5 space-y-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                      <span>{getQuestTypeLabel(quest.type)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>المكافأة: {quest.rewardName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular">ينتهي {quest.expiresAt}</span>
+                    </div>
+
+                    {quest.lastError && (
+                      <p className="text-xs text-amber-400">{quest.lastError}</p>
+                    )}
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300 font-mono-tabular">
+                          {formatDuration(quest.progressSeconds)} /{' '}
+                          {formatDuration(quest.targetSeconds)}
+                        </span>
+                        <span className="text-slate-400 font-mono-tabular">
+                          {isCompleted
+                            ? '100%'
+                            : `${percent}% · متبقي ${formatDuration(remaining)}`}
+                        </span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-valuenow={percent}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`تقدم ${quest.title}`}
+                        className="h-2 w-full rounded-full bg-white/8 overflow-hidden"
+                      >
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            isCompleted
+                              ? 'bg-emerald-500'
+                              : isRunning
+                                ? 'bg-[#5865F2]'
+                                : 'bg-slate-500'
+                          }`}
+                          style={{ width: `${percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-5 py-3.5 border-t border-white/8 flex items-center justify-between gap-3">
+                  <span className="text-xs text-slate-400 truncate">
+                    {isCompleted
+                      ? 'تم استيفاء المطلوب على حسابك'
+                      : isRunning
+                        ? 'يرسل نبضات طبيعية آمنة إلى ديسكورد'
+                        : quest.enrolled
+                          ? 'مسجّل وجاهز للتشغيل'
+                          : 'سيتم التسجيل والإنجاز تلقائياً'}
+                  </span>
+
+                  {isCompleted ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 whitespace-nowrap shrink-0">
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      مكتملة
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onToggleQuest(quest.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2] ${
+                        isRunning
+                          ? 'bg-white/10 text-white hover:bg-white/15'
+                          : 'bg-[#5865F2] text-white hover:bg-[#4752C4]'
+                      }`}
+                    >
+                      {isRunning ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                          إيقاف مؤقت
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                          تشغيل الإنجاز
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+    </div>
+  );
+};

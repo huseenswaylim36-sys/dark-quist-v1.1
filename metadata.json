@@ -1,0 +1,6 @@
+{
+  "name": "نُجُز — مركز أتمتة مهام ديسكورد والبث الصوتي",
+  "description": "لوحة تحكم ذكية لإنجاز مهام ديسكورد تلقائياً، التواجد الدائم في الرومات الصوتية، وتطوير شارة الستريمنغ مع بوت مراقب.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

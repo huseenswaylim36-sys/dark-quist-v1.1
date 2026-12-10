@@ -1,0 +1,1017 @@
+import type {
+  ActivityItem,
+  ActivityType,
+  AppEngineState,
+  DetectableGame,
+  DiscordAchievementCatalogItem,
+  DiscordBadgeInfo,
+  DiscordQuest,
+  PresenceConfig,
+  QuestType,
+  VoiceAnchorConfig,
+  VoiceSessionState,
+} from './types';
+
+export const FALLBACK_DISCORD_RPC_APP_IDS = [
+  '363445589247131648',
+  '700136079562375258',
+  '1124381762939273236',
+  '356875221078245376',
+  '432980957394370572',
+] as const;
+
+export const STREAMING_BADGE_TIERS = [
+  { tier: 1, nameAr: 'بداية البث', hoursRequired: 5 },
+  { tier: 2, nameAr: 'بثّاث نشط', hoursRequired: 20 },
+  { tier: 3, nameAr: 'صانع محتوى متقدّم', hoursRequired: 50 },
+  { tier: 4, nameAr: 'شارة الستريمنغ الذهبية', hoursRequired: 100 },
+] as const;
+
+export const ACTIVITY_TYPE_OPTIONS: Array<{
+  type: ActivityType;
+  labelAr: string;
+  placeholderName: string;
+  placeholderDetails: string;
+}> = [
+  {
+    type: 0,
+    labelAr: 'يلعب لعبة (Playing)',
+    placeholderName: 'مثال: VALORANT أو GTA V',
+    placeholderDetails: 'مثال: Ranked Match (اختياري)',
+  },
+  {
+    type: 2,
+    labelAr: 'يستمع إلى أغنية (Listening)',
+    placeholderName: 'مثال: Spotify أو اسم الأغنية',
+    placeholderDetails: 'مثال: اسم الفنان أو الألبوم (اختياري)',
+  },
+  {
+    type: 3,
+    labelAr: 'يشاهد (Watching)',
+    placeholderName: 'مثال: Netflix أو YouTube أو اسم الفيلم',
+    placeholderDetails: 'مثال: الحلقة الأولى (اختياري)',
+  },
+  {
+    type: 1,
+    labelAr: 'يبث مباشر (Streaming)',
+    placeholderName: 'مثال: بث مباشر للألعاب',
+    placeholderDetails: 'مثال: تعالوا الدردشة (اختياري)',
+  },
+  {
+    type: 5,
+    labelAr: 'ينافس في (Competing)',
+    placeholderName: 'مثال: بطولة الأبطال',
+    placeholderDetails: 'مثال: الجولة النهائية (اختياري)',
+  },
+];
+
+export function getActivityTypeLabel(type: ActivityType): string {
+  return (
+    ACTIVITY_TYPE_OPTIONS.find((item) => item.type === type)?.labelAr ??
+    'يلعب لعبة (Playing)'
+  );
+}
+
+export function validateSnowflake(id: string): boolean {
+  return /^\d{17,20}$/.test(id.trim());
+}
+
+export function validateDiscordTokenFormat(
+  token: string,
+  kind: 'bot' | 'user'
+): { valid: boolean; reason?: string } {
+  const trimmed = token.trim().replace(/^"(.*)"$/, '$1');
+  if (!trimmed) {
+    return {
+      valid: false,
+      reason:
+        kind === 'bot'
+          ? 'الرجاء إدخال توكن البوت أولاً.'
+          : 'الرجاء إدخال توكن حساب ديسكورد أولاً.',
+    };
+  }
+  if (/\s/.test(trimmed)) {
+    return {
+      valid: false,
+      reason: 'التوكن يجب ألا يحتوي على مسافات أو أسطر إضافية.',
+    };
+  }
+  const parts = trimmed.split('.');
+  if (parts.length !== 3 || parts.some((segment) => segment.length < 4)) {
+    return {
+      valid: false,
+      reason: 'صيغة التوكن غير صحيحة (يجب أن تتكون من ثلاثة أجزاء مفصولة بنقطة).',
+    };
+  }
+  return { valid: true };
+}
+
+export function formatDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hours > 0) {
+    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  }
+  return `${pad(minutes)}:${pad(seconds)}`;
+}
+
+export function getQuestTypeLabel(type: QuestType): string {
+  switch (type) {
+    case 'PLAY_ON_DESKTOP':
+      return 'لعب على الكمبيوتر';
+    case 'WATCH_VIDEO':
+      return 'مشاهدة فيديو';
+    case 'WATCH_VIDEO_ON_MOBILE':
+      return 'مشاهدة فيديو (جوال)';
+    case 'STREAM_ON_DESKTOP':
+      return 'بث في روم صوتي';
+    case 'PLAY_ACTIVITY':
+      return 'نشاط ديسكورد';
+    case 'ACHIEVEMENT_IN_ACTIVITY':
+      return 'إنجاز داخل النشاط';
+    case 'ACHIEVEMENT_IN_GAME':
+      return 'إنجاز داخل اللعبة';
+  }
+}
+
+export function getQuestProgressPercent(quest: DiscordQuest): number {
+  if (quest.status === 'completed') return 100;
+  if (quest.targetSeconds <= 0) return 100;
+  return Math.min(100, Math.round((quest.progressSeconds / quest.targetSeconds) * 100));
+}
+
+export interface RawDiscordQuest {
+  id: string;
+  config?: {
+    application?: {
+      id?: string;
+      name?: string;
+      icon?: string | null;
+    };
+    assets?: {
+      hero?: string;
+      hero_video?: string;
+      quest_bar_hero?: string;
+      quest_bar_hero_video?: string;
+      game_tile?: string;
+      game_tile_light?: string;
+      game_tile_dark?: string;
+      logotype?: string;
+      logotype_light?: string;
+      logotype_dark?: string;
+    };
+    messages?: {
+      quest_name?: string;
+      game_title?: string;
+    };
+    rewards_config?: {
+      rewards?: Array<{
+        asset?: string;
+        asset_video?: string;
+        messages?: { name?: string; name_with_article?: string };
+      }>;
+    };
+    task_config?: {
+      tasks?:
+        | Record<string, { target?: number; type?: string }>
+        | Array<{ type?: string; target?: number }>;
+    };
+    task_config_v2?: {
+      tasks?:
+        | Record<string, { target?: number; type?: string }>
+        | Array<{ type?: string; target?: number }>;
+    };
+    starts_at?: string;
+    expires_at?: string;
+  };
+  user_status?: {
+    enrolled_at?: string | null;
+    completed_at?: string | null;
+    dismissed_at?: string | null;
+    progress?: Record<string, { value?: number }>;
+  } | null;
+}
+
+const KNOWN_TASK_PRIORITY: QuestType[] = [
+  'WATCH_VIDEO',
+  'WATCH_VIDEO_ON_MOBILE',
+  'PLAY_ON_DESKTOP',
+  'STREAM_ON_DESKTOP',
+  'PLAY_ACTIVITY',
+  'ACHIEVEMENT_IN_ACTIVITY',
+  'ACHIEVEMENT_IN_GAME',
+];
+
+function normalizeTasksMap(
+  rawTasks:
+    | Record<string, { target?: number; type?: string }>
+    | Array<{ type?: string; target?: number }>
+    | undefined
+): Record<string, { target?: number; type?: string }> {
+  if (!rawTasks) return {};
+  if (Array.isArray(rawTasks)) {
+    const map: Record<string, { target?: number; type?: string }> = {};
+    for (const item of rawTasks) {
+      if (item && typeof item.type === 'string') {
+        map[item.type] = item;
+      }
+    }
+    return map;
+  }
+  if (typeof rawTasks === 'object') {
+    return rawTasks;
+  }
+  return {};
+}
+
+function isVideoAsset(value: string): boolean {
+  return /\.(mp4|webm|mov)(\?.*)?$/i.test(value.trim());
+}
+
+export function resolveDiscordQuestAssetUrl(
+  questId: string,
+  rawAsset?: string | null
+): string | null {
+  if (!rawAsset || typeof rawAsset !== 'string') return null;
+  const trimmed = rawAsset.trim();
+  if (!trimmed || isVideoAsset(trimmed)) return null;
+
+  if (
+    trimmed.startsWith('https://cdn.discordapp.com/') ||
+    trimmed.startsWith('https://media.discordapp.net/')
+  ) {
+    return trimmed;
+  }
+
+  const cleaned = trimmed.replace(/^\/+/, '');
+  if (!/^[a-zA-Z0-9_./-]+$/.test(cleaned) || cleaned.includes('..')) {
+    return null;
+  }
+
+  const hasImageExt = /\.(png|jpe?g|webp|gif)$/i.test(cleaned);
+  if (cleaned.includes('/')) {
+    return hasImageExt
+      ? `https://cdn.discordapp.com/${cleaned}`
+      : `https://cdn.discordapp.com/${cleaned}.jpg`;
+  }
+
+  return hasImageExt
+    ? `https://cdn.discordapp.com/quests/${questId}/${cleaned}`
+    : `https://cdn.discordapp.com/quests/${questId}/${cleaned}.jpg`;
+}
+
+export function parseDiscordQuestsWithStats(
+  rawPayload: RawDiscordQuest[] | { quests?: RawDiscordQuest[] },
+  previousRunningIds: Set<string> = new Set(),
+  nowMs: number = Date.now()
+): { quests: DiscordQuest[]; expiredHiddenCount: number } {
+  const rawQuests = Array.isArray(rawPayload)
+    ? rawPayload
+    : Array.isArray(rawPayload?.quests)
+      ? rawPayload.quests
+      : [];
+
+  const parsed: DiscordQuest[] = [];
+  let expiredHiddenCount = 0;
+
+  for (const raw of rawQuests) {
+    if (!raw || typeof raw.id !== 'string' || !raw.id.trim()) {
+      continue;
+    }
+
+    // Completely exclude expired quests so they never appear as incomplete OR completed
+    const expiresRaw = raw.config?.expires_at;
+    if (expiresRaw) {
+      const expiresMs = Date.parse(expiresRaw);
+      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+        expiredHiddenCount += 1;
+        continue;
+      }
+    }
+
+    const tasksMap = {
+      ...normalizeTasksMap(raw.config?.task_config?.tasks),
+      ...normalizeTasksMap(raw.config?.task_config_v2?.tasks),
+    };
+    const availableKeys = Object.keys(tasksMap);
+
+    const chosenKey =
+      KNOWN_TASK_PRIORITY.find((k) => availableKeys.includes(k)) ??
+      availableKeys[0] ??
+      'PLAY_ON_DESKTOP';
+
+    let questType: QuestType = 'PLAY_ON_DESKTOP';
+    if (KNOWN_TASK_PRIORITY.includes(chosenKey as QuestType)) {
+      questType = chosenKey as QuestType;
+    } else if (chosenKey.includes('ACHIEVEMENT')) {
+      questType = chosenKey.includes('ACTIVITY')
+        ? 'ACHIEVEMENT_IN_ACTIVITY'
+        : 'ACHIEVEMENT_IN_GAME';
+    } else if (chosenKey.includes('VIDEO')) {
+      questType = chosenKey.includes('MOBILE')
+        ? 'WATCH_VIDEO_ON_MOBILE'
+        : 'WATCH_VIDEO';
+    } else if (chosenKey.includes('STREAM')) {
+      questType = 'STREAM_ON_DESKTOP';
+    } else if (chosenKey.includes('ACTIVITY')) {
+      questType = 'PLAY_ACTIVITY';
+    }
+
+    const targetSeconds = Math.max(1, Number(tasksMap[chosenKey]?.target) || 900);
+    const progressObj = raw.user_status?.progress;
+    const directProgress = Number(progressObj?.[chosenKey]?.value);
+    const firstFallbackProgress = progressObj
+      ? Number(Object.values(progressObj)[0]?.value)
+      : 0;
+    const rawProgress = Number.isFinite(directProgress)
+      ? directProgress
+      : Number.isFinite(firstFallbackProgress)
+        ? firstFallbackProgress
+        : 0;
+    const completedAt = raw.user_status?.completed_at ?? null;
+    const isCompleted = Boolean(completedAt) || rawProgress >= targetSeconds;
+    const enrolled = Boolean(raw.user_status?.enrolled_at);
+
+    const appId = raw.config?.application?.id ?? null;
+    const appIcon = raw.config?.application?.icon;
+    const appIconUrl =
+      appId && appIcon && /^[a-zA-Z0-9_-]+$/.test(appIcon)
+        ? `https://cdn.discordapp.com/app-icons/${appId}/${appIcon}.png?size=256`
+        : null;
+
+    const assets = raw.config?.assets;
+    const heroCandidates = [
+      assets?.hero,
+      assets?.quest_bar_hero,
+      assets?.game_tile,
+      assets?.game_tile_dark,
+      assets?.game_tile_light,
+      assets?.logotype,
+    ];
+    let resolvedCover: string | null = null;
+    for (const candidate of heroCandidates) {
+      resolvedCover = resolveDiscordQuestAssetUrl(raw.id, candidate);
+      if (resolvedCover) break;
+    }
+
+    const gameTileCandidates = [
+      assets?.game_tile,
+      assets?.game_tile_dark,
+      assets?.game_tile_light,
+      assets?.logotype,
+    ];
+    let gameTileUrl: string | null = null;
+    for (const candidate of gameTileCandidates) {
+      gameTileUrl = resolveDiscordQuestAssetUrl(raw.id, candidate);
+      if (gameTileUrl) break;
+    }
+    if (!gameTileUrl) gameTileUrl = appIconUrl;
+
+    const rewardAssetUrl = resolveDiscordQuestAssetUrl(
+      raw.id,
+      raw.config?.rewards_config?.rewards?.[0]?.asset
+    );
+
+    const coverImage =
+      resolvedCover ??
+      appIconUrl ??
+      rewardAssetUrl ??
+      '/src/assets/images/quest_tactical_arena_1796928690834.jpg';
+
+    const gameTitle =
+      raw.config?.messages?.game_title ??
+      raw.config?.application?.name ??
+      'Discord Quest';
+    const title = raw.config?.messages?.quest_name ?? gameTitle;
+    const rewardName =
+      raw.config?.rewards_config?.rewards?.[0]?.messages?.name ??
+      raw.config?.rewards_config?.rewards?.[0]?.messages?.name_with_article ??
+      'مكافأة ديسكورد';
+
+    parsed.push({
+      id: raw.id,
+      title,
+      gameTitle,
+      applicationId: appId,
+      type: questType,
+      rewardName,
+      targetSeconds,
+      progressSeconds: isCompleted ? targetSeconds : Math.min(targetSeconds, rawProgress),
+      status: isCompleted
+        ? 'completed'
+        : previousRunningIds.has(raw.id)
+          ? 'running'
+          : 'available',
+      enrolled,
+      completedAt,
+      expiresAt: (expiresRaw ?? '').slice(0, 10) || 'نشط حالياً',
+      coverImage,
+      gameTileUrl,
+      rewardIconUrl: rewardAssetUrl,
+      requiresPartnerWatch: questType === 'STREAM_ON_DESKTOP',
+      lastError: null,
+    });
+  }
+
+  return { quests: parsed, expiredHiddenCount };
+}
+
+export function parseDiscordQuestsResponse(
+  rawPayload: RawDiscordQuest[] | { quests?: RawDiscordQuest[] },
+  previousRunningIds: Set<string> = new Set(),
+  nowMs: number = Date.now()
+): DiscordQuest[] {
+  return parseDiscordQuestsWithStats(rawPayload, previousRunningIds, nowMs).quests;
+}
+
+export function startAllIncompleteQuests(
+  quests: DiscordQuest[],
+  safeMode = true
+): DiscordQuest[] {
+  let startedAny = false;
+  return quests.map((quest) => {
+    if (quest.status !== 'available') return quest;
+    if (safeMode && startedAny) {
+      return quest;
+    }
+    startedAny = true;
+    return { ...quest, status: 'running', lastError: null };
+  });
+}
+
+export function sanitizeHttpUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/media/') || trimmed.startsWith('/src/assets/')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function createDefaultActivityItem(
+  type: ActivityType,
+  overrides: Partial<ActivityItem> = {}
+): ActivityItem {
+  return {
+    id: `act-${type}`,
+    enabled: false,
+    activityType: type,
+    name: '',
+    details: '',
+    stateText: '',
+    streamUrl: type === 1 ? 'https://twitch.tv/discord' : '',
+    imageUrl: '',
+    imageText: '',
+    button1Label: '',
+    button1Url: '',
+    button2Label: '',
+    button2Url: '',
+    applicationId: null,
+    startedAt: null,
+    ...overrides,
+  };
+}
+
+export function decodeDiscordPublicFlagsBadges(
+  publicFlags: number,
+  premiumType = 0
+): DiscordBadgeInfo[] {
+  const flagMap: Array<{ bit: bigint; id: string; description: string; iconHash: string }> = [
+    { bit: 1n << 0n, id: 'staff', description: 'موظف ديسكورد الرسمي (Discord Staff)', iconHash: '5e74e9b61934fc1f67c65515d1f7e60d' },
+    { bit: 1n << 1n, id: 'partner', description: 'شريك ديسكورد (Partnered Server Owner)', iconHash: '3f9748e53446a137a052f3454e2de41e' },
+    { bit: 1n << 2n, id: 'hypesquad', description: 'عضو فعاليات HypeSquad', iconHash: 'bf01d1073931f921909045f3a39fd264' },
+    { bit: 1n << 3n, id: 'bug_hunter_level_1', description: 'صائد أخطاء ديسكورد (المستوى 1)', iconHash: '2717692c7dca7289b35297368a940dd0' },
+    { bit: 1n << 6n, id: 'hypesquad_house_1', description: 'منزل الشجاعة (HypeSquad Bravery)', iconHash: '8a88d63823d8a71cd5e390baa45efa02' },
+    { bit: 1n << 7n, id: 'hypesquad_house_2', description: 'منزل التألق (HypeSquad Brilliance)', iconHash: '011940fd013da3f7fb926e4a1cd2e618' },
+    { bit: 1n << 8n, id: 'hypesquad_house_3', description: 'منزل التوازن (HypeSquad Balance)', iconHash: '3aa41de486fa12454c3761e8e223442e' },
+    { bit: 1n << 9n, id: 'early_supporter', description: 'داعم مبكر لنيترو (Early Supporter)', iconHash: '7060786766c9c840eb3019e725d2b358' },
+    { bit: 1n << 14n, id: 'bug_hunter_level_2', description: 'صائد أخطاء ديسكورد الذهبي (المستوى 2)', iconHash: '848f79194d4be5ff5f81505cbd0ce1e6' },
+    { bit: 1n << 17n, id: 'verified_developer', description: 'مطور بوتات موثق مبكراً', iconHash: '6df5892e0f35b051f8b61eace34f4937' },
+    { bit: 1n << 18n, id: 'certified_moderator', description: 'مشرف خريج برنامج ديسكورد', iconHash: 'fee1624003e2fee35cb398e125dc479b' },
+    { bit: 1n << 22n, id: 'active_developer', description: 'مطور نشط (Active Developer)', iconHash: '6bdc42827a38498929a4920da12695d9' },
+  ];
+
+  const safeFlags =
+    typeof publicFlags === 'number' && Number.isFinite(publicFlags) && publicFlags >= 0
+      ? BigInt(Math.floor(publicFlags))
+      : 0n;
+
+  const badges: DiscordBadgeInfo[] = [];
+  for (const item of flagMap) {
+    if ((safeFlags & item.bit) === item.bit) {
+      badges.push({
+        id: item.id,
+        description: item.description,
+        iconUrl: `https://cdn.discordapp.com/badge-icons/${item.iconHash}.png`,
+      });
+    }
+  }
+  if (premiumType > 0) {
+    badges.push({
+      id: 'premium',
+      description: premiumType === 2 ? 'مشترك ديسكورد نيترو (Nitro)' : 'مشترك ديسكورد نيترو بيسك',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png',
+    });
+  }
+  return badges;
+}
+
+export function deriveAdditionalDiscordBadges(input: {
+  premiumSince?: string | null;
+  premiumGuildSince?: string | null;
+  legacyUsername?: string | null;
+  completedQuestsCount?: number;
+  nowMs?: number;
+}): DiscordBadgeInfo[] {
+  const nowMs = input.nowMs ?? Date.now();
+  const extra: DiscordBadgeInfo[] = [];
+
+  if (input.premiumSince) {
+    const startMs = Date.parse(input.premiumSince);
+    if (Number.isFinite(startMs) && startMs <= nowMs) {
+      const months = (nowMs - startMs) / (1000 * 60 * 60 * 24 * 30.4375);
+      const tenureTiers = [
+        { minMonths: 72, id: 'premium_tenure_72_month_v2', desc: 'أقدمية نيترو 6+ سنوات (Ruby/Opal)', hash: '5b154df19c53dce2af92c9b61e6be5e2' },
+        { minMonths: 60, id: 'premium_tenure_60_month_v2', desc: 'أقدمية نيترو 5+ سنوات', hash: '5b154df19c53dce2af92c9b61e6be5e2' },
+        { minMonths: 36, id: 'premium_tenure_36_month_v2', desc: 'أقدمية نيترو 3+ سنوات', hash: '4514fab914bdbfb4ad2fa23df76121a6' },
+        { minMonths: 24, id: 'premium_tenure_24_month_v2', desc: 'أقدمية نيترو سنتان', hash: '0d61871f72bb9a33a7ae568c1fb4f20a' },
+        { minMonths: 12, id: 'premium_tenure_12_month_v2', desc: 'أقدمية نيترو سنة كاملة', hash: 'cd5e2cfd9d7f27a8cdcd3e8a8d5dc9f4' },
+        { minMonths: 6, id: 'premium_tenure_6_month_v2', desc: 'أقدمية نيترو 6 أشهر', hash: '0334688279c8359120922938dcf1d63c' },
+        { minMonths: 3, id: 'premium_tenure_3_month_v2', desc: 'أقدمية نيترو 3 أشهر', hash: '4f33c4a9c64ce2219367256c29c1ebd9' },
+        { minMonths: 1, id: 'premium_tenure_1_month_v2', desc: 'أقدمية نيترو شهر واحد', hash: '4f33c4a9c64ce2219367256c29c1ebd9' },
+      ];
+      const matched = tenureTiers.find((t) => months >= t.minMonths);
+      if (matched) {
+        extra.push({
+          id: matched.id,
+          description: matched.desc,
+          iconUrl: `https://cdn.discordapp.com/badge-icons/${matched.hash}.png`,
+        });
+      }
+    }
+  }
+
+  if (input.premiumGuildSince) {
+    const startMs = Date.parse(input.premiumGuildSince);
+    if (Number.isFinite(startMs) && startMs <= nowMs) {
+      const months = (nowMs - startMs) / (1000 * 60 * 60 * 24 * 30.4375);
+      const boosterTiers = [
+        { minMonths: 24, id: 'guild_booster_lvl9', desc: 'داعم سيرفر (Boost 24+ شهراً)', hash: 'ec92202290b48d0879b7413d2dde3bab' },
+        { minMonths: 18, id: 'guild_booster_lvl8', desc: 'داعم سيرفر (Boost 18 شهراً)', hash: '1512925823b7a00b2bb87cf7e4f8c308' },
+        { minMonths: 15, id: 'guild_booster_lvl7', desc: 'داعم سيرفر (Boost 15 شهراً)', hash: '991c9f39ee33d7537d9f408c3e53141e' },
+        { minMonths: 12, id: 'guild_booster_lvl6', desc: 'داعم سيرفر (Boost سنة)', hash: '991c9f39ee33d7537d9f408c3e53141e' },
+        { minMonths: 9, id: 'guild_booster_lvl5', desc: 'داعم سيرفر (Boost 9 أشهر)', hash: '7142225d31238f6387d9f09efaa02759' },
+        { minMonths: 6, id: 'guild_booster_lvl4', desc: 'داعم سيرفر (Boost 6 أشهر)', hash: 'df199d2050d3ed4ebf84d64ae83989f8' },
+        { minMonths: 3, id: 'guild_booster_lvl3', desc: 'داعم سيرفر (Boost 3 أشهر)', hash: '72bed924410c304dbe3d00a6e593ff59' },
+        { minMonths: 2, id: 'guild_booster_lvl2', desc: 'داعم سيرفر (Boost شهران)', hash: '0e4080d1d333bc7ad29ef6528b6f2fb7' },
+        { minMonths: 0, id: 'guild_booster_lvl1', desc: 'داعم سيرفر (Server Booster)', hash: '51040c70d4f20a921ad6674ff86fc95c' },
+      ];
+      const matched = boosterTiers.find((t) => months >= t.minMonths) ?? boosterTiers[boosterTiers.length - 1];
+      extra.push({
+        id: matched.id,
+        description: matched.desc,
+        iconUrl: `https://cdn.discordapp.com/badge-icons/${matched.hash}.png`,
+      });
+    }
+  }
+
+  if (input.legacyUsername) {
+    extra.push({
+      id: 'legacy_username',
+      description: `الاسم القديم في ديسكورد (${input.legacyUsername})`,
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/6de6d34650760ba5551a79732e98ed60.png',
+    });
+  }
+
+  if ((input.completedQuestsCount ?? 0) > 0) {
+    extra.push({
+      id: 'quest_completed',
+      description: 'شارة إنجاز مهام ديسكورد (Completed a Quest)',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/7d9ae358c8c5e118768335dbe68b4fb8.png',
+    });
+  }
+
+  return extra;
+}
+
+export function getDiscordAchievementCatalog(
+  unlockedBadges: DiscordBadgeInfo[]
+): DiscordAchievementCatalogItem[] {
+  const unlockedIds = new Set(unlockedBadges.map((b) => b.id.toLowerCase()));
+  const hasPrefix = (prefix: string) =>
+    Array.from(unlockedIds).some((id) => id === prefix || id.startsWith(prefix));
+
+  const catalog: Array<Omit<DiscordAchievementCatalogItem, 'unlocked'> & { matchPrefixes: string[] }> = [
+    {
+      id: 'quest_completed',
+      titleAr: 'إنجاز مهمة ديسكورد (Quest)',
+      descriptionAr: 'تُفتح عند إكمال أي مهمة من مهام ديسكورد (Quests).',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/7d9ae358c8c5e118768335dbe68b4fb8.png',
+      category: 'quest',
+      matchPrefixes: ['quest_completed'],
+    },
+    {
+      id: 'orbs_apprentice',
+      titleAr: 'متدرّب الأوربس (Orbs Apprentice)',
+      descriptionAr: 'تُفتح عند إكمال مهام الأوربس والشراء من متجر Orbs Exclusives.',
+      iconUrl: 'https://cdn.discordapp.com/assets/content/615334270467aa3d5adc86cc67efee89f8380a87b945a96e89ec2eb37c27993d.png',
+      category: 'quest',
+      matchPrefixes: ['orbs_apprentice'],
+    },
+    {
+      id: 'active_developer',
+      titleAr: 'المطور النشط (Active Developer)',
+      descriptionAr: 'تُمنح عند امتلاك بوت نشط ينفذ أمر Slash خلال آخر 30 يوماً.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/6bdc42827a38498929a4920da12695d9.png',
+      category: 'developer',
+      matchPrefixes: ['active_developer'],
+    },
+    {
+      id: 'premium',
+      titleAr: 'اشتراك ديسكورد نيترو (Nitro)',
+      descriptionAr: 'اشتراك Nitro أو Nitro Basic مع أقدمية شهرية وسنوية متطورة.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png',
+      category: 'nitro',
+      matchPrefixes: ['premium', 'premium_tenure'],
+    },
+    {
+      id: 'guild_booster',
+      titleAr: 'داعم السيرفرات (Server Booster)',
+      descriptionAr: 'تتطور حسب مدة دعمك لأي سيرفر بالبوست (1 شهر إلى 24 شهراً).',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/51040c70d4f20a921ad6674ff86fc95c.png',
+      category: 'nitro',
+      matchPrefixes: ['guild_booster'],
+    },
+    {
+      id: 'hypesquad_house_1',
+      titleAr: 'منزل الشجاعة (HypeSquad Bravery)',
+      descriptionAr: 'تُحصل عليها بالانضمام لمنزل Bravery من إعدادات الحساب.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/8a88d63823d8a71cd5e390baa45efa02.png',
+      category: 'account',
+      matchPrefixes: ['hypesquad_house_1'],
+    },
+    {
+      id: 'hypesquad_house_2',
+      titleAr: 'منزل التألق (HypeSquad Brilliance)',
+      descriptionAr: 'تُحصل عليها بالانضمام لمنزل Brilliance من إعدادات الحساب.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/011940fd013da3f7fb926e4a1cd2e618.png',
+      category: 'account',
+      matchPrefixes: ['hypesquad_house_2'],
+    },
+    {
+      id: 'hypesquad_house_3',
+      titleAr: 'منزل التوازن (HypeSquad Balance)',
+      descriptionAr: 'تُحصل عليها بالانضمام لمنزل Balance من إعدادات الحساب.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/3aa41de486fa12454c3761e8e223442e.png',
+      category: 'account',
+      matchPrefixes: ['hypesquad_house_3'],
+    },
+    {
+      id: 'legacy_username',
+      titleAr: 'الاسم الكلاسيكي القديم (Legacy)',
+      descriptionAr: 'للحسابات التي كانت تمتلك معرف #0000 قبل نظام الأسماء الجديد.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/6de6d34650760ba5551a79732e98ed60.png',
+      category: 'account',
+      matchPrefixes: ['legacy_username'],
+    },
+    {
+      id: 'early_supporter',
+      titleAr: 'الداعم المبكر (Early Supporter)',
+      descriptionAr: 'شارة نادرة لمشتركي نيترو الأوائل قبل أكتوبر 2018.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/7060786766c9c840eb3019e725d2b358.png',
+      category: 'nitro',
+      matchPrefixes: ['early_supporter'],
+    },
+    {
+      id: 'bug_hunter_level_1',
+      titleAr: 'صائد الأخطاء (Bug Hunter L1/L2)',
+      descriptionAr: 'تُمنح لمكتشفي الثغرات والأخطاء التقنية في ديسكورد.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/2717692c7dca7289b35297368a940dd0.png',
+      category: 'developer',
+      matchPrefixes: ['bug_hunter_level_1', 'bug_hunter_level_2'],
+    },
+    {
+      id: 'verified_developer',
+      titleAr: 'مطور بوتات مبكر موثق',
+      descriptionAr: 'شارة نادرة لمطوري البوتات الموثقة في المرحلة الأولى.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/6bdc42827a38498929a4920da12695d9.png',
+      category: 'developer',
+      matchPrefixes: ['verified_developer'],
+    },
+    {
+      id: 'certified_moderator',
+      titleAr: 'مشرف خريج برنامج ديسكورد',
+      descriptionAr: 'شارة برنامج المشرفين المعتمدين من ديسكورد.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/fee1624003e2fee35cb398e125dc479b.png',
+      category: 'account',
+      matchPrefixes: ['certified_moderator'],
+    },
+    {
+      id: 'partner',
+      titleAr: 'شريك ديسكورد (Partner)',
+      descriptionAr: 'شارة أصحاب السيرفرات الشريكة رسمياً مع ديسكورد.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/3f9748e53446a137a052f3454e2de41e.png',
+      category: 'account',
+      matchPrefixes: ['partner'],
+    },
+    {
+      id: 'staff',
+      titleAr: 'فريق ديسكورد (Discord Staff)',
+      descriptionAr: 'شارة الموظفين الرسميين في شركة Discord.',
+      iconUrl: 'https://cdn.discordapp.com/badge-icons/5e74e9b61934fc1f67c65515d1f7e60d.png',
+      category: 'account',
+      matchPrefixes: ['staff'],
+    },
+  ];
+
+  return catalog.map(({ matchPrefixes, ...item }) => ({
+    ...item,
+    unlocked: matchPrefixes.some((prefix) => hasPrefix(prefix)),
+  }));
+}
+
+export type ExternalAssetResolution =
+  | string
+  | { assetPath: string; appId?: string | null }
+  | null;
+
+export function buildGatewayActivitiesPayload(
+  presence: PresenceConfig,
+  externalAssetResolver?: (appId: string, imageUrl: string) => ExternalAssetResolution
+) {
+  if (!presence.active || !Array.isArray(presence.activities)) {
+    return [];
+  }
+
+  const defaultStartMs = presence.startedAt ? Date.parse(presence.startedAt) : Date.now();
+  const fallbackStart = Number.isFinite(defaultStartMs) ? defaultStartMs : Date.now();
+  const result: Array<Record<string, unknown>> = [];
+
+  for (const item of presence.activities) {
+    if (!item || !item.enabled || !item.name.trim()) continue;
+
+    const itemStartMs = item.startedAt ? Date.parse(item.startedAt) : fallbackStart;
+    const safeStart = Number.isFinite(itemStartMs) ? itemStartMs : fallbackStart;
+
+    const activity: Record<string, unknown> = {
+      name: item.name.trim().slice(0, 128),
+      type: item.activityType,
+      timestamps: { start: safeStart },
+    };
+
+    let effectiveAppId: string | null =
+      item.applicationId && validateSnowflake(item.applicationId)
+        ? item.applicationId.trim()
+        : null;
+
+    if (item.activityType === 1) {
+      const cleanUrl = sanitizeHttpUrl(item.streamUrl || '');
+      activity.url =
+        cleanUrl.startsWith('https://twitch.tv/') ||
+        cleanUrl.startsWith('https://www.twitch.tv/') ||
+        cleanUrl.startsWith('https://youtube.com/') ||
+        cleanUrl.startsWith('https://www.youtube.com/')
+          ? cleanUrl
+          : 'https://twitch.tv/discord';
+    }
+
+    if (item.details.trim()) {
+      activity.details = item.details.trim().slice(0, 128);
+    }
+    if (item.stateText.trim()) {
+      activity.state = item.stateText.trim().slice(0, 128);
+    }
+
+    const rawImg = item.imageUrl.trim();
+    if (rawImg) {
+      let resolvedAsset: string | null = null;
+      if (rawImg.startsWith('mp:')) {
+        resolvedAsset = rawImg;
+      } else if (externalAssetResolver) {
+        const resolved = externalAssetResolver(effectiveAppId ?? '', rawImg);
+        if (typeof resolved === 'string') {
+          resolvedAsset = resolved;
+        } else if (resolved && typeof resolved === 'object' && resolved.assetPath) {
+          resolvedAsset = resolved.assetPath;
+          if (!effectiveAppId && resolved.appId && validateSnowflake(resolved.appId)) {
+            effectiveAppId = resolved.appId;
+          }
+        }
+      }
+      if (resolvedAsset) {
+        if (!effectiveAppId) {
+          effectiveAppId = FALLBACK_DISCORD_RPC_APP_IDS[0];
+        }
+        activity.assets = {
+          large_image: resolvedAsset,
+          ...(item.imageText.trim()
+            ? { large_text: item.imageText.trim().slice(0, 128) }
+            : {}),
+        };
+      }
+    }
+
+    // Discord Gateway supports up to 2 clickable buttons when application_id is present
+    const buttons: string[] = [];
+    const buttonUrls: string[] = [];
+    const b1Url = sanitizeHttpUrl(item.button1Url || '');
+    const b2Url = sanitizeHttpUrl(item.button2Url || '');
+    if (item.button1Label.trim() && b1Url) {
+      buttons.push(item.button1Label.trim().slice(0, 32));
+      buttonUrls.push(b1Url);
+    }
+    if (item.button2Label.trim() && b2Url) {
+      buttons.push(item.button2Label.trim().slice(0, 32));
+      buttonUrls.push(b2Url);
+    }
+    if (buttons.length > 0) {
+      if (!effectiveAppId) {
+        effectiveAppId = FALLBACK_DISCORD_RPC_APP_IDS[0];
+      }
+      activity.buttons = buttons;
+      activity.metadata = { button_urls: buttonUrls };
+    }
+
+    if (effectiveAppId) {
+      activity.application_id = effectiveAppId;
+    }
+
+    result.push(activity);
+    if (result.length >= 5) break;
+  }
+
+  return result;
+}
+
+export function filterDetectableGames(
+  games: DetectableGame[],
+  query: string,
+  limit = 20
+): DetectableGame[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return games.slice(0, limit);
+  const matches: DetectableGame[] = [];
+  for (const game of games) {
+    if (game.name.toLowerCase().includes(q)) {
+      matches.push(game);
+      if (matches.length >= limit) break;
+    }
+  }
+  return matches;
+}
+
+export function computeStreamingBadgeState(totalHours: number): {
+  tier: number;
+  tierNameAr: string;
+  nextTierHours: number;
+  progressPercent: number;
+} {
+  const safeHours = Math.max(0, totalHours);
+  let currentTier = 0;
+  let currentName = 'بدون شارة بعد';
+  let prevBoundary = 0;
+  let nextTarget: number = STREAMING_BADGE_TIERS[0].hoursRequired;
+
+  for (let i = 0; i < STREAMING_BADGE_TIERS.length; i++) {
+    const milestone = STREAMING_BADGE_TIERS[i];
+    if (safeHours >= milestone.hoursRequired) {
+      currentTier = milestone.tier;
+      currentName = milestone.nameAr;
+      prevBoundary = milestone.hoursRequired;
+      nextTarget =
+        STREAMING_BADGE_TIERS[i + 1]?.hoursRequired ?? milestone.hoursRequired;
+    } else {
+      nextTarget = milestone.hoursRequired;
+      break;
+    }
+  }
+
+  if (currentTier === STREAMING_BADGE_TIERS[STREAMING_BADGE_TIERS.length - 1].tier) {
+    return {
+      tier: currentTier,
+      tierNameAr: currentName,
+      nextTierHours: nextTarget,
+      progressPercent: 100,
+    };
+  }
+
+  const span = Math.max(1, nextTarget - prevBoundary);
+  const progressPercent = Math.min(
+    100,
+    Math.round(((safeHours - prevBoundary) / span) * 100)
+  );
+
+  return {
+    tier: currentTier,
+    tierNameAr: currentName,
+    nextTierHours: nextTarget,
+    progressPercent,
+  };
+}
+
+export function tickVoiceSession(
+  session: VoiceSessionState,
+  config: VoiceAnchorConfig,
+  deltaSeconds: number,
+  nowIso: string,
+  watcherConnected: boolean
+): VoiceSessionState {
+  if (!session.connected || deltaSeconds <= 0) {
+    return session;
+  }
+
+  const watcherInRoom = config.watcherEnabled && watcherConnected && session.connected;
+  const isStreaming = config.goLiveEnabled && session.accountInRoom;
+  const viewerCount = isStreaming && watcherInRoom ? 1 : 0;
+
+  const earningStreamTime = isStreaming && viewerCount >= 1;
+  const nextStreamDuration = earningStreamTime
+    ? session.streamDurationSeconds + deltaSeconds
+    : session.streamDurationSeconds;
+  const addedHours = earningStreamTime ? deltaSeconds / 3600 : 0;
+  const nextTotalHours = Number((session.badgeHoursTotal + addedHours).toFixed(4));
+  const badgeInfo = computeStreamingBadgeState(nextTotalHours);
+
+  return {
+    ...session,
+    watcherInRoom,
+    isStreaming,
+    viewerCount,
+    streamDurationSeconds: nextStreamDuration,
+    badgeHoursTotal: nextTotalHours,
+    badgeTier: badgeInfo.tier,
+    lastHeartbeatAt: nowIso,
+  };
+}
+
+export function createInitialEngineState(): AppEngineState {
+  return {
+    accounts: [],
+    selectedAccountId: null,
+    bot: {
+      connected: false,
+      username: null,
+      gatewayStatus: 'disconnected',
+      guilds: [],
+    },
+    voiceConfig: {
+      guildId: '',
+      guildName: 'لم يتم الاختيار',
+      channelId: '',
+      channelName: 'لم يتم الاختيار',
+      selfMute: true,
+      selfDeaf: true,
+      autoReconnect: true,
+      goLiveEnabled: true,
+      watcherEnabled: true,
+      streamQuality: '720p30',
+      watchStreamAccountIds: [],
+    },
+    voiceSession: {
+      connected: false,
+      accountInRoom: false,
+      watcherInRoom: false,
+      isStreaming: false,
+      viewerCount: 0,
+      streamDurationSeconds: 0,
+      badgeHoursTotal: 0,
+      badgeTier: 0,
+      reconnectCount: 0,
+      lastHeartbeatAt: null,
+    },
+    presence: {
+      active: false,
+      onlineStatus: 'online',
+      applyToAllAccounts: false,
+      activities: [
+        createDefaultActivityItem(0),
+        createDefaultActivityItem(2),
+        createDefaultActivityItem(3),
+        createDefaultActivityItem(1),
+        createDefaultActivityItem(5),
+      ],
+      startedAt: null,
+    },
+    safeQuestMode: true,
+    logs: [
+      {
+        id: 'init-1',
+        timestamp: new Date().toISOString(),
+        source: 'quests',
+        message: 'أضف حساب ديسكورد واحد أو أكثر لجلب المهام الحقيقية والتحكم بها بأمان.',
+        level: 'info',
+      },
+    ],
+  };
+}
