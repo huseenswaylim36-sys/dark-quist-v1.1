@@ -459,10 +459,22 @@ export function sanitizeHttpUrl(raw: string): string {
   return '';
 }
 
+export const DEFAULT_ACTIVITY_WINDOWS: Record<
+  ActivityType,
+  { startTime: string; endTime: string }
+> = {
+  0: { startTime: '12:00', endTime: '15:00' },
+  2: { startTime: '15:00', endTime: '17:00' },
+  3: { startTime: '17:00', endTime: '20:00' },
+  1: { startTime: '20:00', endTime: '22:00' },
+  5: { startTime: '22:00', endTime: '00:00' },
+};
+
 export function createDefaultActivityItem(
   type: ActivityType,
   overrides: Partial<ActivityItem> = {}
 ): ActivityItem {
+  const win = DEFAULT_ACTIVITY_WINDOWS[type] ?? { startTime: '12:00', endTime: '15:00' };
   return {
     id: `act-${type}`,
     enabled: false,
@@ -479,6 +491,13 @@ export function createDefaultActivityItem(
     button2Url: '',
     applicationId: null,
     startedAt: null,
+    scheduleEnabled: false,
+    startTime: win.startTime,
+    endTime: win.endTime,
+    episodeNumber: '',
+    durationMinutes: null,
+    timerMode: 'countup_open',
+    autoStopOnTimerEnd: true,
     ...overrides,
   };
 }
@@ -605,18 +624,124 @@ export function deriveAdditionalDiscordBadges(input: {
   return extra;
 }
 
+export interface GamingAndStreamingBadgeSummary {
+  streamingTier: number;
+  streamingTierNameAr: string;
+  streamingHoursTotal: number;
+  streamingNextTierHours: number;
+  streamingProgressPercent: number;
+  completedPlayQuests: number;
+  completedStreamQuests: number;
+  completedVideoQuests: number;
+  gamingHoursTotal: number;
+}
+
+export function computeGamingAndStreamingSummary(
+  quests: DiscordQuest[] = [],
+  voiceSession?: VoiceSessionState | null
+): GamingAndStreamingBadgeSummary {
+  const safeHours = Math.max(0, voiceSession?.badgeHoursTotal ?? 0);
+  const streamingState = computeStreamingBadgeState(safeHours);
+
+  let completedPlayQuests = 0;
+  let completedStreamQuests = 0;
+  let completedVideoQuests = 0;
+  let gamingSeconds = 0;
+
+  for (const q of quests) {
+    if (q.status !== 'completed') continue;
+    if (
+      q.type === 'PLAY_ON_DESKTOP' ||
+      q.type === 'PLAY_ACTIVITY' ||
+      q.type === 'ACHIEVEMENT_IN_GAME' ||
+      q.type === 'ACHIEVEMENT_IN_ACTIVITY'
+    ) {
+      completedPlayQuests += 1;
+      gamingSeconds += Math.max(0, q.targetSeconds || q.progressSeconds || 0);
+    } else if (q.type === 'STREAM_ON_DESKTOP') {
+      completedStreamQuests += 1;
+      gamingSeconds += Math.max(0, q.targetSeconds || q.progressSeconds || 0);
+    } else {
+      completedVideoQuests += 1;
+    }
+  }
+
+  return {
+    streamingTier: streamingState.tier,
+    streamingTierNameAr: streamingState.tierNameAr,
+    streamingHoursTotal: safeHours,
+    streamingNextTierHours: streamingState.nextTierHours,
+    streamingProgressPercent: streamingState.progressPercent,
+    completedPlayQuests,
+    completedStreamQuests,
+    completedVideoQuests,
+    gamingHoursTotal: Number((gamingSeconds / 3600).toFixed(2)),
+  };
+}
+
 export function getDiscordAchievementCatalog(
-  unlockedBadges: DiscordBadgeInfo[]
+  unlockedBadges: DiscordBadgeInfo[],
+  quests: DiscordQuest[] = [],
+  voiceSession?: VoiceSessionState | null
 ): DiscordAchievementCatalogItem[] {
   const unlockedIds = new Set(unlockedBadges.map((b) => b.id.toLowerCase()));
   const hasPrefix = (prefix: string) =>
     Array.from(unlockedIds).some((id) => id === prefix || id.startsWith(prefix));
+  const stats = computeGamingAndStreamingSummary(quests, voiceSession);
 
-  const catalog: Array<Omit<DiscordAchievementCatalogItem, 'unlocked'> & { matchPrefixes: string[] }> = [
+  const streamingUnlocked =
+    stats.streamingTier >= 1 || hasPrefix('streaming');
+  const gamingHoursUnlocked =
+    stats.completedPlayQuests > 0 || stats.gamingHoursTotal > 0;
+  const streamQuestUnlocked = stats.completedStreamQuests > 0;
+
+  const catalog: Array<Omit<DiscordAchievementCatalogItem, 'unlocked'> & { unlockedOverride?: boolean; matchPrefixes: string[] }> = [
+    {
+      id: 'streaming_badge',
+      titleAr:
+        stats.streamingTier >= 1
+          ? `شارة الستريمنغ — ${stats.streamingTierNameAr} (${stats.streamingHoursTotal.toFixed(1)} س)`
+          : `شارة الستريمنغ وساعات البث (${stats.streamingHoursTotal.toFixed(1)} / 5 س)`,
+      descriptionAr:
+        stats.streamingTier >= 1
+          ? `مفتوحة بالمستوى ${stats.streamingTier} بعد إتمام ${stats.streamingHoursTotal.toFixed(2)} ساعة بث صافي في الرومات.`
+          : 'تُفتح عند إتمام 5 ساعات بث داخل الروم الصوتي وتترقى عند 20 و50 و100 ساعة.',
+      iconUrl: '/src/assets/images/streaming_badge_emblem_1796928688834.jpg',
+      category: 'streaming',
+      matchPrefixes: ['streaming'],
+      unlockedOverride: streamingUnlocked,
+    },
+    {
+      id: 'gaming_hours_badge',
+      titleAr:
+        gamingHoursUnlocked
+          ? `شارة الألعاب وساعات اللعب (${stats.gamingHoursTotal.toFixed(2)} س)`
+          : 'شارة الألعاب وساعات اللعب (0 س)',
+      descriptionAr:
+        gamingHoursUnlocked
+          ? `تم إنجاز ${stats.completedPlayQuests} مهمة ألعاب بإجمالي ${stats.gamingHoursTotal.toFixed(2)} ساعة لعب مسجلة.`
+          : 'تُفتح وتزداد ساعاتها عند إكمال مهام الألعاب والتحديات داخل ديسكورد.',
+      iconUrl: '/src/assets/images/quest_tactical_arena_1796928690834.jpg',
+      category: 'gaming',
+      matchPrefixes: [],
+      unlockedOverride: gamingHoursUnlocked,
+    },
+    {
+      id: 'stream_quests_badge',
+      titleAr: `مهام البث الجماعي (${stats.completedStreamQuests} منجزة)`,
+      descriptionAr:
+        streamQuestUnlocked
+          ? `أكملت ${stats.completedStreamQuests} مهمة بث داخل الرومات الصوتية.`
+          : 'تُفتح عند إتمام مهمة بث (Stream Quest) مع مشاهد في الروم الصوتي.',
+      iconUrl: '/src/assets/images/quest_cosmic_odyssey_1796928689648.jpg',
+      category: 'streaming',
+      matchPrefixes: [],
+      unlockedOverride: streamQuestUnlocked,
+    },
     {
       id: 'quest_completed',
       titleAr: 'إنجاز مهمة ديسكورد (Quest)',
-      descriptionAr: 'تُفتح عند إكمال أي مهمة من مهام ديسكورد (Quests).',
+      descriptionAr: 'تُفتح رسمياً على ملفك الشخصي عند إكمال مهمة من مهام ديسكورد.',
       iconUrl: 'https://cdn.discordapp.com/badge-icons/7d9ae358c8c5e118768335dbe68b4fb8.png',
       category: 'quest',
       matchPrefixes: ['quest_completed'],
@@ -735,10 +860,151 @@ export function getDiscordAchievementCatalog(
     },
   ];
 
-  return catalog.map(({ matchPrefixes, ...item }) => ({
+  return catalog.map(({ matchPrefixes, unlockedOverride, ...item }) => ({
     ...item,
-    unlocked: matchPrefixes.some((prefix) => hasPrefix(prefix)),
+    unlocked:
+      unlockedOverride !== undefined
+        ? unlockedOverride
+        : matchPrefixes.some((prefix) => hasPrefix(prefix)),
   }));
+}
+
+export function parseTimeToMinutes(hhmm: string | undefined | null): number | null {
+  if (!hhmm || typeof hhmm !== 'string') return null;
+  const match = hhmm.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export function getTimePartsInTimezone(
+  nowMs: number,
+  timezone?: string
+): { minutes: number; seconds: number; hhmm: string } {
+  const tz = timezone && timezone.trim() ? timezone.trim() : 'Asia/Riyadh';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(nowMs));
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24;
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    const second = Number(parts.find((p) => p.type === 'second')?.value ?? '0');
+    return {
+      minutes: hour * 60 + minute,
+      seconds: second,
+      hhmm: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+    };
+  } catch {
+    const d = new Date(nowMs);
+    const hour = d.getHours();
+    const minute = d.getMinutes();
+    return {
+      minutes: hour * 60 + minute,
+      seconds: d.getSeconds(),
+      hhmm: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+    };
+  }
+}
+
+export function isTimeInWindow(
+  currentMinutes: number,
+  startHHMM: string,
+  endHHMM: string
+): boolean {
+  const start = parseTimeToMinutes(startHHMM);
+  const end = parseTimeToMinutes(endHHMM);
+  if (start === null || end === null) return false;
+  if (start === end) return true; // 24h window
+  if (start < end) {
+    return currentMinutes >= start && currentMinutes < end;
+  }
+  // Crosses midnight (e.g., 22:00 -> 02:00)
+  return currentMinutes >= start || currentMinutes < end;
+}
+
+export function isActivityTimerExpired(
+  item: ActivityItem,
+  nowMs: number,
+  fallbackStartMs: number = nowMs
+): boolean {
+  const mode = item.timerMode ?? 'countup_open';
+  if (mode === 'countup_open') return false;
+  if (item.autoStopOnTimerEnd === false) return false;
+  if (!item.durationMinutes || item.durationMinutes <= 0) return false;
+
+  const rawStartMs = item.startedAt ? Date.parse(item.startedAt) : fallbackStartMs;
+  if (!Number.isFinite(rawStartMs)) return false;
+  return nowMs >= rawStartMs + Math.round(item.durationMinutes * 60 * 1000);
+}
+
+export function resolveActiveScheduledActivities(
+  presence: PresenceConfig,
+  nowMs: number = Date.now()
+): ActivityItem[] {
+  if (!presence.active || !Array.isArray(presence.activities)) {
+    return [];
+  }
+
+  const fallbackStart = presence.startedAt ? Date.parse(presence.startedAt) : nowMs;
+  const safeFallbackStart = Number.isFinite(fallbackStart) ? fallbackStart : nowMs;
+
+  const eligible = presence.activities.filter(
+    (item) =>
+      Boolean(item && item.enabled && item.name.trim()) &&
+      !isActivityTimerExpired(item, nowMs, safeFallbackStart)
+  );
+  if (eligible.length === 0) return [];
+
+  if (presence.scheduleMode === 'simultaneous') {
+    return eligible.slice(0, 5);
+  }
+
+  // Scheduled mode: strictly ONE active activity matching the current time range
+  const { minutes } = getTimePartsInTimezone(nowMs, presence.timezone);
+  const scheduledMatch = eligible.find((item) => {
+    if (!item.scheduleEnabled) return true;
+    return isTimeInWindow(minutes, item.startTime, item.endTime);
+  });
+
+  return scheduledMatch ? [scheduledMatch] : [];
+}
+
+export function computeActivityTimestamps(
+  item: ActivityItem,
+  nowMs: number,
+  timezone?: string,
+  fallbackStartMs: number = nowMs
+): { start: number; end?: number } {
+  const mode = item.timerMode ?? 'countup_open';
+  const rawStartMs = item.startedAt ? Date.parse(item.startedAt) : fallbackStartMs;
+  const baseStart = Number.isFinite(rawStartMs) ? rawStartMs : fallbackStartMs;
+
+  // Open count-up OR bounded count-up (00:00 -> X min):
+  // Discord renders a clean elapsed count-up clock whenever ONLY `start` is sent (no `end`).
+  if (mode === 'countup_open' || mode === 'countup_limit') {
+    return { start: baseStart };
+  }
+
+  if (item.durationMinutes && item.durationMinutes > 0) {
+    const durationMs = Math.round(item.durationMinutes * 60 * 1000);
+    const startMin = parseTimeToMinutes(item.startTime);
+    if (item.scheduleEnabled && startMin !== null && !item.startedAt) {
+      const { minutes: curMin, seconds: curSec } = getTimePartsInTimezone(nowMs, timezone);
+      let deltaMinutes = curMin - startMin;
+      if (deltaMinutes < 0) deltaMinutes += 24 * 60;
+      const elapsedMs = (deltaMinutes * 60 + curSec) * 1000;
+      if (elapsedMs >= 0 && elapsedMs < durationMs) {
+        const start = nowMs - elapsedMs;
+        return { start, end: start + durationMs };
+      }
+    }
+    return { start: baseStart, end: baseStart + durationMs };
+  }
+
+  return { start: baseStart };
 }
 
 export type ExternalAssetResolution =
@@ -748,26 +1014,32 @@ export type ExternalAssetResolution =
 
 export function buildGatewayActivitiesPayload(
   presence: PresenceConfig,
-  externalAssetResolver?: (appId: string, imageUrl: string) => ExternalAssetResolution
+  externalAssetResolver?: (appId: string, imageUrl: string) => ExternalAssetResolution,
+  nowMs: number = Date.now()
 ) {
   if (!presence.active || !Array.isArray(presence.activities)) {
     return [];
   }
 
-  const defaultStartMs = presence.startedAt ? Date.parse(presence.startedAt) : Date.now();
-  const fallbackStart = Number.isFinite(defaultStartMs) ? defaultStartMs : Date.now();
+  const defaultStartMs = presence.startedAt ? Date.parse(presence.startedAt) : nowMs;
+  const fallbackStart = Number.isFinite(defaultStartMs) ? defaultStartMs : nowMs;
+  const activeItems = resolveActiveScheduledActivities(presence, nowMs);
   const result: Array<Record<string, unknown>> = [];
 
-  for (const item of presence.activities) {
+  for (const item of activeItems) {
     if (!item || !item.enabled || !item.name.trim()) continue;
 
-    const itemStartMs = item.startedAt ? Date.parse(item.startedAt) : fallbackStart;
-    const safeStart = Number.isFinite(itemStartMs) ? itemStartMs : fallbackStart;
+    const timestamps = computeActivityTimestamps(
+      item,
+      nowMs,
+      presence.timezone,
+      fallbackStart
+    );
 
     const activity: Record<string, unknown> = {
       name: item.name.trim().slice(0, 128),
       type: item.activityType,
-      timestamps: { start: safeStart },
+      timestamps,
     };
 
     let effectiveAppId: string | null =
@@ -786,8 +1058,17 @@ export function buildGatewayActivitiesPayload(
           : 'https://twitch.tv/discord';
     }
 
-    if (item.details.trim()) {
-      activity.details = item.details.trim().slice(0, 128);
+    const episode = (item.episodeNumber || '').trim();
+    const rawDetails = item.details.trim();
+    const mergedDetails =
+      item.activityType === 3 && episode
+        ? rawDetails && !rawDetails.includes(episode)
+          ? `${episode} · ${rawDetails}`
+          : rawDetails || episode
+        : rawDetails;
+
+    if (mergedDetails) {
+      activity.details = mergedDetails.slice(0, 128);
     }
     if (item.stateText.trim()) {
       activity.state = item.stateText.trim().slice(0, 128);
@@ -994,6 +1275,8 @@ export function createInitialEngineState(): AppEngineState {
       active: false,
       onlineStatus: 'online',
       applyToAllAccounts: false,
+      scheduleMode: 'scheduled',
+      timezone: 'Asia/Riyadh',
       activities: [
         createDefaultActivityItem(0),
         createDefaultActivityItem(2),
@@ -1004,6 +1287,9 @@ export function createInitialEngineState(): AppEngineState {
       startedAt: null,
     },
     safeQuestMode: true,
+    autoSolveNewQuests: true,
+    lastAutoQuestScanAt: null,
+    nextAutoQuestScanAt: null,
     logs: [
       {
         id: 'init-1',

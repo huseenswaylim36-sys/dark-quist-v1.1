@@ -4,11 +4,14 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   Film,
+  Gamepad2,
   History,
   Image as ImageIcon,
   Lock,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
@@ -22,16 +25,24 @@ import {
   PROFILE_PRESET_IDEAS,
   type ProfilePresetIdea,
 } from '../lib/nameDecorator';
-import { getDiscordAchievementCatalog, sanitizeHttpUrl } from '../lib/questEngine';
+import {
+  computeGamingAndStreamingSummary,
+  getDiscordAchievementCatalog,
+  sanitizeHttpUrl,
+} from '../lib/questEngine';
 import type {
   ActivityItem,
   DiscordOnlineStatus,
   ManagedAccountSummary,
+  PresenceScheduleMode,
   ProfileIdeaResult,
+  ProfileSearchCategory,
+  VoiceSessionState,
 } from '../lib/types';
 
 interface DiscordProfileViewProps {
   selectedAccount: ManagedAccountSummary | null;
+  voiceSession: VoiceSessionState;
   onRefreshProfile: (accountId: string) => Promise<void>;
   onUpdateProfile: (
     accountId: string,
@@ -51,17 +62,21 @@ interface DiscordProfileViewProps {
   ) => Promise<{ warning?: string }>;
   onSearchProfiles: (
     query: string,
-    category?: 'all' | 'anime' | 'video'
+    category?: ProfileSearchCategory
   ) => Promise<ProfileIdeaResult[]>;
+  onDownloadMedia: (url: string, filename: string) => Promise<void>;
   onApplyPresetPresence: (payload: {
     onlineStatus: DiscordOnlineStatus;
     applyToAllAccounts: boolean;
+    scheduleMode?: PresenceScheduleMode;
+    timezone?: string;
     activities: ActivityItem[];
   }) => Promise<{ assetWarnings?: string[] } | void>;
   onGoConnect: () => void;
 }
 
-type SearchCategoryTab = 'all' | 'video' | 'anime';
+type SearchCategoryTab = ProfileSearchCategory;
+type PresetCategoryTab = 'all' | 'luxury' | 'gaming' | 'anime' | 'video';
 type AchievementFilterTab = 'all' | 'unlocked';
 
 function readFileAsDataUri(file: File): Promise<string> {
@@ -81,10 +96,12 @@ function readFileAsDataUri(file: File): Promise<string> {
 
 export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   selectedAccount,
+  voiceSession,
   onRefreshProfile,
   onUpdateProfile,
   onRestoreBackup,
   onSearchProfiles,
+  onDownloadMedia,
   onApplyPresetPresence,
   onGoConnect,
 }) => {
@@ -102,15 +119,18 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   const [bannerUrlInput, setBannerUrlInput] = useState('');
   const [bannerDataUri, setBannerDataUri] = useState<string | null>(null);
   const [accentInput, setAccentInput] = useState(profile?.accentColor || '#5865F2');
+  const [accentTouched, setAccentTouched] = useState(false);
 
   const [previewAvatarOverride, setPreviewAvatarOverride] = useState<string | null>(null);
   const [previewBannerOverride, setPreviewBannerOverride] = useState<string | null>(null);
   const [previewAccentOverride, setPreviewAccentOverride] = useState<string | null>(null);
 
-  const [achievementFilter, setAchievementFilter] = useState<AchievementFilterTab>('all');
+  const [achievementFilter, setAchievementFilter] = useState<AchievementFilterTab>('unlocked');
+  const [presetCategory, setPresetCategory] = useState<PresetCategoryTab>('all');
 
   const [refreshing, setRefreshing] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileWarning, setProfileWarning] = useState<string | null>(null);
@@ -129,6 +149,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
     setDecoratedName(nextName);
     setBioInput(profile?.bio || '');
     setAccentInput(profile?.accentColor || '#5865F2');
+    setAccentTouched(false);
     setPreviewAvatarOverride(null);
     setPreviewBannerOverride(null);
     setPreviewAccentOverride(null);
@@ -137,9 +158,18 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   const variants = useMemo(() => generateDecoratedNames(baseName), [baseName]);
 
   const badges = useMemo(() => profile?.badges ?? [], [profile?.badges]);
-  const achievementsCatalog = useMemo(() => getDiscordAchievementCatalog(badges), [badges]);
+  const accountQuests = selectedAccount?.quests ?? [];
+  const gamingStreamingSummary = useMemo(
+    () => computeGamingAndStreamingSummary(accountQuests, voiceSession),
+    [accountQuests, voiceSession]
+  );
+  const achievementsCatalog = useMemo(
+    () => getDiscordAchievementCatalog(badges, accountQuests, voiceSession),
+    [badges, accountQuests, voiceSession]
+  );
   const extraAccountBadges = useMemo(() => {
     const knownPrefixes = [
+      'streaming',
       'quest_completed',
       'orbs_apprentice',
       'active_developer',
@@ -165,13 +195,46 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
     [achievementsCatalog, extraAccountBadges.length]
   );
 
+  const filteredPresets = useMemo(
+    () =>
+      presetCategory === 'all'
+        ? PROFILE_PRESET_IDEAS
+        : PROFILE_PRESET_IDEAS.filter((p) => p.categoryId === presetCategory),
+    [presetCategory]
+  );
+
+  const triggerDownload = async (key: string, url: string | null | undefined, filename: string) => {
+    if (!url) return;
+    setProfileError(null);
+    setDownloadingKey(key);
+    try {
+      await onDownloadMedia(url, filename);
+      setProfileMsg(`تم بدء تحميل الملف (${filename}) بنجاح.`);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'تعذر تحميل الصورة.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
   const runSearch = async (
     queryText = searchQuery,
     category: SearchCategoryTab = searchCategory
   ) => {
     setSearchingProfiles(true);
     try {
-      const defaultQuery = category === 'video' ? 'Batman' : 'Gojo';
+      const defaultQuery =
+        category === 'luxury'
+          ? 'cyberpunk'
+          : category === 'discord'
+            ? 'gaming'
+            : category === 'video'
+              ? 'Arcane'
+              : category === 'gaming'
+                ? 'Valorant'
+                : category === 'music'
+                  ? 'Fairuz'
+                  : 'Gojo';
       const results = await onSearchProfiles(
         queryText.trim() || defaultQuery,
         category
@@ -241,7 +304,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         avatarUrl: !avatarDataUri && avatarUrlInput.trim() ? avatarUrlInput.trim() : undefined,
         bannerDataUri: bannerDataUri || undefined,
         bannerUrl: !bannerDataUri && bannerUrlInput.trim() ? bannerUrlInput.trim() : undefined,
-        accentColor: accentInput,
+        accentColor: accentTouched ? accentInput : undefined,
       },
       'تم تفعيل وحفظ التغييرات على حسابك في ديسكورد مع الاحتفاظ بنسخة سابقة لبروفايلك.'
     );
@@ -270,6 +333,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
     setProfileWarning(null);
     setSavingProfile(true);
     try {
+      let profileUpdatedOk = false;
+      let profileFailMsg = '';
       let warningText = '';
       try {
         const res = await onUpdateProfile(selectedAccount.id, {
@@ -279,28 +344,44 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           bannerUrl: preset.bannerUrl,
           accentColor: preset.accentHex,
         });
+        profileUpdatedOk = true;
         if (res.warning) warningText = res.warning;
       } catch (profileErr) {
-        warningText =
-          profileErr instanceof Error ? profileErr.message : 'تعذر تطبيق بعض عناصر البروفايل.';
+        profileFailMsg =
+          profileErr instanceof Error ? profileErr.message : 'تعذر تحديث البروفايل على ديسكورد.';
+      }
+
+      let browserTz = 'Asia/Riyadh';
+      try {
+        browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Riyadh';
+      } catch {
+        // Keep default
       }
 
       await onApplyPresetPresence({
         onlineStatus: preset.onlineStatus,
         applyToAllAccounts: false,
+        scheduleMode: 'scheduled',
+        timezone: browserTz,
         activities: preset.activities,
       });
 
       setPreviewAvatarOverride(null);
       setPreviewBannerOverride(null);
       setPreviewAccentOverride(null);
-      setProfileMsg(
-        `تم تفعيل بروفايل «${preset.titleAr}» (صورة + بنر + أنشطة) وحفظ نسخة سابقة لبروفايلك.`
-      );
-      if (warningText) setProfileWarning(warningText);
+
+      if (profileUpdatedOk) {
+        setProfileMsg(
+          `تم تفعيل بروفايل «${preset.titleAr}» (صورة + اسم + بايو + أنشطة مجدولة) وحفظ نسخة سابقة لبروفايلك.`
+        );
+        if (warningText) setProfileWarning(warningText);
+      } else {
+        setProfileError(profileFailMsg);
+        setProfileWarning('تم تفعيل أنشطة الحالة المجدولة، لكن تحديث بيانات البروفايل في ديسكورد رُفض بالسبب أعلاه.');
+      }
     } catch (err) {
       setProfileError(
-        err instanceof Error ? err.message : 'تعذر تفعيل البروفايل بالكامل على ديسكورد.'
+        err instanceof Error ? err.message : 'تعذر تفعيل البروفايل على ديسكورد.'
       );
     } finally {
       setSavingProfile(false);
@@ -389,6 +470,40 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             />
 
             <div className="flex flex-wrap items-center gap-2 pt-14 sm:pt-0">
+              {displayAvatar && (
+                <button
+                  type="button"
+                  disabled={downloadingKey === 'hero-avatar'}
+                  onClick={() =>
+                    void triggerDownload(
+                      'hero-avatar',
+                      displayAvatar,
+                      `discord-avatar-${selectedAccount?.username || 'profile'}.png`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  {downloadingKey === 'hero-avatar' ? 'جاري التحميل...' : 'تحميل الصورة'}
+                </button>
+              )}
+              {displayBanner && (
+                <button
+                  type="button"
+                  disabled={downloadingKey === 'hero-banner'}
+                  onClick={() =>
+                    void triggerDownload(
+                      'hero-banner',
+                      displayBanner,
+                      `discord-banner-${selectedAccount?.username || 'profile'}.jpg`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  {downloadingKey === 'hero-banner' ? 'جاري التحميل...' : 'تحميل البنر'}
+                </button>
+              )}
               {hasPreviewOverride && (
                 <button
                   type="button"
@@ -456,6 +571,11 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           {profileWarning && (
             <p className="mb-4 text-xs text-amber-300 font-medium">{profileWarning}</p>
           )}
+          {profile?.profileFetchWarning && (
+            <p className="mb-4 text-xs text-amber-300 font-medium">
+              {profile.profileFetchWarning}
+            </p>
+          )}
 
           {/* Bio + Previous Profile Backups */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-white/8">
@@ -522,16 +642,108 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Complete Discord Achievements & Account Badges Section */}
-          <div className="mt-6 pt-5 border-t border-white/8 space-y-4">
+          {/* Complete Discord Achievements, Gaming Hours & Streaming Badges Section */}
+          <div className="mt-6 pt-5 border-t border-white/8 space-y-5">
+            {/* Gaming & Streaming Hours Badge Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-lg bg-[#5865F2]/15 border border-[#5865F2]/30 flex items-center justify-center shrink-0">
+                  <Radio className="h-5 w-5 text-[#818CF8]" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-slate-400">شارة الستريمنغ وساعات البث</p>
+                  <p className="text-sm font-bold text-white truncate">
+                    {gamingStreamingSummary.streamingTier >= 1
+                      ? `${gamingStreamingSummary.streamingTierNameAr} (المستوى ${gamingStreamingSummary.streamingTier})`
+                      : 'لم تُفتح بعد (أكمل 5 س بث)'}
+                  </p>
+                  <p className="text-[11px] text-slate-400 font-mono-tabular mt-0.5">
+                    {gamingStreamingSummary.streamingHoursTotal.toFixed(2)} س بث · {gamingStreamingSummary.streamingProgressPercent}% نحو {gamingStreamingSummary.streamingNextTierHours} س
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                  <Gamepad2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-slate-400">شارة الألعاب وساعات اللعب</p>
+                  <p className="text-sm font-bold text-white font-mono-tabular truncate">
+                    {gamingStreamingSummary.gamingHoursTotal.toFixed(2)} ساعة مسجلة
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {gamingStreamingSummary.completedPlayQuests} مهمة ألعاب مكتملة · {gamingStreamingSummary.completedVideoQuests} فيديو
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                  <Award className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-slate-400">شارات الحساب الحقيقية</p>
+                  <p className="text-sm font-bold text-white font-mono-tabular truncate">
+                    {badges.length} شارة رسمية في ديسكورد
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {gamingStreamingSummary.completedStreamQuests} مهمة بث جماعي منجزة
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Real Unlocked Badges directly from Discord Account */}
+            {selectedAccount && (
+              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-white flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                    شارات حسابك الفعلية كما يرجعها ديسكورد ({badges.length})
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    مأخوذة مباشرة من ملف حسابك الرسمي دون إضافة أي شارات غير مملوكة
+                  </span>
+                </div>
+
+                {badges.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    لم يرجع ديسكورد شارات نشطة على هذا الحساب بعد — اضغط «تحديث البروفايل والشارات» لإعادة الفحص.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {badges.map((b) => (
+                      <div
+                        key={b.id}
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#121722] border border-emerald-500/35 px-3 py-1.5"
+                      >
+                        {b.iconUrl ? (
+                          <img
+                            src={b.iconUrl}
+                            alt={b.description}
+                            referrerPolicy="no-referrer"
+                            className="h-5 w-5 object-contain shrink-0"
+                          />
+                        ) : (
+                          <Award className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="text-xs font-medium text-white">{b.description}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <Award className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
-                  كل إنجازات وشارات ديسكورد ({unlockedCount} مفتوحة في حسابك)
+                  شاراتك المفتوحة ودليل الإنجازات ({unlockedCount} مفتوحة حالياً)
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  عرض شامل لجميع الشارات الرسمية والإنجازات (Nitro، Booster، Quests، Active Developer، HypeSquad، وشارات السيرفرات).
+                  تظهر افتراضياً الشارات التي تمتلكها فعلاً وشارات الألعاب والستريمنغ الخاصة بك — ويمكنك التبديل لعرض كل شارات ديسكورد.
                 </p>
               </div>
 
@@ -540,19 +752,6 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 aria-label="تصفية الإنجازات"
                 className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={achievementFilter === 'all'}
-                  onClick={() => setAchievementFilter('all')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                    achievementFilter === 'all'
-                      ? 'bg-[#5865F2] text-white'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  كل الإنجازات ({achievementsCatalog.length + extraAccountBadges.length})
-                </button>
                 <button
                   type="button"
                   role="tab"
@@ -566,11 +765,24 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 >
                   المفتوحة بحسابي ({unlockedCount})
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={achievementFilter === 'all'}
+                  onClick={() => setAchievementFilter('all')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
+                    achievementFilter === 'all'
+                      ? 'bg-[#5865F2] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  كل الشارات المرجعية ({achievementsCatalog.length + extraAccountBadges.length})
+                </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {/* Extra unlocked badges from account (e.g., guild badges, tenure tiers) */}
+              {/* Extra unlocked badges from account (e.g., guild badges, partner badges) */}
               {extraAccountBadges.map((badge) => (
                 <div
                   key={badge.id}
@@ -785,6 +997,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 value={accentInput}
                 onChange={(e) => {
                   setAccentInput(e.target.value);
+                  setAccentTouched(true);
                   setPreviewAccentOverride(e.target.value);
                 }}
                 className="h-9 w-full rounded-lg bg-[#0B0E14] border border-white/10 p-1 cursor-pointer"
@@ -792,9 +1005,17 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             </div>
           </div>
 
+          {(profileError || profileMsg || profileWarning) && (
+            <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-3 space-y-1 text-xs">
+              {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
+              {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
+              {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-xs text-slate-400">
-              يتم التعديل بأمان وحفظ نسخة احتياطية كاملة لبروفايلك السابق تلقائياً.
+              يتم التعديل بأمان وحفظ نسخة احتياطية كاملة لبروفايلك السابق تلقائياً (الصور المدعومة في ديسكورد: PNG / JPG / GIF).
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -862,20 +1083,61 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         </div>
       </section>
 
-      {/* Section 3: Curated Ready-Made Profiles (Avatar + Banner + Name + Bio + Activities) */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-4">
-        <div>
-          <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
-            بروفايلات جاهزة متكاملة (صورة + بنر + اسم + أنشطة)
-          </h2>
-          <p className="mt-1 text-xs text-slate-400">
-            فعّل أي بروفايل جاهز ليتم وضع صورته وبنره وأنشطته على حسابك في ديسكورد مع حفظ نسخة احتياطية لبروفايلك السابق.
-          </p>
+      {/* Section 3: Curated Ready-Made Real Profiles from Official & 4K Sources */}
+      <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              بروفايلات أصلية وفخمة جاهزة ({filteredPresets.length})
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              مجموعة مختارة من أعمال Wallhaven 4K وSteam وRiot Games وAniList وTVMaze — يمكنك تفعيلها مباشرة أو تحميل الصورة والبنر على جهازك.
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="تصنيف البروفايلات الجاهزة"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
+          >
+            {(
+              [
+                { id: 'all', label: `الكل (${PROFILE_PRESET_IDEAS.length})` },
+                { id: 'luxury', label: 'فخم 4K' },
+                { id: 'gaming', label: 'ألعاب' },
+                { id: 'anime', label: 'أنمي' },
+                { id: 'video', label: 'مسلسلات وأفلام' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={presetCategory === tab.id}
+                onClick={() => setPresetCategory(tab.id)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
+                  presetCategory === tab.id
+                    ? 'bg-[#5865F2] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {PROFILE_PRESET_IDEAS.map((preset) => (
+        {(profileError || profileMsg || profileWarning) && (
+          <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-3 space-y-1 text-xs">
+            {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
+            {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
+            {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredPresets.map((preset) => (
             <article
               key={preset.id}
               data-testid={`preset-profile-${preset.id}`}
@@ -902,8 +1164,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                       referrerPolicy="no-referrer"
                       className="h-16 w-16 rounded-full object-cover border-4 border-[#0B0E14] bg-[#121722] shrink-0"
                     />
-                    <span className="text-xs text-slate-300 bg-[#121722]/90 border border-white/10 px-2.5 py-1 rounded-md">
-                      {preset.categoryAr}
+                    <span className="text-[11px] text-slate-300 bg-[#121722]/95 border border-white/10 px-2.5 py-1 rounded-md">
+                      {preset.categoryAr} · {preset.sourceName}
                     </span>
                   </div>
 
@@ -911,68 +1173,107 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     <h3 className="font-display text-sm font-bold text-white">
                       {preset.titleAr}
                     </h3>
-                    <p className="text-xs text-[#818CF8] font-medium">
+                    <p className="text-xs text-[#818CF8] font-medium truncate">
                       الاسم: {preset.nameTemplate(baseName)}
                     </p>
                     <p className="text-xs text-slate-300 whitespace-pre-line">{preset.bio}</p>
-                    <p className="text-xs text-slate-400">
-                      الأنشطة: {preset.activities.map((a) => a.name).join(' + ')}
+                    <p className="text-xs text-slate-400 truncate">
+                      الجدول: {preset.activities.map((a) => a.name).join(' · ')}
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="px-4 pb-4 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewAvatarOverride(preset.avatarUrl);
-                    setPreviewBannerOverride(preset.bannerUrl);
-                    setPreviewAccentOverride(preset.accentHex);
-                    setDecoratedName(preset.nameTemplate(baseName));
-                    setBioInput(preset.bio);
-                  }}
-                  className="rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap"
-                >
-                  معاينة
-                </button>
-                <button
-                  type="button"
-                  disabled={savingProfile}
-                  onClick={() => void handleApplyPreset(preset)}
-                  className="flex-1 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
-                >
-                  {savingProfile ? 'جاري التفعيل...' : 'تفعيل على ديسكورد (صورة + بنر)'}
-                </button>
+              <div className="px-4 pb-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewAvatarOverride(preset.avatarUrl);
+                      setPreviewBannerOverride(preset.bannerUrl);
+                      setPreviewAccentOverride(preset.accentHex);
+                      setDecoratedName(preset.nameTemplate(baseName));
+                      setBioInput(preset.bio);
+                    }}
+                    className="rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap"
+                  >
+                    معاينة
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingProfile}
+                    onClick={() => void handleApplyPreset(preset)}
+                    className="flex-1 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                  >
+                    {savingProfile ? 'جاري التفعيل...' : 'تفعيل على ديسكورد'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={downloadingKey === `preset-av-${preset.id}`}
+                    onClick={() =>
+                      void triggerDownload(
+                        `preset-av-${preset.id}`,
+                        preset.avatarUrl,
+                        `${preset.id}-avatar.jpg`
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                  >
+                    <Download className="h-3 w-3 text-[#818CF8]" aria-hidden="true" />
+                    تحميل الصورة
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingKey === `preset-bn-${preset.id}`}
+                    onClick={() =>
+                      void triggerDownload(
+                        `preset-bn-${preset.id}`,
+                        preset.bannerUrl,
+                        `${preset.id}-banner.jpg`
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                  >
+                    <Download className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                    تحميل البنر
+                  </button>
+                </div>
               </div>
             </article>
           ))}
         </div>
       </section>
 
-      {/* Section 4: Internet Search for Video/Movie & Anime Profiles (Avatars + Banners) */}
+      {/* Section 4: Expanded Trusted External Sources (Wallhaven 4K, Discord Discovery/Servers, Steam, Riot, Nekos GIFs, AniList, TVMaze, Apple Music) */}
       <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Film className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
-              البحث من الإنترنت: بروفايلات صور فيديوهات وأفلام وشخصيات مع بنرات
+              مكتبة البحث الموسّعة للصور والبنرات وسيرفرات ديسكورد
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              اختر فئة البحث (بما فيها بروفايلات صور فيديوهات وأفلام) لمعاينة الصورة والبنر أو تفعيلها مباشرة على حسابك.
+              يجلب تصاميم فخمة 4K وصور متحركة وبنرات وسيرفرات حقيقية من Wallhaven وDiscord Discovery وSteam وNekos.best وRiot Games وAniList وTVMaze مع تحميل مباشر.
             </p>
           </div>
 
           <div
             role="tablist"
             aria-label="تصنيف بروفايلات الإنترنت"
-            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
           >
             {(
               [
                 { id: 'all', label: 'الكل' },
-                { id: 'video', label: 'بروفايلات صور فيديوهات وأفلام' },
-                { id: 'anime', label: 'أنمي وشخصيات' },
+                { id: 'luxury', label: 'فخم 4K · Wallhaven' },
+                { id: 'discord', label: 'سيرفرات وبروفايلات ديسكورد' },
+                { id: 'gaming', label: 'ألعاب · Steam / Riot' },
+                { id: 'anime', label: 'أنمي وGIFs · Nekos / AniList' },
+                { id: 'video', label: 'أفلام ومسلسلات' },
+                { id: 'music', label: 'موسيقى' },
               ] as const
             ).map((tab) => (
               <button
@@ -1006,14 +1307,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <label htmlFor="internet-profile-search" className="sr-only">
-              ابحث عن شخصية أو فيلم أو فيديو
+              ابحث عن شخصية أو لعبة أو خلفية فخمة أو سيرفر ديسكورد
             </label>
             <input
               id="internet-profile-search"
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث بالإنترنت (مثال: Batman، Arcane، Gojo، Breaking Bad، Cyberpunk)..."
+              placeholder="ابحث بالإنجليزية (مثال: cyberpunk, samurai, dark knight, valorant, gojo, arcane, car, space)..."
               className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2.5 pr-10 pl-4 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
             />
           </div>
@@ -1022,13 +1323,21 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             disabled={searchingProfiles}
             className="rounded-lg bg-[#5865F2] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            {searchingProfiles ? 'جاري البحث...' : 'بحث في الإنترنت'}
+            {searchingProfiles ? 'جاري البحث...' : 'بحث في المصادر الموثوقة'}
           </button>
         </form>
 
+        {(profileError || profileMsg || profileWarning) && (
+          <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-3 space-y-1 text-xs">
+            {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
+            {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
+            {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
+          </div>
+        )}
+
         {internetProfiles.length === 0 && !searchingProfiles ? (
           <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-6 text-center text-xs text-slate-400">
-            لا توجد نتائج مطابقة حالياً — جرّب كلمة بحث أخرى بالإنجليزية أو بدّل الفئة.
+            لا توجد نتائج مطابقة حالياً — جرّب كلمة بحث أخرى بالإنجليزية أو بدّل المصدر.
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1041,7 +1350,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   className="rounded-xl bg-[#0B0E14] border border-white/8 overflow-hidden flex flex-col justify-between"
                 >
                   <div>
-                    <div className="h-20 w-full bg-[#1A202E] relative overflow-hidden">
+                    <div className="h-24 w-full bg-[#1A202E] relative overflow-hidden">
                       {item.bannerUrl ? (
                         <img
                           src={item.bannerUrl}
@@ -1051,6 +1360,11 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                         />
                       ) : (
                         <div className="h-full w-full bg-gradient-to-r from-[#1A202E] to-[#262E42]" />
+                      )}
+                      {item.sourceName && (
+                        <span className="absolute top-2 left-2 rounded bg-[#0B0E14]/85 border border-white/10 px-2 py-0.5 text-[10px] text-slate-200">
+                          {item.sourceName}
+                        </span>
                       )}
                     </div>
 
@@ -1079,36 +1393,77 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="px-4 pb-4 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={savingProfile}
-                      onClick={() => void handleApplyInternetProfile(item)}
-                      className="flex-1 rounded-md bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
-                    >
-                      تفعيل على ديسكورد
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreviewAvatarOverride(item.avatarUrl);
-                        setPreviewBannerOverride(item.bannerUrl);
-                        setAvatarUrlInput(item.avatarUrl);
-                        setAvatarDataUri(null);
-                        setBannerUrlInput(item.bannerUrl || '');
-                        setBannerDataUri(null);
-                      }}
-                      className="rounded-md bg-white/10 hover:bg-white/15 px-2.5 py-1.5 text-xs font-medium text-white whitespace-nowrap"
-                    >
-                      معاينة
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(`img-${item.id}`, item.avatarUrl)}
-                      className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white whitespace-nowrap"
-                    >
-                      {copiedId === `img-${item.id}` ? 'تم النسخ' : 'نسخ'}
-                    </button>
+                  <div className="px-4 pb-4 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingProfile}
+                        onClick={() => void handleApplyInternetProfile(item)}
+                        className="flex-1 rounded-md bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+                      >
+                        تفعيل على ديسكورد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewAvatarOverride(item.avatarUrl);
+                          setPreviewBannerOverride(item.bannerUrl);
+                          setAvatarUrlInput(item.avatarUrl);
+                          setAvatarDataUri(null);
+                          setBannerUrlInput(item.bannerUrl || '');
+                          setBannerDataUri(null);
+                        }}
+                        className="rounded-md bg-white/10 hover:bg-white/15 px-2.5 py-1.5 text-xs font-medium text-white whitespace-nowrap"
+                      >
+                        معاينة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(`img-${item.id}`, item.avatarUrl)}
+                        className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white whitespace-nowrap"
+                      >
+                        {copiedId === `img-${item.id}` ? 'تم النسخ' : 'نسخ'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={downloadingKey === `net-av-${item.id}`}
+                        onClick={() =>
+                          void triggerDownload(
+                            `net-av-${item.id}`,
+                            item.avatarUrl,
+                            `${item.id}-avatar.jpg`
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                      >
+                        <Download className="h-3 w-3 text-[#818CF8]" aria-hidden="true" />
+                        تحميل الصورة
+                      </button>
+                      {item.bannerUrl ? (
+                        <button
+                          type="button"
+                          disabled={downloadingKey === `net-bn-${item.id}`}
+                          onClick={() =>
+                            void triggerDownload(
+                              `net-bn-${item.id}`,
+                              item.bannerUrl,
+                              `${item.id}-banner.jpg`
+                            )
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                        >
+                          <Download className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                          تحميل البنر
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center justify-center rounded-md border border-white/5 px-2.5 py-1.5 text-[11px] text-slate-500">
+                          بدون بنر
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </article>
               );

@@ -14,7 +14,9 @@ import type {
   DiscordOnlineStatus,
   MediaShowResult,
   MusicTrackResult,
+  PresenceScheduleMode,
   ProfileIdeaResult,
+  ProfileSearchCategory,
   VoiceAnchorConfig,
 } from './lib/types';
 
@@ -183,7 +185,7 @@ export default function App() {
   const handleSearchProfiles = useCallback(
     async (
       query: string,
-      category: 'all' | 'anime' | 'video' = 'all'
+      category: ProfileSearchCategory = 'all'
     ): Promise<ProfileIdeaResult[]> => {
       const res = await authorizedFetch(
         `/api/search/profiles?q=${encodeURIComponent(query)}&category=${encodeURIComponent(category)}`
@@ -206,6 +208,50 @@ export default function App() {
         throw new Error(data.error ?? 'تعذر رفع الصورة المخصصة.');
       }
       return data.url;
+    },
+    [authorizedFetch]
+  );
+
+  const handleDownloadMedia = useCallback(
+    async (url: string, filename: string): Promise<void> => {
+      const cleanUrl = url.trim();
+      if (!cleanUrl) {
+        throw new Error('لا يوجد رابط صالح للتحميل.');
+      }
+      if (cleanUrl.startsWith('data:')) {
+        const a = document.createElement('a');
+        a.href = cleanUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+      const res = await authorizedFetch(
+        `/api/media/download?url=${encodeURIComponent(cleanUrl)}&filename=${encodeURIComponent(filename)}`
+      );
+      if (!res.ok) {
+        let errorMsg = 'تعذر تحميل الملف.';
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data.error) errorMsg = data.error;
+        } catch {
+          // Ignore JSON parse error
+        }
+        throw new Error(errorMsg);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const fnMatch = cd.match(/filename="([^"]+)"/);
+      const resolvedFilename = fnMatch?.[1] || filename;
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = resolvedFilename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     },
     [authorizedFetch]
   );
@@ -290,6 +336,14 @@ export default function App() {
     await postMutation('/api/quests/safety-mode', { safeQuestMode });
   };
 
+  const handleToggleAutoSolveQuests = async (autoSolveNewQuests: boolean) => {
+    try {
+      await postMutation('/api/quests/auto-solve', { autoSolveNewQuests });
+    } catch (err) {
+      setActionBanner(err instanceof Error ? err.message : 'تعذر تحديث الفحص التلقائي.');
+    }
+  };
+
   const handleStartAllQuests = async () => {
     try {
       await postMutation('/api/quests/start-all');
@@ -309,6 +363,8 @@ export default function App() {
   const handleSetPresence = async (payload: {
     onlineStatus: DiscordOnlineStatus;
     applyToAllAccounts: boolean;
+    scheduleMode?: PresenceScheduleMode;
+    timezone?: string;
     activities: ActivityItem[];
   }): Promise<{ assetWarnings?: string[] }> => {
     const data = await postMutation<{
@@ -492,10 +548,14 @@ export default function App() {
               selectedAccount={selectedAccount}
               presence={engineState.presence}
               safeQuestMode={engineState.safeQuestMode}
+              autoSolveNewQuests={engineState.autoSolveNewQuests}
+              lastAutoQuestScanAt={engineState.lastAutoQuestScanAt}
+              nextAutoQuestScanAt={engineState.nextAutoQuestScanAt}
               onAddAccount={handleAddAccount}
               onSelectAccount={handleSelectAccount}
               onRefreshQuests={handleRefreshQuests}
               onToggleSafeMode={handleToggleSafeMode}
+              onToggleAutoSolveQuests={handleToggleAutoSolveQuests}
               onToggleQuest={(id) => void handleToggleQuest(id)}
               onGoPresence={() => setActiveTab('presence')}
             />
@@ -520,10 +580,12 @@ export default function App() {
           {activeTab === 'profile' && (
             <DiscordProfileView
               selectedAccount={selectedAccount}
+              voiceSession={engineState.voiceSession}
               onRefreshProfile={handleRefreshProfile}
               onUpdateProfile={handleUpdateProfile}
               onRestoreBackup={handleRestoreProfileBackup}
               onSearchProfiles={handleSearchProfiles}
+              onDownloadMedia={handleDownloadMedia}
               onApplyPresetPresence={handleSetPresence}
               onGoConnect={() => setActiveTab('connect')}
             />

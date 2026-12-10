@@ -50,7 +50,10 @@ export interface DetectableGame {
   id: string;
   name: string;
   iconUrl?: string | null;
+  coverUrl?: string | null;
 }
+
+export type ActivityTimerMode = 'countup_open' | 'countup_limit' | 'countdown';
 
 export interface ActivityItem {
   id: string;
@@ -68,6 +71,13 @@ export interface ActivityItem {
   button2Url: string;
   applicationId: string | null;
   startedAt: string | null;
+  scheduleEnabled: boolean;
+  startTime: string; // HH:MM (24h)
+  endTime: string;   // HH:MM (24h)
+  episodeNumber: string;
+  durationMinutes: number | null;
+  timerMode: ActivityTimerMode;
+  autoStopOnTimerEnd: boolean;
 }
 
 export interface ActivityImageCheckResult {
@@ -81,10 +91,14 @@ export interface ActivityImageCheckResult {
   message: string;
 }
 
+export type PresenceScheduleMode = 'scheduled' | 'simultaneous';
+
 export interface PresenceConfig {
   active: boolean;
   onlineStatus: DiscordOnlineStatus;
   applyToAllAccounts: boolean;
+  scheduleMode: PresenceScheduleMode;
+  timezone: string;
   activities: ActivityItem[];
   startedAt: string | null;
 }
@@ -102,7 +116,7 @@ export interface DiscordAchievementCatalogItem {
   descriptionAr: string;
   iconUrl: string;
   unlocked: boolean;
-  category: 'account' | 'nitro' | 'quest' | 'developer';
+  category: 'account' | 'nitro' | 'quest' | 'developer' | 'gaming' | 'streaming';
 }
 
 export interface DiscordProfileInfo {
@@ -116,6 +130,7 @@ export interface DiscordProfileInfo {
   premiumType: number;
   badges: DiscordBadgeInfo[];
   fetchedAt: string;
+  profileFetchWarning?: string | null;
 }
 
 export interface ProfileBackupSummary {
@@ -149,6 +164,15 @@ export interface MediaShowResult {
   url: string;
 }
 
+export type ProfileSearchCategory =
+  | 'all'
+  | 'luxury'
+  | 'gaming'
+  | 'anime'
+  | 'video'
+  | 'discord'
+  | 'music';
+
 export interface ProfileIdeaResult {
   id: string;
   title: string;
@@ -156,7 +180,8 @@ export interface ProfileIdeaResult {
   avatarUrl: string;
   bannerUrl: string | null;
   sourceUrl: string;
-  category?: 'anime' | 'video' | 'gaming' | 'aesthetic';
+  sourceName?: string;
+  category?: 'anime' | 'video' | 'gaming' | 'music' | 'aesthetic' | 'discord';
   isVideoProfile?: boolean;
 }
 
@@ -230,5 +255,8 @@ export interface AppEngineState {
   voiceSession: VoiceSessionState;
   presence: PresenceConfig;
   safeQuestMode: boolean;
+  autoSolveNewQuests: boolean;
+  lastAutoQuestScanAt: string | null;
+  nextAutoQuestScanAt: string | null;
   logs: AutomationLogEntry[];
 }

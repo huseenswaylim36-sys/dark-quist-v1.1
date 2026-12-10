@@ -1,26 +1,39 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Gamepad2,
   Headphones,
   Image as ImageIcon,
+  Layers,
   MonitorPlay,
   Music,
+  Play,
+  PowerOff,
+  RotateCcw,
   Search,
   ShieldCheck,
-  Sparkles,
-  Square,
+  Timer,
   Trophy,
   Tv,
   Upload,
 } from 'lucide-react';
-import { createDefaultActivityItem, sanitizeHttpUrl } from '../lib/questEngine';
+import {
+  computeActivityTimestamps,
+  createDefaultActivityItem,
+  formatDuration,
+  getTimePartsInTimezone,
+  isActivityTimerExpired,
+  resolveActiveScheduledActivities,
+  sanitizeHttpUrl,
+} from '../lib/questEngine';
 import type {
   ActivityImageCheckResult,
   ActivityItem,
+  ActivityTimerMode,
   ActivityType,
   DetectableGame,
   DiscordOnlineStatus,
@@ -28,6 +41,7 @@ import type {
   MediaShowResult,
   MusicTrackResult,
   PresenceConfig,
+  PresenceScheduleMode,
 } from '../lib/types';
 
 interface PresenceStudioViewProps {
@@ -42,6 +56,8 @@ interface PresenceStudioViewProps {
   onSetPresence: (payload: {
     onlineStatus: DiscordOnlineStatus;
     applyToAllAccounts: boolean;
+    scheduleMode: PresenceScheduleMode;
+    timezone: string;
     activities: ActivityItem[];
   }) => Promise<{ assetWarnings?: string[] } | void>;
   onClearPresence: () => Promise<void>;
@@ -50,6 +66,7 @@ interface PresenceStudioViewProps {
 
 const SECTION_META: Array<{
   type: ActivityType;
+  shortAr: string;
   titleAr: string;
   actionWordAr: string;
   descAr: string;
@@ -62,9 +79,10 @@ const SECTION_META: Array<{
 }> = [
   {
     type: 0,
+    shortAr: 'يلعب',
     titleAr: 'وضعية اللعب (Playing)',
     actionWordAr: 'يلعب',
-    descAr: 'إظهار لعبة من قائمة ديسكورد أو أي اسم مخصص مع صورة وأزرار.',
+    descAr: 'اختر لعبة من قائمة ديسكورد أو اكتب اسماً مخصصاً مع مؤقت تصاعدي وصورة وأزرار.',
     nameLabelAr: 'اسم اللعبة',
     namePlaceholder: 'مثال: VALORANT أو GTA V',
     detailsLabelAr: 'الطور / التفاصيل',
@@ -74,9 +92,10 @@ const SECTION_META: Array<{
   },
   {
     type: 2,
+    shortAr: 'يستمع',
     titleAr: 'الاستماع للأغاني (Listening)',
     actionWordAr: 'يستمع إلى',
-    descAr: 'ابحث عن أي أغنية من الإنترنت أو ارفع صورة مخصصة لتظهر على بطاقة ديسكورد.',
+    descAr: 'ابحث عن أي أغنية من الإنترنت أو ارفع صورة مخصصة مع عد تصاعدي أو مدة محددة.',
     nameLabelAr: 'اسم الأغنية',
     namePlaceholder: 'مثال: كيفك أنت',
     detailsLabelAr: 'اسم الفنان',
@@ -86,18 +105,20 @@ const SECTION_META: Array<{
   },
   {
     type: 3,
+    shortAr: 'يشاهد',
     titleAr: 'المشاهدة (Watching)',
     actionWordAr: 'يشاهد',
-    descAr: 'ابحث عن فيلم أو مسلسل أو فيديو، أو ارفع صورة مخصصة مع زر تفاعلي يظهر بديسكورد.',
+    descAr: 'ابحث عن مسلسل أو فيلم أو أنمي واكتب رقم الحلقة ووقت البداية.',
     nameLabelAr: 'اسم الفيلم / المسلسل / الفيديو',
     namePlaceholder: 'مثال: Attack on Titan أو Batman',
-    detailsLabelAr: 'الموسم أو الحلقة',
-    detailsPlaceholder: 'مثال: الحلقة 12 - الموسم الأخير',
+    detailsLabelAr: 'الموسم أو التفاصيل',
+    detailsPlaceholder: 'مثال: الموسم الأخير',
     stateLabelAr: 'وصف إضافي',
     statePlaceholder: 'مثال: جودة 4K',
   },
   {
     type: 1,
+    shortAr: 'يبث مباشر',
     titleAr: 'البث المباشر (Streaming)',
     actionWordAr: 'يبث',
     descAr: 'تظهر مع الشارة البنفسجية ورابط البث وصورة الغلاف وأزرار المشاهدة.',
@@ -110,9 +131,10 @@ const SECTION_META: Array<{
   },
   {
     type: 5,
+    shortAr: 'ينافس',
     titleAr: 'المنافسة (Competing)',
     actionWordAr: 'ينافس في',
-    descAr: 'مناسبة للبطولات والتحديات مع صورة البطولة وزر رابط التسجيل أو البث.',
+    descAr: 'مناسبة للبطولات والتحديات مع عد تصاعدي وصورة البطولة وأزرار تفاعلية.',
     nameLabelAr: 'اسم البطولة أو التحدي',
     namePlaceholder: 'مثال: بطولة الأبطال 2026',
     detailsLabelAr: 'المرحلة',
@@ -186,6 +208,27 @@ function readFileAsDataUri(file: File): Promise<string> {
   });
 }
 
+const TIMEZONE_OPTIONS = [
+  { value: 'Asia/Riyadh', label: 'الرياض / مكة (GMT+3)' },
+  { value: 'Asia/Dubai', label: 'دبي / أبوظبي (GMT+4)' },
+  { value: 'Asia/Kuwait', label: 'الكويت / الدوحة / البحرين (GMT+3)' },
+  { value: 'Africa/Cairo', label: 'القاهرة (GMT+2)' },
+  { value: 'Asia/Amman', label: 'عمّان / دمشق / بيروت (GMT+3)' },
+  { value: 'Africa/Casablanca', label: 'الدار البيضاء / الجزائر / تونس (GMT+1)' },
+  { value: 'Europe/London', label: 'لندن (GMT+0)' },
+  { value: 'UTC', label: 'التوقيت العالمي (UTC)' },
+];
+
+function detectBrowserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Riyadh';
+  } catch {
+    return 'Asia/Riyadh';
+  }
+}
+
+const QUICK_MINUTE_CHIPS = [5, 10, 15, 30, 45, 60] as const;
+
 export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   accounts,
   selectedAccount,
@@ -199,15 +242,26 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   onClearPresence,
   onGoConnect,
 }) => {
+  const [selectedTab, setSelectedTab] = useState<ActivityType>(() => {
+    const activeSlot = presence.activities.find((a) => a.enabled && a.name.trim());
+    return activeSlot?.activityType ?? 0;
+  });
   const [onlineStatus, setOnlineStatus] = useState<DiscordOnlineStatus>(
     presence.onlineStatus || 'online'
   );
   const [applyToAllAccounts, setApplyToAllAccounts] = useState(
     presence.applyToAllAccounts
   );
+  const [scheduleMode, setScheduleMode] = useState<PresenceScheduleMode>(
+    presence.scheduleMode ?? 'simultaneous'
+  );
+  const [timezone, setTimezone] = useState<string>(
+    () => presence.timezone || detectBrowserTimezone()
+  );
   const [activities, setActivities] = useState<ActivityItem[]>(() =>
     mergePresenceActivities(presence.activities)
   );
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [gameQuery, setGameQuery] = useState('');
   const [gameResults, setGameResults] = useState<DetectableGame[]>([]);
@@ -231,14 +285,25 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [assetWarningMsg, setAssetWarningMsg] = useState<string | null>(null);
+
   const lastSyncedJsonRef = useRef<string>(JSON.stringify(presence));
+  const localDirtyRef = useRef<boolean>(false);
+
+  // Tick every 1 second so Count-Up timers increment smoothly live in UI
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     const serialized = JSON.stringify(presence);
     if (serialized === lastSyncedJsonRef.current) return;
     lastSyncedJsonRef.current = serialized;
+    if (localDirtyRef.current) return;
     setOnlineStatus(presence.onlineStatus || 'online');
     setApplyToAllAccounts(presence.applyToAllAccounts);
+    setScheduleMode(presence.scheduleMode ?? 'simultaneous');
+    if (presence.timezone) setTimezone(presence.timezone);
     setActivities(mergePresenceActivities(presence.activities));
   }, [presence]);
 
@@ -259,6 +324,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   }, [gameQuery, onSearchGames]);
 
   const updateSlot = (type: ActivityType, patch: Partial<ActivityItem>) => {
+    localDirtyRef.current = true;
     setActivities((prev) =>
       prev.map((item) => (item.activityType === type ? { ...item, ...patch } : item))
     );
@@ -268,6 +334,48 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
         delete next[type];
         return next;
       });
+    }
+  };
+
+  const applyPresenceNow = async (
+    nextActivities: ActivityItem[],
+    nextScheduleMode: PresenceScheduleMode = scheduleMode,
+    customSuccess?: string
+  ) => {
+    setErrorMsg(null);
+    setSavedMsg(null);
+    setAssetWarningMsg(null);
+    setSaving(true);
+    try {
+      const res = await onSetPresence({
+        onlineStatus,
+        applyToAllAccounts,
+        scheduleMode: nextScheduleMode,
+        timezone,
+        activities: nextActivities,
+      });
+      localDirtyRef.current = false;
+      const enabledCount = nextActivities.filter((a) => a.enabled && a.name.trim()).length;
+      if (customSuccess) {
+        setSavedMsg(customSuccess);
+      } else if (enabledCount === 0) {
+        setSavedMsg('تم إيقاف الحالة وتصفير المؤقت بنجاح.');
+      } else {
+        setSavedMsg(
+          nextScheduleMode === 'simultaneous'
+            ? `تم التفعيل — تعمل (${enabledCount}) حالات متفاعلة معاً بعدّ تصاعدي حي.`
+            : `تم حفظ وتفعيل الجدول الزمني (${enabledCount} حالات).`
+        );
+      }
+      if (res && res.assetWarnings && res.assetWarnings.length > 0) {
+        setAssetWarningMsg(
+          `تنبيه صور من ديسكورد: (${res.assetWarnings.join('، ')}) — جرّب رابط صورة آخر أو اضغط فحص الصورة.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ وتفعيل الحالات.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -344,37 +452,154 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
     }
   };
 
-  const handleSubmitAll = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleStartSingleSlotFromZero = async (type: ActivityType) => {
+    const slot = activities.find((a) => a.activityType === type);
+    if (!slot || !slot.name.trim()) {
+      setErrorMsg('اكتب اسم النشاط أو اختره أولاً قبل التفعيل.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const updated = activities.map((a) =>
+      a.activityType === type
+        ? {
+            ...a,
+            enabled: true,
+            startedAt: nowIso,
+          }
+        : a
+    );
+    localDirtyRef.current = false;
+    setActivities(updated);
+    if (accounts.length === 0) {
+      setSavedMsg(`تعمل معاينة «${slot.name}» من 00:00 — اربط حسابك لإظهارها على ديسكورد.`);
+      return;
+    }
+    await applyPresenceNow(
+      updated,
+      scheduleMode,
+      `تم تفعيل «${slot.name}» والبدء بالعد من الدقيقة 00:00 بنجاح.`
+    );
+  };
+
+  const handleCancelSingleSlot = async (type: ActivityType) => {
+    const updated = activities.map((a) =>
+      a.activityType === type
+        ? {
+            ...a,
+            enabled: false,
+            startedAt: null,
+          }
+        : a
+    );
+    localDirtyRef.current = false;
+    setActivities(updated);
+
+    const anyRemaining = updated.some((a) => a.enabled && a.name.trim());
+    if (accounts.length === 0) {
+      setSavedMsg('تم إيقاف الحالة وإلغاء مؤقتها.');
+      return;
+    }
+    if (!anyRemaining) {
+      setSaving(true);
+      try {
+        await onClearPresence();
+        setSavedMsg('تم إلغاء المؤقت وإيقاف الحالة عن ديسكورد فوراً.');
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'تعذر إيقاف الحالة.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    await applyPresenceNow(updated, scheduleMode, 'تم إلغاء مؤقت هذه الحالة وإزالتها من العرض.');
+  };
+
+  const handleClearEverythingNow = async () => {
     setErrorMsg(null);
     setSavedMsg(null);
     setAssetWarningMsg(null);
-    const activeCount = activities.filter((a) => a.enabled && a.name.trim()).length;
-    if (activeCount === 0) {
-      setErrorMsg('فعّل حالة واحدة على الأقل واكتب اسمها قبل الحفظ.');
+    const cleared = activities.map((a) => ({
+      ...a,
+      enabled: false,
+      startedAt: null,
+    }));
+    localDirtyRef.current = false;
+    setActivities(cleared);
+    if (accounts.length === 0) {
+      setSavedMsg('تم إيقاف وتصفير جميع الحالات.');
       return;
     }
     setSaving(true);
     try {
-      const res = await onSetPresence({
-        onlineStatus,
-        applyToAllAccounts,
-        activities,
-      });
-      setSavedMsg(`تم تفعيل وحفظ (${activeCount}) حالات في نفس الوقت بنجاح.`);
-      if (res && res.assetWarnings && res.assetWarnings.length > 0) {
-        setAssetWarningMsg(
-          `تنبيه من ديسكورد: تعذر تحويل صورة (${res.assetWarnings.join('، ')}) عبر وكيل الوسائط — جرّب رابط صورة مباشر أو استخدم زر فحص الصور.`
-        );
-      }
+      await onClearPresence();
+      setSavedMsg('تم فصل وإلغاء جميع الحالات والمؤقتات من ديسكورد فوراً.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ وتفعيل الحالات.');
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إيقاف الحالات.');
     } finally {
       setSaving(false);
     }
   };
 
-  const enabledForPreview = activities.filter((a) => a.enabled && a.name.trim());
+  const handleSubmitAll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const enabledCount = activities.filter((a) => a.enabled && a.name.trim()).length;
+    if (enabledCount === 0) {
+      setErrorMsg('فعّل خياراً واحداً على الأقل واكتب اسمه ثم اضغط تفعيل.');
+      return;
+    }
+    // Ensure newly enabled items without a startedAt start cleanly at minute 0
+    const nowIso = new Date().toISOString();
+    const stamped = activities.map((a) =>
+      a.enabled && a.name.trim() && !a.startedAt ? { ...a, startedAt: nowIso } : a
+    );
+    setActivities(stamped);
+    await applyPresenceNow(stamped, scheduleMode);
+  };
+
+  const enabledSlots = useMemo(
+    () =>
+      activities.filter(
+        (a) =>
+          Boolean(a.enabled && a.name.trim()) &&
+          !isActivityTimerExpired(a, nowMs)
+      ),
+    [activities, nowMs]
+  );
+
+  const previewActivities = useMemo(() => {
+    return resolveActiveScheduledActivities(
+      {
+        ...presence,
+        active: true,
+        onlineStatus,
+        applyToAllAccounts,
+        scheduleMode,
+        timezone,
+        activities,
+      },
+      nowMs
+    );
+  }, [presence, onlineStatus, applyToAllAccounts, scheduleMode, timezone, activities, nowMs]);
+
+  const activeNowTypeSet = useMemo(
+    () => new Set(previewActivities.map((a) => a.activityType)),
+    [previewActivities]
+  );
+
+  const currentLocalTime = useMemo(
+    () => getTimePartsInTimezone(nowMs, timezone).hhmm,
+    [nowMs, timezone]
+  );
+
+  const selectedMeta =
+    SECTION_META.find((m) => m.type === selectedTab) ?? SECTION_META[0];
+  const selectedSlot =
+    activities.find((a) => a.activityType === selectedTab) ??
+    createDefaultActivityItem(selectedTab);
+  const selectedCheckResult = imageChecks[selectedTab];
+  const safeSelectedImg = sanitizeHttpUrl(selectedSlot.imageUrl || '');
+  const selectedImgBroken = Boolean(safeSelectedImg && brokenPreviewUrls[safeSelectedImg]);
+
   const previewName =
     selectedAccount?.profile?.globalName ||
     selectedAccount?.globalName ||
@@ -387,22 +612,27 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
     '/src/assets/images/bot_watcher_avatar_1796928688833.jpg';
   const previewAccent = selectedAccount?.profile?.accentColor || '#5865F2';
 
+  const hasAnyActiveOrStarted =
+    presence.active ||
+    enabledSlots.length > 0 ||
+    activities.some((a) => Boolean(a.enabled || a.startedAt));
+
   return (
     <div className="space-y-6">
-      {/* Global Control Bar */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-5 space-y-4">
+      {/* Top Bar: Selectable Activity Options + Simultaneous/Scheduled + Global Emergency Stop */}
+      <section className="rounded-xl bg-[#121722] border border-white/8 p-5 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
-              الاستوديو المتكامل للحالات المتعددة (تظهر معاً في نفس الوقت)
+              <Timer className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              خيارات الحالات والمؤقت التصاعدي المباشر
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              فعّل أكثر من وضعية في آنٍ واحد (لعب + أغنية + مشاهدة + بث + منافسة) مع فحص فوري للصور ورفع صور مخصصة لتظهر في ديسكورد.
+              اضغط على النشاط الذي تريده لتعديله وتفعيله (عد تصاعدي مفتوح من 00:00 أو محدد بدقائق) — كل الحالات المفعّلة تتفاعل معاً وتستطيع فصل أي مؤقت بضغطة زر.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
               disabled={checkingImages}
@@ -410,47 +640,169 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-              {checkingImages ? 'جاري فحص الصور...' : 'فحص صور جميع الحالات'}
+              {checkingImages ? 'جاري الفحص...' : 'فحص صور الحالات'}
             </button>
+
+            {hasAnyActiveOrStarted && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleClearEverythingNow()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50 whitespace-nowrap"
+              >
+                <PowerOff className="h-3.5 w-3.5" aria-hidden="true" />
+                إلغاء وفصل جميع المؤقتات
+              </button>
+            )}
+
             {accounts.length === 0 && (
               <button
                 type="button"
                 onClick={onGoConnect}
                 className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-200 hover:bg-amber-500/20 whitespace-nowrap"
               >
-                اربط حسابك أولاً لتطبيقها على ديسكورد
+                اربط حسابك لتطبيقها على ديسكورد
               </button>
             )}
-            {presence.active &&
-              presence.activities.some((a) => a.enabled && a.name.trim()) && (
-                <button
-                  type="button"
-                  onClick={() => void onClearPresence()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 whitespace-nowrap"
-                >
-                  <Square className="h-3 w-3" aria-hidden="true" />
-                  إيقاف جميع الحالات
-                </button>
-              )}
           </div>
         </div>
 
+        {/* 5 Clickable Option Cards (Only chosen option expands below!) */}
+        <div
+          role="tablist"
+          aria-label="اختيار نوع الحالة"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+        >
+          {SECTION_META.map((meta) => {
+            const slot =
+              activities.find((a) => a.activityType === meta.type) ??
+              createDefaultActivityItem(meta.type);
+            const isSelected = selectedTab === meta.type;
+            const isEnabled = Boolean(slot.enabled && slot.name.trim());
+            const isLive = activeNowTypeSet.has(meta.type);
+            const startMs = slot.startedAt ? Date.parse(slot.startedAt) : null;
+            const elapsedSecs =
+              isEnabled && startMs && Number.isFinite(startMs)
+                ? Math.max(0, Math.floor((nowMs - startMs) / 1000))
+                : 0;
+
+            return (
+              <button
+                key={meta.type}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                data-testid={`activity-tab-${meta.type}`}
+                onClick={() => setSelectedTab(meta.type)}
+                className={`rounded-xl border p-3 text-right transition-all flex flex-col justify-between gap-2 ${
+                  isSelected
+                    ? 'bg-[#5865F2]/20 border-[#5865F2] text-white shadow-sm'
+                    : isEnabled
+                      ? 'bg-emerald-500/8 border-emerald-500/35 text-slate-100 hover:border-emerald-400/60'
+                      : 'bg-[#0B0E14] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span
+                    className={`flex h-8 w-8 items-center justify-center rounded-lg border shrink-0 ${
+                      isSelected
+                        ? 'bg-[#5865F2] border-[#818CF8] text-white'
+                        : isEnabled
+                          ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                          : 'bg-[#121722] border-white/10 text-slate-400'
+                    }`}
+                  >
+                    {getTypeIcon(meta.type)}
+                  </span>
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                      isLive
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        : isEnabled
+                          ? 'bg-[#5865F2]/25 text-[#A5B4FC]'
+                          : 'bg-white/5 text-slate-400'
+                    }`}
+                  >
+                    {isLive ? 'تعمل الآن' : isEnabled ? 'مفعّلة' : 'اختر'}
+                  </span>
+                </div>
+
+                <div className="min-w-0 w-full">
+                  <p className="text-xs font-bold truncate">{meta.shortAr}</p>
+                  <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                    {slot.name.trim()
+                      ? isEnabled
+                        ? `${slot.name} · ${formatDuration(elapsedSecs)}`
+                        : slot.name
+                      : 'اضغط للتخصيص'}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Global Interaction Mode, Status & Apply All */}
         <form
           onSubmit={handleSubmitAll}
-          className="pt-3 border-t border-white/8 flex flex-col md:flex-row md:items-center justify-between gap-4"
+          className="pt-3 border-t border-white/8 flex flex-wrap items-center justify-between gap-4"
         >
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              role="tablist"
+              aria-label="نمط تفاعل الحالات"
+              className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/10"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scheduleMode === 'simultaneous'}
+                onClick={() => {
+                  localDirtyRef.current = true;
+                  setScheduleMode('simultaneous');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                  scheduleMode === 'simultaneous'
+                    ? 'bg-[#5865F2] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                تفاعل الحالات معاً ({enabledSlots.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scheduleMode === 'scheduled'}
+                onClick={() => {
+                  localDirtyRef.current = true;
+                  setScheduleMode('scheduled');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                  scheduleMode === 'scheduled'
+                    ? 'bg-[#5865F2] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                حالة واحدة حسب الوقت
+              </button>
+            </div>
+
             <div className="flex items-center gap-2">
               <label
                 htmlFor="presence-online-status"
                 className="text-xs font-medium text-slate-300 whitespace-nowrap"
               >
-                حالة التواجد:
+                الحالة:
               </label>
               <select
                 id="presence-online-status"
                 value={onlineStatus}
-                onChange={(e) => setOnlineStatus(e.target.value as DiscordOnlineStatus)}
+                onChange={(e) => {
+                  localDirtyRef.current = true;
+                  setOnlineStatus(e.target.value as DiscordOnlineStatus);
+                }}
                 className="rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
               >
                 <option value="online">متصل (Online)</option>
@@ -460,14 +812,52 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               </select>
             </div>
 
+            {scheduleMode === 'scheduled' && (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="presence-timezone"
+                  className="text-xs font-medium text-slate-300 whitespace-nowrap"
+                >
+                  التوقيت:
+                </label>
+                <select
+                  id="presence-timezone"
+                  value={
+                    TIMEZONE_OPTIONS.some((t) => t.value === timezone)
+                      ? timezone
+                      : 'custom'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value !== 'custom') {
+                      localDirtyRef.current = true;
+                      setTimezone(e.target.value);
+                    }
+                  }}
+                  className="rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                >
+                  {TIMEZONE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  {!TIMEZONE_OPTIONS.some((t) => t.value === timezone) && (
+                    <option value="custom">{timezone}</option>
+                  )}
+                </select>
+              </div>
+            )}
+
             <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={applyToAllAccounts}
-                onChange={(e) => setApplyToAllAccounts(e.target.checked)}
+                onChange={(e) => {
+                  localDirtyRef.current = true;
+                  setApplyToAllAccounts(e.target.checked);
+                }}
                 className="h-4 w-4 accent-[#5865F2] rounded"
               />
-              <span>تطبيق على جميع الحسابات ({accounts.length})</span>
+              <span>كل الحسابات ({accounts.length})</span>
             </label>
           </div>
 
@@ -479,12 +869,12 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
             {saving
               ? 'جاري الحفظ والتفعيل...'
-              : `حفظ وتفعيل (${enabledForPreview.length}) حالات معاً`}
+              : `حفظ وتفعيل المحددة (${enabledSlots.length})`}
           </button>
         </form>
 
         {errorMsg && (
-          <p role="alert" className="text-xs text-red-400">
+          <p role="alert" className="text-xs text-red-400 font-medium">
             {errorMsg}
           </p>
         )}
@@ -497,543 +887,700 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
         )}
       </section>
 
-      {/* Main Workspace Grid: Left/Right Split (Editors + Sticky Live Discord Card Preview) */}
+      {/* Main Split: Selected Activity Panel + Live Discord Card Preview */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Editors Column */}
-        <div className="xl:col-span-8 space-y-5">
-          {SECTION_META.map((meta) => {
-            const slot =
-              activities.find((a) => a.activityType === meta.type) ??
-              createDefaultActivityItem(meta.type);
-            const checkResult = imageChecks[meta.type];
-            const safeSlotImg = sanitizeHttpUrl(slot.imageUrl || '');
-            const slotImgBroken = Boolean(safeSlotImg && brokenPreviewUrls[safeSlotImg]);
+        {/* Selected Activity Editor ONLY (clean & focused) */}
+        <section
+          data-testid={`activity-section-${selectedMeta.type}`}
+          className="xl:col-span-8 rounded-xl bg-[#121722] border border-[#5865F2]/40 p-5 space-y-5"
+        >
+          {/* Panel Header with Toggle + Immediate Start/Cancel */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/8">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#5865F2]/20 border border-[#5865F2]/40 text-[#818CF8] shrink-0">
+                {getTypeIcon(selectedMeta.type)}
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-display text-sm font-bold text-white truncate">
+                  {selectedMeta.titleAr}
+                </h3>
+                <p className="text-xs text-slate-400 truncate">{selectedMeta.descAr}</p>
+              </div>
+            </div>
 
-            return (
-              <section
-                key={meta.type}
-                data-testid={`activity-section-${meta.type}`}
-                className={`rounded-xl bg-[#121722] border transition-colors p-5 space-y-4 ${
-                  slot.enabled ? 'border-[#5865F2]/50' : 'border-white/8'
-                }`}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleStartSingleSlotFromZero(selectedMeta.type)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/8">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg border shrink-0 ${
-                        slot.enabled
-                          ? 'bg-[#5865F2]/20 border-[#5865F2]/40 text-[#818CF8]'
-                          : 'bg-[#0B0E14] border-white/10 text-slate-400'
-                      }`}
-                    >
-                      {getTypeIcon(meta.type)}
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="font-display text-sm font-bold text-white truncate">
-                        {meta.titleAr}
-                      </h3>
-                      <p className="text-xs text-slate-400 truncate">{meta.descAr}</p>
-                    </div>
-                  </div>
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                {selectedSlot.enabled ? 'تصفير والبدء من 00:00' : 'تفعيل والبدء من 00:00'}
+              </button>
 
-                  <label className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-slate-200 cursor-pointer whitespace-nowrap shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={slot.enabled}
-                      onChange={(e) =>
-                        updateSlot(meta.type, { enabled: e.target.checked })
-                      }
-                      className="h-4 w-4 accent-[#5865F2] rounded"
-                    />
-                    <span>{slot.enabled ? 'مفعّلة ضمن الباقة' : 'تفعيل هذه الحالة'}</span>
+              {(selectedSlot.enabled || selectedSlot.startedAt || presence.active) && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleCancelSingleSlot(selectedMeta.type)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/12 hover:bg-red-500/25 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-red-200 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  إلغاء المؤقت وإيقاف الحالة
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Count-Up / Bounded Timer Configuration (Unified across all 5 modes!) */}
+          <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-2">
+                <Timer className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+                نظام الوقت والعدّ لهذه الحالة
+              </span>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedSlot.enabled}
+                  onChange={(e) =>
+                    updateSlot(selectedMeta.type, {
+                      enabled: e.target.checked,
+                      startedAt: e.target.checked
+                        ? selectedSlot.startedAt || new Date().toISOString()
+                        : null,
+                    })
+                  }
+                  className="h-4 w-4 accent-[#5865F2] rounded"
+                />
+                <span>تضمين ضمن الحالات المفعّلة</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'countup_open',
+                    title: 'عد تصاعدي مفتوح ∞',
+                    desc: 'يعد من دقيقة 0 ويستمر حتى تفصله يدوياً',
+                  },
+                  {
+                    id: 'countup_limit',
+                    title: 'عد تصاعدي محدد (من 0 إلى X)',
+                    desc: 'يعد من 0 إلى الدقيقة المختارة ثم يتوقف',
+                  },
+                  {
+                    id: 'countdown',
+                    title: 'عد تنازلي / شريط تقدم',
+                    desc: 'يعرض الوقت المتبقي حتى نهاية المدة',
+                  },
+                ] as Array<{ id: ActivityTimerMode; title: string; desc: string }>
+              ).map((m) => {
+                const active = (selectedSlot.timerMode ?? 'countup_open') === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`timer-mode-${m.id}`}
+                    onClick={() =>
+                      updateSlot(selectedMeta.type, {
+                        timerMode: m.id,
+                        durationMinutes:
+                          m.id === 'countup_open'
+                            ? null
+                            : selectedSlot.durationMinutes || 10,
+                      })
+                    }
+                    className={`rounded-lg border p-2.5 text-right transition-colors ${
+                      active
+                        ? 'bg-[#5865F2]/20 border-[#5865F2] text-white'
+                        : 'bg-[#121722] border-white/10 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">{m.title}</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">{m.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(selectedSlot.timerMode === 'countup_limit' ||
+              selectedSlot.timerMode === 'countdown') && (
+              <div className="flex flex-wrap items-end gap-3 pt-1">
+                <div className="w-40">
+                  <label
+                    htmlFor={`act-${selectedMeta.type}-duration`}
+                    className="block text-xs text-slate-300 mb-1"
+                  >
+                    {selectedSlot.timerMode === 'countup_limit'
+                      ? 'العد التصاعدي من 0 إلى (دقيقة):'
+                      : 'المدة الإجمالية (بالدقائق):'}
                   </label>
+                  <input
+                    id={`act-${selectedMeta.type}-duration`}
+                    type="number"
+                    min={1}
+                    max={720}
+                    dir="ltr"
+                    value={selectedSlot.durationMinutes ?? 10}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(720, Number(e.target.value) || 10));
+                      updateSlot(selectedMeta.type, { durationMinutes: val });
+                    }}
+                    className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-1.5 text-xs text-white focus:border-[#5865F2] focus:outline-none text-left font-mono-tabular"
+                  />
                 </div>
 
-                {/* Specialized Search Bar for Playing (Games), Listening (Music), Watching (Shows & Videos) */}
-                {meta.type === 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label
-                        htmlFor="play-game-search"
-                        className="block text-xs text-slate-300 mb-1.5"
-                      >
-                        بحث في ألعاب ديسكورد الرسمية
-                      </label>
-                      <div className="relative">
-                        <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                        <input
-                          id="play-game-search"
-                          type="search"
-                          value={gameQuery}
-                          onChange={(e) => setGameQuery(e.target.value)}
-                          placeholder="اكتب اسم لعبة..."
-                          className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="play-game-select"
-                        className="block text-xs text-slate-300 mb-1.5"
-                      >
-                        اختيار سريع ({gameResults.length})
-                      </label>
-                      <select
-                        id="play-game-select"
-                        value={slot.applicationId ?? ''}
-                        onChange={(e) => {
-                          const found = gameResults.find((g) => g.id === e.target.value);
-                          if (found) {
-                            updateSlot(0, {
-                              enabled: true,
-                              name: found.name,
-                              applicationId: found.id,
-                              imageUrl: found.iconUrl || slot.imageUrl,
-                              imageText: found.name,
-                            });
-                          }
-                        }}
-                        className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
-                      >
-                        <option value="">اختر لعبة...</option>
-                        {gameResults.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                {meta.type === 2 && (
-                  <div className="space-y-3">
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <div className="relative flex-1">
-                        <Music className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                        <label htmlFor="music-search-input" className="sr-only">
-                          بحث عن أغنية من الإنترنت
-                        </label>
-                        <input
-                          id="music-search-input"
-                          type="search"
-                          value={musicQuery}
-                          onChange={(e) => setMusicQuery(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void handleMusicSearch();
-                            }
-                          }}
-                          placeholder="ابحث عن أي أغنية أو فنان من الإنترنت (مثال: فيروز، Amr Diab، Weeknd)..."
-                          className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        disabled={musicSearching}
-                        onClick={() => void handleMusicSearch()}
-                        className="rounded-lg bg-white/8 border border-white/12 px-4 py-2 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
-                      >
-                        {musicSearching ? 'جاري البحث...' : 'بحث عن الأغنية'}
-                      </button>
-                    </div>
-
-                    {musicResults.length > 0 && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto p-1">
-                        {musicResults.map((track) => (
-                          <button
-                            key={track.id}
-                            type="button"
-                            onClick={() =>
-                              updateSlot(2, {
-                                enabled: true,
-                                name: track.title,
-                                details: track.artist,
-                                stateText: track.album || track.artist,
-                                imageUrl: track.coverUrl,
-                                imageText: track.album || track.title,
-                                button1Label: track.trackViewUrl ? 'استمع للأغنية' : '',
-                                button1Url: track.trackViewUrl || '',
-                              })
-                            }
-                            className="flex items-center gap-3 rounded-lg bg-[#0B0E14] border border-white/8 p-2 text-right hover:border-[#5865F2]/60 transition-colors"
-                          >
-                            <img
-                              src={track.coverUrl}
-                              alt={track.title}
-                              referrerPolicy="no-referrer"
-                              className="h-11 w-11 rounded object-cover shrink-0 bg-[#1A202E]"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-white truncate">
-                                {track.title}
-                              </p>
-                              <p className="text-xs text-slate-400 truncate">
-                                {track.artist}
-                              </p>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {meta.type === 3 && (
-                  <div className="space-y-3">
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <div className="relative flex-1">
-                        <Tv className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                        <label htmlFor="show-search-input" className="sr-only">
-                          بحث عن فيلم أو مسلسل أو فيديو
-                        </label>
-                        <input
-                          id="show-search-input"
-                          type="search"
-                          value={showQuery}
-                          onChange={(e) => setShowQuery(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void handleShowSearch();
-                            }
-                          }}
-                          placeholder="ابحث عن مسلسل، فيلم، أنمي، أو فيديو لإضافة صورته تلقائياً..."
-                          className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        disabled={showSearching}
-                        onClick={() => void handleShowSearch()}
-                        className="rounded-lg bg-white/8 border border-white/12 px-4 py-2 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
-                      >
-                        {showSearching ? 'جاري البحث...' : 'بحث في العروض والفيديوهات'}
-                      </button>
-                    </div>
-
-                    {showResults.length > 0 && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto p-1">
-                        {showResults.map((show) => (
-                          <button
-                            key={show.id}
-                            type="button"
-                            onClick={() =>
-                              updateSlot(3, {
-                                enabled: true,
-                                name: show.title,
-                                details: show.subtitle,
-                                imageUrl: show.imageUrl,
-                                imageText: show.title,
-                                button1Label: show.url ? 'شاهد الآن' : '',
-                                button1Url: show.url || '',
-                              })
-                            }
-                            className="flex items-center gap-3 rounded-lg bg-[#0B0E14] border border-white/8 p-2 text-right hover:border-[#5865F2]/60 transition-colors"
-                          >
-                            {show.imageUrl ? (
-                              <img
-                                src={show.imageUrl}
-                                alt={show.title}
-                                referrerPolicy="no-referrer"
-                                className="h-11 w-9 rounded object-cover shrink-0 bg-[#1A202E]"
-                              />
-                            ) : (
-                              <div className="h-11 w-9 rounded bg-[#1A202E] flex items-center justify-center shrink-0">
-                                <Tv className="h-4 w-4 text-slate-400" />
-                              </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-white truncate">
-                                {show.title}
-                              </p>
-                              <p className="text-xs text-slate-400 truncate">
-                                {show.subtitle}
-                              </p>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Core Fields: Name, Details, State */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-name`}
-                      className="block text-xs font-medium text-slate-300 mb-1.5"
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {QUICK_MINUTE_CHIPS.map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() =>
+                        updateSlot(selectedMeta.type, { durationMinutes: mins })
+                      }
+                      className={`rounded-md border px-2.5 py-1.5 text-xs font-mono-tabular transition-colors ${
+                        selectedSlot.durationMinutes === mins
+                          ? 'bg-[#5865F2] border-[#5865F2] text-white'
+                          : 'bg-[#121722] border-white/10 text-slate-300 hover:text-white'
+                      }`}
                     >
-                      {meta.nameLabelAr}
-                    </label>
-                    <input
-                      id={`act-${meta.type}-name`}
-                      type="text"
-                      value={slot.name}
-                      onChange={(e) =>
-                        updateSlot(meta.type, {
-                          name: e.target.value,
-                          enabled: e.target.value.trim() ? true : slot.enabled,
+                      {mins} د
+                    </button>
+                  ))}
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedSlot.autoStopOnTimerEnd !== false}
+                    onChange={(e) =>
+                      updateSlot(selectedMeta.type, { autoStopOnTimerEnd: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 accent-[#5865F2] rounded"
+                  />
+                  <span>إيقاف تلقائي عند الوصول للدقيقة المحددة</span>
+                </label>
+              </div>
+            )}
+
+            {/* Optional Watching Episode + Optional Scheduled Clock Window */}
+            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-white/8">
+              {selectedMeta.type === 3 && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="act-3-episode"
+                    className="text-xs text-slate-300 whitespace-nowrap"
+                  >
+                    رقم الحلقة:
+                  </label>
+                  <input
+                    id="act-3-episode"
+                    type="text"
+                    value={selectedSlot.episodeNumber}
+                    onChange={(e) => updateSlot(3, { episodeNumber: e.target.value })}
+                    placeholder="مثال: الحلقة 12"
+                    className="w-36 rounded-lg bg-[#121722] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedSlot.scheduleEnabled}
+                  onChange={(e) =>
+                    updateSlot(selectedMeta.type, { scheduleEnabled: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-[#5865F2] rounded"
+                />
+                <span>تقييد بساعات محددة من اليوم (من – إلى)</span>
+              </label>
+
+              {selectedSlot.scheduleEnabled && (
+                <div className="flex items-center gap-2">
+                  <input
+                    aria-label="من الساعة"
+                    type="time"
+                    dir="ltr"
+                    value={selectedSlot.startTime}
+                    onChange={(e) =>
+                      updateSlot(selectedMeta.type, { startTime: e.target.value })
+                    }
+                    className="rounded-lg bg-[#121722] border border-white/10 px-2.5 py-1 text-xs text-white font-mono-tabular"
+                  />
+                  <span className="text-xs text-slate-400">إلى</span>
+                  <input
+                    aria-label="إلى الساعة"
+                    type="time"
+                    dir="ltr"
+                    value={selectedSlot.endTime}
+                    onChange={(e) =>
+                      updateSlot(selectedMeta.type, { endTime: e.target.value })
+                    }
+                    className="rounded-lg bg-[#121722] border border-white/10 px-2.5 py-1 text-xs text-white font-mono-tabular"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Quick Live Search per Selected Mode */}
+          {selectedMeta.type === 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="play-game-search"
+                  className="block text-xs text-slate-300 mb-1.5"
+                >
+                  بحث في ألعاب ديسكورد الرسمية
+                </label>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    id="play-game-search"
+                    type="search"
+                    value={gameQuery}
+                    onChange={(e) => setGameQuery(e.target.value)}
+                    placeholder="اكتب اسم لعبة..."
+                    className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="play-game-select"
+                  className="block text-xs text-slate-300 mb-1.5"
+                >
+                  اختيار سريع ({gameResults.length})
+                </label>
+                <select
+                  id="play-game-select"
+                  value={selectedSlot.applicationId ?? ''}
+                  onChange={(e) => {
+                    const found = gameResults.find((g) => g.id === e.target.value);
+                    if (found) {
+                      updateSlot(0, {
+                        enabled: true,
+                        name: found.name,
+                        applicationId: found.id,
+                        imageUrl: found.iconUrl || selectedSlot.imageUrl,
+                        imageText: found.name,
+                        startedAt: selectedSlot.startedAt || new Date().toISOString(),
+                      });
+                    }
+                  }}
+                  className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                >
+                  <option value="">اختر لعبة...</option>
+                  {gameResults.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {selectedMeta.type === 2 && (
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Music className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    aria-label="بحث عن أغنية من الإنترنت"
+                    type="search"
+                    value={musicQuery}
+                    onChange={(e) => setMusicQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleMusicSearch();
+                      }
+                    }}
+                    placeholder="ابحث عن أي أغنية أو فنان من الإنترنت (فيروز، Weeknd، عمرو دياب)..."
+                    className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={musicSearching}
+                  onClick={() => void handleMusicSearch()}
+                  className="rounded-lg bg-white/8 border border-white/12 px-4 py-2 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
+                >
+                  {musicSearching ? 'جاري البحث...' : 'بحث عن الأغنية'}
+                </button>
+              </div>
+
+              {musicResults.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-52 overflow-y-auto p-1">
+                  {musicResults.map((track) => (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() =>
+                        updateSlot(2, {
+                          enabled: true,
+                          name: track.title,
+                          details: track.artist,
+                          stateText: track.album || track.artist,
+                          imageUrl: track.coverUrl,
+                          imageText: track.album || track.title,
+                          button1Label: track.trackViewUrl ? 'استمع للأغنية' : '',
+                          button1Url: track.trackViewUrl || '',
+                          startedAt: selectedSlot.startedAt || new Date().toISOString(),
                         })
                       }
-                      placeholder={meta.namePlaceholder}
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-details`}
-                      className="block text-xs font-medium text-slate-300 mb-1.5"
+                      className="flex items-center gap-3 rounded-lg bg-[#0B0E14] border border-white/8 p-2 text-right hover:border-[#5865F2]/60 transition-colors"
                     >
-                      {meta.detailsLabelAr}
-                    </label>
-                    <input
-                      id={`act-${meta.type}-details`}
-                      type="text"
-                      value={slot.details}
-                      onChange={(e) => updateSlot(meta.type, { details: e.target.value })}
-                      placeholder={meta.detailsPlaceholder}
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-state`}
-                      className="block text-xs font-medium text-slate-300 mb-1.5"
-                    >
-                      {meta.stateLabelAr}
-                    </label>
-                    <input
-                      id={`act-${meta.type}-state`}
-                      type="text"
-                      value={slot.stateText}
-                      onChange={(e) => updateSlot(meta.type, { stateText: e.target.value })}
-                      placeholder={meta.statePlaceholder}
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                    />
-                  </div>
+                      <img
+                        src={track.coverUrl}
+                        alt={track.title}
+                        referrerPolicy="no-referrer"
+                        className="h-11 w-11 rounded object-cover shrink-0 bg-[#1A202E]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {track.title}
+                        </p>
+                        <p className="text-xs text-slate-400 truncate">
+                          {track.artist}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
                 </div>
+              )}
+            </div>
+          )}
 
-                {/* Stream URL for Streaming */}
-                {meta.type === 1 && (
-                  <div>
-                    <label
-                      htmlFor="act-1-stream-url"
-                      className="block text-xs font-medium text-slate-300 mb-1.5"
+          {selectedMeta.type === 3 && (
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Tv className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    aria-label="بحث عن فيلم أو مسلسل أو أنمي"
+                    type="search"
+                    value={showQuery}
+                    onChange={(e) => setShowQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleShowSearch();
+                      }
+                    }}
+                    placeholder="ابحث عن مسلسل أو فيلم أو أنمي لإضافة صورته..."
+                    className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={showSearching}
+                  onClick={() => void handleShowSearch()}
+                  className="rounded-lg bg-white/8 border border-white/12 px-4 py-2 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
+                >
+                  {showSearching ? 'جاري البحث...' : 'بحث في العروض والأفلام'}
+                </button>
+              </div>
+
+              {showResults.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-52 overflow-y-auto p-1">
+                  {showResults.map((show) => (
+                    <button
+                      key={show.id}
+                      type="button"
+                      onClick={() =>
+                        updateSlot(3, {
+                          enabled: true,
+                          name: show.title,
+                          details: show.subtitle,
+                          imageUrl: show.imageUrl,
+                          imageText: show.title,
+                          button1Label: show.url ? 'شاهد الآن' : '',
+                          button1Url: show.url || '',
+                          startedAt: selectedSlot.startedAt || new Date().toISOString(),
+                        })
+                      }
+                      className="flex items-center gap-3 rounded-lg bg-[#0B0E14] border border-white/8 p-2 text-right hover:border-[#5865F2]/60 transition-colors"
                     >
-                      رابط البث (Twitch أو YouTube لتظهر الدائرة البنفسجية)
-                    </label>
-                    <input
-                      id="act-1-stream-url"
-                      type="url"
-                      dir="ltr"
-                      value={slot.streamUrl}
-                      onChange={(e) => updateSlot(1, { streamUrl: e.target.value })}
-                      placeholder="https://twitch.tv/discord"
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
-                    />
-                  </div>
-                )}
-
-                {/* Image URL + Custom Upload + Image Check + Optional Application ID */}
-                <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-3.5 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="h-14 w-14 rounded-lg bg-[#1A202E] border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
-                      {safeSlotImg && !slotImgBroken ? (
+                      {show.imageUrl ? (
                         <img
-                          src={safeSlotImg}
-                          alt={slot.name || meta.titleAr}
+                          src={show.imageUrl}
+                          alt={show.title}
                           referrerPolicy="no-referrer"
-                          onError={() =>
-                            setBrokenPreviewUrls((prev) => ({
-                              ...prev,
-                              [safeSlotImg]: true,
-                            }))
-                          }
-                          className="h-full w-full object-cover"
+                          className="h-11 w-9 rounded object-cover shrink-0 bg-[#1A202E]"
                         />
                       ) : (
-                        <ImageIcon className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                        <div className="h-11 w-9 rounded bg-[#1A202E] flex items-center justify-center shrink-0">
+                          <Tv className="h-4 w-4 text-slate-400" />
+                        </div>
                       )}
-                    </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {show.title}
+                        </p>
+                        <p className="text-xs text-slate-400 truncate">
+                          {show.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-                    <div className="flex-1 min-w-0">
-                      <label
-                        htmlFor={`act-${meta.type}-image`}
-                        className="block text-xs font-medium text-slate-300 mb-1.5"
-                      >
-                        صورة النشاط (رابط مباشر https:// أو ارفع صورة مخصصة من جهازك)
-                      </label>
-                      <input
-                        id={`act-${meta.type}-image`}
-                        type="url"
-                        dir="ltr"
-                        value={slot.imageUrl}
-                        onChange={(e) => updateSlot(meta.type, { imageUrl: e.target.value })}
-                        placeholder="https://..."
-                        className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
-                      />
-                    </div>
+          {/* Core Text Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-name`}
+                className="block text-xs font-medium text-slate-300 mb-1.5"
+              >
+                {selectedMeta.nameLabelAr}
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-name`}
+                type="text"
+                value={selectedSlot.name}
+                onChange={(e) =>
+                  updateSlot(selectedMeta.type, {
+                    name: e.target.value,
+                    enabled: e.target.value.trim() ? true : selectedSlot.enabled,
+                  })
+                }
+                placeholder={selectedMeta.namePlaceholder}
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-details`}
+                className="block text-xs font-medium text-slate-300 mb-1.5"
+              >
+                {selectedMeta.detailsLabelAr}
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-details`}
+                type="text"
+                value={selectedSlot.details}
+                onChange={(e) => updateSlot(selectedMeta.type, { details: e.target.value })}
+                placeholder={selectedMeta.detailsPlaceholder}
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-state`}
+                className="block text-xs font-medium text-slate-300 mb-1.5"
+              >
+                {selectedMeta.stateLabelAr}
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-state`}
+                type="text"
+                value={selectedSlot.stateText}
+                onChange={(e) => updateSlot(selectedMeta.type, { stateText: e.target.value })}
+                placeholder={selectedMeta.statePlaceholder}
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              />
+            </div>
+          </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-5">
-                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap">
-                        <Upload className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
-                        <span>
-                          {uploadingType === meta.type ? 'جاري الرفع...' : 'رفع صورة مخصصة'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
-                          className="sr-only"
-                          disabled={uploadingType === meta.type}
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) void handleUploadSlotImage(meta.type, f);
-                            e.currentTarget.value = '';
-                          }}
-                        />
-                      </label>
+          {selectedMeta.type === 1 && (
+            <div>
+              <label
+                htmlFor="act-1-stream-url"
+                className="block text-xs font-medium text-slate-300 mb-1.5"
+              >
+                رابط البث (Twitch أو YouTube لتظهر الدائرة البنفسجية)
+              </label>
+              <input
+                id="act-1-stream-url"
+                type="url"
+                dir="ltr"
+                value={selectedSlot.streamUrl}
+                onChange={(e) => updateSlot(1, { streamUrl: e.target.value })}
+                placeholder="https://twitch.tv/discord"
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+              />
+            </div>
+          )}
 
-                      <button
-                        type="button"
-                        disabled={checkingImages || !slot.imageUrl.trim()}
-                        onClick={() => void handleCheckSlotOrAllImages(meta.type)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#5865F2]/35 bg-[#5865F2]/15 hover:bg-[#5865F2]/25 px-3 py-2 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                        فحص الصورة
-                      </button>
-                    </div>
-                  </div>
+          {/* Custom Image & Verification */}
+          <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="h-14 w-14 rounded-lg bg-[#1A202E] border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
+                {safeSelectedImg && !selectedImgBroken ? (
+                  <img
+                    src={safeSelectedImg}
+                    alt={selectedSlot.name || selectedMeta.titleAr}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setBrokenPreviewUrls((prev) => ({
+                        ...prev,
+                        [safeSelectedImg]: true,
+                      }))
+                    }
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <ImageIcon className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                )}
+              </div>
 
-                  {checkResult && (
-                    <div
-                      className={`rounded-md px-3 py-2 text-xs flex items-center justify-between gap-2 ${
-                        checkResult.discordAssetReady || (checkResult.reachable && !selectedAccount)
-                          ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-300'
-                          : 'bg-amber-500/10 border border-amber-500/25 text-amber-200'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        {checkResult.discordAssetReady || (checkResult.reachable && !selectedAccount) ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        {checkResult.message}
-                      </span>
-                      {checkResult.contentType && (
-                        <span className="font-mono-tabular text-[11px] opacity-80 shrink-0" dir="ltr">
-                          {checkResult.contentType}
-                        </span>
-                      )}
-                    </div>
+              <div className="flex-1 min-w-0">
+                <label
+                  htmlFor={`act-${selectedMeta.type}-image`}
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  صورة النشاط (رابط مباشر https:// أو ارفع صورة من جهازك)
+                </label>
+                <input
+                  id={`act-${selectedMeta.type}-image`}
+                  type="url"
+                  dir="ltr"
+                  value={selectedSlot.imageUrl}
+                  onChange={(e) => updateSlot(selectedMeta.type, { imageUrl: e.target.value })}
+                  placeholder="https://..."
+                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-5">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap">
+                  <Upload className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  <span>
+                    {uploadingType === selectedMeta.type ? 'جاري الرفع...' : 'رفع صورة'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="sr-only"
+                    disabled={uploadingType === selectedMeta.type}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadSlotImage(selectedMeta.type, f);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  disabled={checkingImages || !selectedSlot.imageUrl.trim()}
+                  onClick={() => void handleCheckSlotOrAllImages(selectedMeta.type)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#5865F2]/35 bg-[#5865F2]/15 hover:bg-[#5865F2]/25 px-3 py-2 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  فحص الصورة
+                </button>
+              </div>
+            </div>
+
+            {selectedCheckResult && (
+              <div
+                className={`rounded-md px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                  selectedCheckResult.discordAssetReady ||
+                  (selectedCheckResult.reachable && !selectedAccount)
+                    ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-300'
+                    : 'bg-amber-500/10 border border-amber-500/25 text-amber-200'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  {selectedCheckResult.discordAssetReady ||
+                  (selectedCheckResult.reachable && !selectedAccount) ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   )}
+                  {selectedCheckResult.message}
+                </span>
+              </div>
+            )}
+          </div>
 
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-appid`}
-                      className="block text-xs font-medium text-slate-300 mb-1.5"
-                    >
-                      معرّف التطبيق (Application ID — يُملأ تلقائياً للصور والأزرار إذا تركته فارغاً)
-                    </label>
-                    <input
-                      id={`act-${meta.type}-appid`}
-                      type="text"
-                      dir="ltr"
-                      value={slot.applicationId ?? ''}
-                      onChange={(e) =>
-                        updateSlot(meta.type, { applicationId: e.target.value || null })
-                      }
-                      placeholder="اختياري — يتم تمرير الصور والأزرار عبر وكيل RPC تلقائياً"
-                      className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left font-mono-tabular"
-                    />
-                  </div>
-                </div>
-
-                {/* Clickable Button 1 & Button 2 */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-b1-label`}
-                      className="block text-xs text-slate-400 mb-1"
-                    >
-                      نص الزر الأول
-                    </label>
-                    <input
-                      id={`act-${meta.type}-b1-label`}
-                      type="text"
-                      value={slot.button1Label}
-                      onChange={(e) => updateSlot(meta.type, { button1Label: e.target.value })}
-                      placeholder="مثال: انضم الآن"
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-b1-url`}
-                      className="block text-xs text-slate-400 mb-1"
-                    >
-                      رابط الزر الأول
-                    </label>
-                    <input
-                      id={`act-${meta.type}-b1-url`}
-                      type="url"
-                      dir="ltr"
-                      value={slot.button1Url}
-                      onChange={(e) => updateSlot(meta.type, { button1Url: e.target.value })}
-                      placeholder="https://..."
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-b2-label`}
-                      className="block text-xs text-slate-400 mb-1"
-                    >
-                      نص الزر الثاني (اختياري)
-                    </label>
-                    <input
-                      id={`act-${meta.type}-b2-label`}
-                      type="text"
-                      value={slot.button2Label}
-                      onChange={(e) => updateSlot(meta.type, { button2Label: e.target.value })}
-                      placeholder="مثال: القناة"
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`act-${meta.type}-b2-url`}
-                      className="block text-xs text-slate-400 mb-1"
-                    >
-                      رابط الزر الثاني
-                    </label>
-                    <input
-                      id={`act-${meta.type}-b2-url`}
-                      type="url"
-                      dir="ltr"
-                      value={slot.button2Url}
-                      onChange={(e) => updateSlot(meta.type, { button2Url: e.target.value })}
-                      placeholder="https://..."
-                      className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
-                    />
-                  </div>
-                </div>
-              </section>
-            );
-          })}
-        </div>
+          {/* Clickable Discord Buttons */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-b1-label`}
+                className="block text-xs text-slate-400 mb-1"
+              >
+                نص الزر الأول
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-b1-label`}
+                type="text"
+                value={selectedSlot.button1Label}
+                onChange={(e) => updateSlot(selectedMeta.type, { button1Label: e.target.value })}
+                placeholder="مثال: انضم الآن"
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-b1-url`}
+                className="block text-xs text-slate-400 mb-1"
+              >
+                رابط الزر الأول
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-b1-url`}
+                type="url"
+                dir="ltr"
+                value={selectedSlot.button1Url}
+                onChange={(e) => updateSlot(selectedMeta.type, { button1Url: e.target.value })}
+                placeholder="https://..."
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-b2-label`}
+                className="block text-xs text-slate-400 mb-1"
+              >
+                نص الزر الثاني (اختياري)
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-b2-label`}
+                type="text"
+                value={selectedSlot.button2Label}
+                onChange={(e) => updateSlot(selectedMeta.type, { button2Label: e.target.value })}
+                placeholder="مثال: القناة"
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`act-${selectedMeta.type}-b2-url`}
+                className="block text-xs text-slate-400 mb-1"
+              >
+                رابط الزر الثاني
+              </label>
+              <input
+                id={`act-${selectedMeta.type}-b2-url`}
+                type="url"
+                dir="ltr"
+                value={selectedSlot.button2Url}
+                onChange={(e) => updateSlot(selectedMeta.type, { button2Url: e.target.value })}
+                placeholder="https://..."
+                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+              />
+            </div>
+          </div>
+        </section>
 
         {/* Sticky Live Discord Profile Card Preview */}
         <aside className="xl:col-span-4 xl:sticky xl:top-6 rounded-xl bg-[#111214] border border-white/10 overflow-hidden">
           <div
             className="h-24 w-full relative overflow-hidden"
-            style={{
-              backgroundColor: previewAccent,
-            }}
+            style={{ backgroundColor: previewAccent }}
           >
             {selectedAccount?.profile?.bannerUrl && (
               <img
@@ -1063,7 +1610,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               </div>
 
               <span className="text-xs text-slate-400">
-                معاينة بطاقة ديسكورد المباشرة
+                البطاقة الحية ({currentLocalTime})
               </span>
             </div>
 
@@ -1076,14 +1623,16 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               </p>
             </div>
 
-            {/* Stacked Activities List inside Discord Popout */}
             <div className="mt-5 space-y-3 border-t border-white/8 pt-4">
-              {enabledForPreview.length === 0 ? (
-                <div className="rounded-lg bg-[#1A1C21] border border-white/6 p-4 text-center text-xs text-slate-400">
-                  فعّل أي نشاط من القائمة المجاورة لتشاهده هنا مكدّساً على بطاقتك.
+              {previewActivities.length === 0 ? (
+                <div className="rounded-lg bg-[#1A1C21] border border-white/6 p-4 text-center space-y-1.5 text-xs text-slate-400">
+                  <p>لا توجد حالات مفعّلة حالياً.</p>
+                  <p className="text-[11px] text-slate-500">
+                    اختر أي نشاط بالأعلى واضغط «تفعيل والبدء من 00:00».
+                  </p>
                 </div>
               ) : (
-                enabledForPreview.map((act) => {
+                previewActivities.map((act) => {
                   const meta =
                     SECTION_META.find((m) => m.type === act.activityType) ??
                     SECTION_META[0];
@@ -1091,6 +1640,26 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   const b1Url = sanitizeHttpUrl(act.button1Url || '');
                   const b2Url = sanitizeHttpUrl(act.button2Url || '');
                   const isBroken = Boolean(safeImg && brokenPreviewUrls[safeImg]);
+                  const episode = (act.episodeNumber || '').trim();
+                  const rawDetails = act.details.trim();
+                  const mergedDetails =
+                    act.activityType === 3 && episode
+                      ? rawDetails && !rawDetails.includes(episode)
+                        ? `${episode} · ${rawDetails}`
+                        : rawDetails || episode
+                      : rawDetails;
+
+                  const ts = computeActivityTimestamps(act, nowMs, timezone);
+                  const mode = act.timerMode ?? 'countup_open';
+                  const elapsedSecs = Math.max(0, Math.floor((nowMs - ts.start) / 1000));
+                  const limitSecs =
+                    act.durationMinutes && act.durationMinutes > 0
+                      ? Math.round(act.durationMinutes * 60)
+                      : 0;
+                  const boundedPct =
+                    limitSecs > 0
+                      ? Math.min(100, Math.round((elapsedSecs / limitSecs) * 100))
+                      : 0;
 
                   return (
                     <div
@@ -1102,9 +1671,18 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           {getTypeIcon(act.activityType)}
                           {meta.actionWordAr}
                         </span>
-                        {act.activityType === 1 && (
-                          <span className="text-purple-400 font-medium">LIVE</span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {act.activityType === 1 && (
+                            <span className="text-purple-400 font-medium">LIVE</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelSingleSlot(act.activityType)}
+                            className="text-[11px] text-red-300 hover:text-red-200 underline"
+                          >
+                            إيقاف
+                          </button>
+                        </div>
                       </div>
 
                       <div className="flex items-start gap-3">
@@ -1131,14 +1709,50 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           <p className="text-xs font-bold text-white truncate">
                             {act.name}
                           </p>
-                          {act.details && (
-                            <p className="text-xs text-slate-300 truncate">{act.details}</p>
+                          {mergedDetails && (
+                            <p className="text-xs text-slate-300 truncate">{mergedDetails}</p>
                           )}
                           {act.stateText && (
                             <p className="text-xs text-slate-400 truncate">{act.stateText}</p>
                           )}
+
+                          {/* Live Count-Up Clock Display */}
+                          {mode === 'countup_open' && (
+                            <p
+                              className="text-[11px] font-mono-tabular text-emerald-400 pt-0.5"
+                              dir="ltr"
+                            >
+                              {formatDuration(elapsedSecs)} elapsed
+                            </p>
+                          )}
                         </div>
                       </div>
+
+                      {(mode === 'countup_limit' || mode === 'countdown') && limitSecs > 0 && (
+                        <div className="space-y-1 pt-0.5">
+                          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 transition-all duration-500"
+                              style={{ width: `${boundedPct}%` }}
+                            />
+                          </div>
+                          <div
+                            className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-400"
+                            dir="ltr"
+                          >
+                            <span>
+                              {mode === 'countup_limit'
+                                ? `${formatDuration(elapsedSecs)} / ${formatDuration(limitSecs)}`
+                                : formatDuration(elapsedSecs)}
+                            </span>
+                            <span>
+                              {mode === 'countup_limit'
+                                ? 'عد تصاعدي'
+                                : `متبقي ${formatDuration(Math.max(0, limitSecs - elapsedSecs))}`}
+                            </span>
+                          </div>
+                        </div>
+                      )}
 
                       {(act.button1Label || act.button2Label) && (
                         <div className="space-y-1.5 pt-1">

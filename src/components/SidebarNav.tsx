@@ -1,5 +1,6 @@
 import React from 'react';
 import { Award, ListChecks, PlugZap, Radio, Sparkles, UserCheck, X } from 'lucide-react';
+import { resolveActiveScheduledActivities } from '../lib/questEngine';
 import type { BotConnectionSummary, ManagedAccountSummary, PresenceConfig } from '../lib/types';
 
 export type ActiveTab = 'quests' | 'presence' | 'profile' | 'voice' | 'connect';
@@ -32,6 +33,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   const activeActivitiesCount = presence.active
     ? presence.activities.filter((a) => a.enabled && a.name.trim()).length
     : 0;
+  const activeNowScheduled = resolveActiveScheduledActivities(presence);
 
   const navItems: Array<{
     id: ActiveTab;
@@ -55,8 +57,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       label: 'الحالة والنشاط المخصص',
       subtitle:
         activeActivitiesCount > 0
-          ? `${activeActivitiesCount} حالات مفعّلة معاً`
-          : 'ألعاب، أغاني، مشاهدة، بث، منافسة',
+          ? presence.scheduleMode === 'simultaneous'
+            ? `${activeActivitiesCount} حالات مفعّلة معاً`
+            : activeNowScheduled[0]
+              ? `نشط الآن: ${activeNowScheduled[0].name}`
+              : `${activeActivitiesCount} حالات مجدولة بالوقت`
+          : 'جداول زمنية (من – إلى)',
       icon: <Sparkles className="h-4 w-4 shrink-0" />,
     },
     {

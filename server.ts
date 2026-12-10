@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -10,10 +12,10 @@ import {
   createDefaultActivityItem,
   createInitialEngineState,
   decodeDiscordPublicFlagsBadges,
-  deriveAdditionalDiscordBadges,
   filterDetectableGames,
   getActivityTypeLabel,
   parseDiscordQuestsWithStats,
+  resolveActiveScheduledActivities,
   sanitizeHttpUrl,
   startAllIncompleteQuests,
   tickVoiceSession,
@@ -24,6 +26,7 @@ import {
 import type {
   ActivityImageCheckResult,
   ActivityItem,
+  ActivityTimerMode,
   ActivityType,
   AppEngineState,
   AutomationLogEntry,
@@ -38,8 +41,10 @@ import type {
   MediaShowResult,
   MusicTrackResult,
   PresenceConfig,
+  PresenceScheduleMode,
   ProfileBackupSummary,
   ProfileIdeaResult,
+  ProfileSearchCategory,
   VoiceAnchorConfig,
 } from './src/lib/types.ts';
 
@@ -157,6 +162,7 @@ interface PersistedPreferences {
   voiceConfig?: VoiceAnchorConfig;
   presence?: PresenceConfig;
   safeQuestMode?: boolean;
+  autoSolveNewQuests?: boolean;
 }
 
 function loadPersistedPreferences(): PersistedPreferences {
@@ -180,6 +186,7 @@ function savePersistedPreferences(state: AppEngineState) {
       voiceConfig: state.voiceConfig,
       presence: state.presence,
       safeQuestMode: state.safeQuestMode,
+      autoSolveNewQuests: state.autoSolveNewQuests,
     };
     fs.writeFileSync(PREFS_FILE, JSON.stringify(payload, null, 2), 'utf8');
   } catch {
@@ -214,6 +221,8 @@ interface AccountRuntime {
   nextAutoQueueAt: number;
   rateLimitedUntilMs: number;
   lastQuestsFetchMs: number;
+  questScanInFlight: boolean;
+  lastPresenceSignature: string;
 }
 
 interface ServerSession {
@@ -294,12 +303,21 @@ function createSession(): ServerSession {
       active: Boolean(prefs.presence.active),
       onlineStatus: prefs.presence.onlineStatus || 'online',
       applyToAllAccounts: Boolean(prefs.presence.applyToAllAccounts),
+      scheduleMode:
+        prefs.presence.scheduleMode === 'simultaneous' ? 'simultaneous' : 'scheduled',
+      timezone:
+        typeof prefs.presence.timezone === 'string' && prefs.presence.timezone.trim()
+          ? prefs.presence.timezone.trim()
+          : 'Asia/Riyadh',
       activities: hydratedActivities,
       startedAt: prefs.presence.startedAt ?? null,
     };
   }
   if (typeof prefs.safeQuestMode === 'boolean') {
     initialState.safeQuestMode = prefs.safeQuestMode;
+  }
+  if (typeof prefs.autoSolveNewQuests === 'boolean') {
+    initialState.autoSolveNewQuests = prefs.autoSolveNewQuests;
   }
 
   const session: ServerSession = {
@@ -377,8 +395,48 @@ function sendGatewayPayload(handle: GatewayHandle, op: number, d: unknown): bool
   return true;
 }
 
+function computePresenceSignature(
+  session: ServerSession,
+  account: AccountRuntime,
+  nowMs: number = Date.now()
+): string {
+  const activePlayQuest = account.summary.quests.find(
+    (q) =>
+      q.status === 'running' &&
+      (q.type === 'PLAY_ON_DESKTOP' ||
+        q.type === 'PLAY_ACTIVITY' ||
+        q.type === 'ACHIEVEMENT_IN_ACTIVITY' ||
+        q.type === 'ACHIEVEMENT_IN_GAME')
+  );
+  if (activePlayQuest) {
+    return `quest:${activePlayQuest.id}:${session.state.presence.onlineStatus}`;
+  }
+  const hasEnabled = session.state.presence.activities.some(
+    (a) => a.enabled && a.name.trim().length > 0
+  );
+  const shouldUse =
+    session.state.presence.active &&
+    hasEnabled &&
+    (session.state.presence.applyToAllAccounts ||
+      account.id === session.state.selectedAccountId);
+  if (!shouldUse) {
+    return `idle:${session.state.presence.onlineStatus}`;
+  }
+  const activeItems = resolveActiveScheduledActivities(session.state.presence, nowMs);
+  const sig = activeItems
+    .map(
+      (a) =>
+        `${a.activityType}:${a.name}:${a.details}:${a.episodeNumber}:${a.timerMode}:${a.durationMinutes ?? ''}:${a.startTime}-${a.endTime}`
+    )
+    .join('|');
+  return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${sig}`;
+}
+
 function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   if (account.summary.gatewayStatus !== 'ready') return;
+
+  const nowMs = Date.now();
+  account.lastPresenceSignature = computePresenceSignature(session, account, nowMs);
 
   const activePlayQuest = account.summary.quests.find(
     (q) =>
@@ -414,7 +472,7 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
           ...(activePlayQuest.applicationId
             ? { application_id: activePlayQuest.applicationId }
             : {}),
-          timestamps: { start: Date.now() },
+          timestamps: { start: nowMs },
         },
       ],
     });
@@ -428,7 +486,8 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
         const direct = externalAssetCache.get(`${appId}::${imageUrl}`);
         if (direct) return direct;
         return externalAssetCache.get(`auto::${imageUrl}`) ?? null;
-      }
+      },
+      nowMs
     );
     sendGatewayPayload(account.gw, 3, {
       since: null,
@@ -1249,27 +1308,27 @@ async function resolveImageSourceToDataUri(source: string): Promise<string | nul
     return null;
   }
 
-  const safeUrl = sanitizeHttpUrl(trimmed);
-  if (!safeUrl.startsWith('http://') && !safeUrl.startsWith('https://')) {
+  const safeUrl = await validatePublicMediaUrl(trimmed);
+  if (!safeUrl) {
     return null;
   }
 
   try {
-    const res = await fetch(safeUrl, {
-      headers: {
-        'User-Agent': DISCORD_DESKTOP_UA,
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,*/*',
-      },
-      signal: AbortSignal.timeout(7500),
+    const res = await fetchWithSafeRedirects(safeUrl, {
+      'User-Agent': DISCORD_DESKTOP_UA,
+      Accept: 'image/jpeg,image/png,image/gif;q=0.9,image/webp;q=0.4,*/*;q=0.1',
     });
-    if (!res.ok) return null;
+    if (!res || !res.ok) return null;
     const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     const arrayBuf = await res.arrayBuffer();
     if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 6 * 1024 * 1024) {
       return null;
     }
+    const buf = Buffer.from(arrayBuf);
+    const detectedMime = detectImageMimeFromBuffer(buf);
     const mime =
-      rawMime.startsWith('image/') && !rawMime.includes('svg')
+      detectedMime ??
+      (rawMime.startsWith('image/') && !rawMime.includes('svg')
         ? rawMime === 'image/jpg'
           ? 'image/jpeg'
           : rawMime
@@ -1279,11 +1338,115 @@ async function resolveImageSourceToDataUri(source: string): Promise<string | nul
             ? 'image/png'
             : safeUrl.toLowerCase().includes('.webp')
               ? 'image/webp'
-              : 'image/jpeg';
-    return `data:${mime};base64,${Buffer.from(arrayBuf).toString('base64')}`;
+              : 'image/jpeg');
+    if (mime === 'image/webp' || mime === 'image/avif') {
+      // Discord avatar/banner PATCH endpoints reject WebP & AVIF with 400 Invalid Form Body
+      return null;
+    }
+    return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
     return null;
   }
+}
+
+function isBlockedIpAddress(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    const normalized = ip.toLowerCase();
+    if (normalized === '::' || normalized === '::1') return true;
+    if (normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) {
+      return true;
+    }
+    if (normalized.startsWith('::ffff:')) {
+      return isBlockedIpAddress(normalized.slice(7));
+    }
+    return false;
+  }
+  return true;
+}
+
+async function validatePublicMediaUrl(rawUrl: string): Promise<string | null> {
+  const safe = sanitizeHttpUrl(rawUrl);
+  if (!safe.startsWith('http://') && !safe.startsWith('https://')) return null;
+  try {
+    const parsed = new URL(safe);
+    const hostname = parsed.hostname.trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');
+    if (
+      !hostname ||
+      hostname === 'localhost' ||
+      hostname.endsWith('.local') ||
+      hostname.endsWith('.internal') ||
+      hostname.endsWith('.localhost')
+    ) {
+      return null;
+    }
+    if (net.isIP(hostname) !== 0) {
+      return isBlockedIpAddress(hostname) ? null : parsed.toString();
+    }
+    const resolved = await dns.lookup(hostname, { all: true, verbatim: true }).catch(() => []);
+    if (!resolved || resolved.length === 0) return null;
+    if (resolved.some((addr) => isBlockedIpAddress(addr.address))) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithSafeRedirects(
+  initialUrl: string,
+  headers: Record<string, string>,
+  maxHops = 3
+): Promise<globalThis.Response | null> {
+  let currentUrl: string | null = await validatePublicMediaUrl(initialUrl);
+  for (let hop = 0; hop <= maxHops && currentUrl; hop++) {
+    const res = await fetch(currentUrl, {
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return null;
+      const nextAbsolute = new URL(location, currentUrl).toString();
+      currentUrl = await validatePublicMediaUrl(nextAbsolute);
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+function detectImageMimeFromBuffer(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'image/gif';
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
 }
 
 async function createAndStoreProfileBackup(
@@ -1335,7 +1498,7 @@ async function fetchDiscordProfileAndBadges(
     const headers = await buildDiscordUserHeaders(account.token);
     const meRes = await fetch(`${DISCORD_API_V10}/users/@me`, {
       headers,
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(7000),
     });
     if (meRes.status === 429) {
       const rate = (await meRes.json().catch(() => ({}))) as { retry_after?: number };
@@ -1365,59 +1528,77 @@ async function fetchDiscordProfileAndBadges(
       premium_since?: string | null;
       premium_guild_since?: string | null;
       legacy_username?: string | null;
-      user?: { public_flags?: number; flags?: number; banner?: string | null; accent_color?: number | null };
+      user?: {
+        public_flags?: number;
+        flags?: number;
+        banner?: string | null;
+        accent_color?: number | null;
+        bio?: string | null;
+      };
     }
     let profileData: RawDiscordProfilePayload | null = null;
+    let profileFetchWarning: string | null = null;
 
-    const profRes = await fetch(
-      `${DISCORD_API_V9}/users/${account.id}/profile?with_mutual_guilds=true&with_mutual_friends=false&with_mutual_friends_count=false`,
-      { headers, signal: AbortSignal.timeout(5000) }
-    );
-    if (profRes.status === 429) {
-      const rate = (await profRes.json().catch(() => ({}))) as { retry_after?: number };
-      triggerAccountRateLimit(session, account, Number(rate.retry_after) || 15, 'جلب الشارات');
-    } else if (profRes.ok) {
-      profileData = (await profRes.json()) as RawDiscordProfilePayload;
+    // Use with_mutual_guilds=false so Discord responds instantly without timing out on large accounts
+    const profileEndpoints = [
+      `${DISCORD_API_V9}/users/${account.id}/profile?with_mutual_guilds=false&with_mutual_friends=false&with_mutual_friends_count=false`,
+      `${DISCORD_API_V10}/users/${account.id}/profile?with_mutual_guilds=false`,
+    ];
+
+    for (const url of profileEndpoints) {
+      try {
+        const profRes = await fetch(url, {
+          headers,
+          signal: AbortSignal.timeout(8000),
+        });
+        if (profRes.status === 429) {
+          const rate = (await profRes.json().catch(() => ({}))) as { retry_after?: number };
+          triggerAccountRateLimit(session, account, Number(rate.retry_after) || 15, 'جلب الشارات');
+          profileFetchWarning = 'تم تفعيل تهدئة مؤقتة عند جلب الشارات من ديسكورد.';
+          break;
+        }
+        if (profRes.ok) {
+          profileData = (await profRes.json()) as RawDiscordProfilePayload;
+          profileFetchWarning = null;
+          break;
+        }
+        profileFetchWarning = `استجابة ديسكورد عند جلب الشارات: HTTP ${profRes.status}`;
+      } catch {
+        profileFetchWarning = 'انتهت مهلة الاتصال بسيرفر ديسكورد عند جلب الشارات التفصيلية.';
+      }
     }
 
     const mergedBadgesMap = new Map<string, DiscordBadgeInfo>();
-    const rawBadgeArrays = [
-      ...(Array.isArray(profileData?.badges) ? profileData.badges : []),
-      ...(Array.isArray(profileData?.guild_badges) ? profileData.guild_badges : []),
-    ];
-    for (const b of rawBadgeArrays) {
-      if (!b || !b.id) continue;
-      const iconHash = typeof b.icon === 'string' && /^[a-zA-Z0-9_-]+$/.test(b.icon) ? b.icon : null;
-      mergedBadgesMap.set(b.id, {
-        id: b.id,
-        description: b.description || b.id,
-        iconUrl: iconHash ? `https://cdn.discordapp.com/badge-icons/${iconHash}.png` : null,
-        link: b.link ?? null,
-      });
+    const hasAuthoritativeProfileBadges = Boolean(profileData && Array.isArray(profileData.badges));
+
+    if (hasAuthoritativeProfileBadges) {
+      // Strictly trust Discord's live /profile badges + guild_badges (zero guessed/fabricated badges)
+      const rawBadgeArrays = [
+        ...(Array.isArray(profileData?.badges) ? profileData.badges : []),
+        ...(Array.isArray(profileData?.guild_badges) ? profileData.guild_badges : []),
+      ];
+      for (const b of rawBadgeArrays) {
+        if (!b || !b.id) continue;
+        const iconHash = typeof b.icon === 'string' && /^[a-zA-Z0-9_-]+$/.test(b.icon) ? b.icon : null;
+        mergedBadgesMap.set(b.id, {
+          id: b.id,
+          description: b.description || b.id,
+          iconUrl: iconHash ? `https://cdn.discordapp.com/badge-icons/${iconHash}.png` : null,
+          link: b.link ?? null,
+        });
+      }
+    } else {
+      // Only fallback to public_flags + verified premium_type if /profile endpoint failed
+      const publicFlags = Number(me.public_flags) || 0;
+      const premValFallback = Number(me.premium_type ?? 0);
+      for (const decoded of decodeDiscordPublicFlagsBadges(publicFlags, premValFallback)) {
+        if (!mergedBadgesMap.has(decoded.id)) {
+          mergedBadgesMap.set(decoded.id, decoded);
+        }
+      }
     }
 
-    const flagsVal = Number(
-      profileData?.user?.public_flags ?? profileData?.user?.flags ?? me.public_flags ?? me.flags ?? 0
-    );
     const premVal = Number(profileData?.premium_type ?? me.premium_type ?? 0);
-    for (const decoded of decodeDiscordPublicFlagsBadges(flagsVal, premVal)) {
-      if (!mergedBadgesMap.has(decoded.id)) {
-        mergedBadgesMap.set(decoded.id, decoded);
-      }
-    }
-
-    const completedQuestsCount = account.summary.quests.filter((q) => q.status === 'completed').length;
-    const derivedExtra = deriveAdditionalDiscordBadges({
-      premiumSince: profileData?.premium_since ?? null,
-      premiumGuildSince: profileData?.premium_guild_since ?? null,
-      legacyUsername: profileData?.legacy_username ?? null,
-      completedQuestsCount,
-    });
-    for (const extraBadge of derivedExtra) {
-      if (!mergedBadgesMap.has(extraBadge.id)) {
-        mergedBadgesMap.set(extraBadge.id, extraBadge);
-      }
-    }
 
     const bannerHash = profileData?.user_profile?.banner ?? profileData?.user?.banner ?? me.banner;
     const bannerUrl =
@@ -1447,13 +1628,14 @@ async function fetchDiscordProfileAndBadges(
       id: me.id,
       username: me.username,
       globalName: me.global_name ?? me.username,
-      bio: profileData?.user_profile?.bio ?? me.bio ?? '',
+      bio: profileData?.user_profile?.bio ?? profileData?.user?.bio ?? me.bio ?? '',
       avatarUrl,
       bannerUrl,
       accentColor,
       premiumType: premVal,
       badges: Array.from(mergedBadgesMap.values()),
       fetchedAt: new Date().toISOString(),
+      profileFetchWarning,
     };
 
     account.summary.avatarUrl = avatarUrl;
@@ -1481,17 +1663,31 @@ async function getDetectableGames(): Promise<DetectableGame[]> {
       signal: AbortSignal.timeout(4000),
     });
     if (res.ok) {
-      const raw = (await res.json()) as Array<{ id?: string; name?: string; icon?: string | null }>;
+      const raw = (await res.json()) as Array<{
+        id?: string;
+        name?: string;
+        icon?: string | null;
+        icon_hash?: string | null;
+        cover_image_hash?: string | null;
+      }>;
       cachedDetectableGames = raw
         .filter((g) => typeof g.id === 'string' && typeof g.name === 'string')
-        .map((g) => ({
-          id: g.id!,
-          name: g.name!,
-          iconUrl:
-            g.icon && /^[a-zA-Z0-9_-]+$/.test(g.icon)
-              ? `https://cdn.discordapp.com/app-icons/${g.id!}/${g.icon}.png?size=256`
-              : null,
-        }));
+        .map((g) => {
+          const iconHash = g.icon_hash || g.icon;
+          const coverHash = g.cover_image_hash;
+          return {
+            id: g.id!,
+            name: g.name!,
+            iconUrl:
+              iconHash && /^[a-zA-Z0-9_-]+$/.test(iconHash)
+                ? `https://cdn.discordapp.com/app-icons/${g.id!}/${iconHash}.png?size=256`
+                : null,
+            coverUrl:
+              coverHash && /^[a-zA-Z0-9_-]+$/.test(coverHash)
+                ? `https://cdn.discordapp.com/app-icons/${g.id!}/${coverHash}.png?size=1024`
+                : null,
+          };
+        });
       cachedGamesAt = now;
       return cachedDetectableGames;
     }
@@ -1511,7 +1707,68 @@ async function getDetectableGames(): Promise<DetectableGame[]> {
   ];
 }
 
-// 1-second scheduler for multi-account Safe Quests & Voice Stream Badge
+async function autoScanAndSolveAccountQuests(
+  session: ServerSession,
+  account: AccountRuntime
+) {
+  if (account.questScanInFlight || Date.now() < account.rateLimitedUntilMs) {
+    return;
+  }
+  account.questScanInFlight = true;
+  try {
+    const prevIds = new Set(account.summary.quests.map((q) => q.id));
+    const quests = await fetchRealQuests(session, account);
+    session.state.lastAutoQuestScanAt = new Date().toISOString();
+    session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
+
+    const newQuests = quests.filter((q) => !prevIds.has(q.id) && q.status === 'available');
+    const availableQuests = quests.filter((q) => q.status === 'available');
+    const runningQuests = quests.filter((q) => q.status === 'running');
+
+    if (
+      session.state.autoSolveNewQuests &&
+      availableQuests.length > 0 &&
+      (!session.state.safeQuestMode || runningQuests.length === 0)
+    ) {
+      account.summary.quests = startAllIncompleteQuests(
+        account.summary.quests,
+        session.state.safeQuestMode
+      );
+      syncAccountsArray(session);
+      syncAccountPresence(session, account);
+
+      const startedList = account.summary.quests.filter((q) => q.status === 'running');
+      for (const q of startedList) {
+        if (!account.nextQuestTickAt.has(q.id)) {
+          account.nextQuestTickAt.set(q.id, 0);
+          void sendRealQuestTick(session, account, q);
+        }
+      }
+
+      if (newQuests.length > 0) {
+        addLog(
+          session,
+          'quests',
+          `رصد الفحص التلقائي (${newQuests.length}) مهمة جديدة على (${account.summary.username}) وبدأ حلّها تلقائياً!`,
+          'success'
+        );
+      } else {
+        addLog(
+          session,
+          'quests',
+          `بدأ الحل التلقائي للمهام المتاحة على (${account.summary.username}).`,
+          'info'
+        );
+      }
+    }
+  } catch {
+    // Keep silent on transient auto-scan failures
+  } finally {
+    account.questScanInFlight = false;
+  }
+}
+
+// 1-second scheduler for multi-account Safe Quests, 30s Auto-Quest Watcher, Scheduled Presence & Voice Stream Badge
 setInterval(() => {
   const now = Date.now();
   for (const [id, session] of sessions.entries()) {
@@ -1524,6 +1781,8 @@ setInterval(() => {
       continue;
     }
 
+    let earliestNextScan = Number.POSITIVE_INFINITY;
+
     for (const account of session.accounts.values()) {
       if (account.rateLimitedUntilMs > 0 && now >= account.rateLimitedUntilMs) {
         account.rateLimitedUntilMs = 0;
@@ -1531,6 +1790,41 @@ setInterval(() => {
       }
       if (now < account.rateLimitedUntilMs) {
         continue;
+      }
+
+      // 30-second Auto Quest Watcher & Solver
+      if (session.state.autoSolveNewQuests) {
+        const nextScanAt = account.lastQuestsFetchMs + 30_000;
+        if (nextScanAt < earliestNextScan) {
+          earliestNextScan = nextScanAt;
+        }
+        if (!account.questScanInFlight && now >= nextScanAt) {
+          void autoScanAndSolveAccountQuests(session, account);
+        }
+      }
+
+      // Scheduled Presence Window Transition Check
+      if (account.summary.gatewayStatus === 'ready' && session.state.presence.active) {
+        const nextSig = computePresenceSignature(session, account, now);
+        if (nextSig !== account.lastPresenceSignature) {
+          syncAccountPresence(session, account);
+          const activeItems = resolveActiveScheduledActivities(session.state.presence, now);
+          if (activeItems.length > 0) {
+            addLog(
+              session,
+              'presence',
+              `تحوّلت الحالة المجدولة تلقائياً إلى «${activeItems[0].name}» (${account.summary.username}).`,
+              'info'
+            );
+          } else {
+            addLog(
+              session,
+              'presence',
+              `انتهى وقت الحالة المجدولة على (${account.summary.username}) بانتظار الموعد التالي.`,
+              'info'
+            );
+          }
+        }
       }
 
       const runningQuests = account.summary.quests.filter((q) => q.status === 'running');
@@ -1565,6 +1859,12 @@ setInterval(() => {
           void sendRealQuestTick(session, account, quest);
         }
       }
+    }
+
+    if (session.state.autoSolveNewQuests && Number.isFinite(earliestNextScan)) {
+      session.state.nextAutoQuestScanAt = new Date(Math.max(now, earliestNextScan)).toISOString();
+    } else if (!session.state.autoSolveNewQuests) {
+      session.state.nextAutoQuestScanAt = null;
     }
 
     if (session.state.voiceSession.connected) {
@@ -1744,6 +2044,92 @@ async function startServer() {
     res.json({ url });
   });
 
+  app.get('/api/media/download', requireSession, async (req: AuthedRequest, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const rawName = typeof req.query.filename === 'string' ? req.query.filename.trim() : 'nujuz-image';
+    const strippedName = rawName.replace(/\.(png|jpe?g|gif|webp)$/i, '');
+    const baseName = strippedName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'nujuz-image';
+
+    if (!rawUrl) {
+      res.status(400).json({ error: 'رابط الصورة مطلوب للتحميل.' });
+      return;
+    }
+
+    if (rawUrl.startsWith('/src/assets/images/')) {
+      const safeFile = path.basename(rawUrl);
+      const localPath = path.resolve(process.cwd(), 'src/assets/images', safeFile);
+      if (!fs.existsSync(localPath)) {
+        res.status(404).json({ error: 'الملف غير موجود.' });
+        return;
+      }
+      const ext = path.extname(localPath).toLowerCase() || '.jpg';
+      const mime = ext === '.png' ? 'image/png' : ext === '.gif' ? 'image/gif' : 'image/jpeg';
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}${ext}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(localPath);
+      return;
+    }
+
+    if (rawUrl.startsWith('/api/media/')) {
+      const id = rawUrl.slice('/api/media/'.length).split('.')[0];
+      const entry = /^[a-f0-9]{16,32}$/.test(id) ? uploadedMediaMap.get(id) : undefined;
+      if (!entry) {
+        res.status(404).json({ error: 'الصورة غير موجودة.' });
+        return;
+      }
+      const ext = entry.mime === 'image/png' ? '.png' : entry.mime === 'image/gif' ? '.gif' : entry.mime === 'image/webp' ? '.webp' : '.jpg';
+      res.setHeader('Content-Type', entry.mime);
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}${ext}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(entry.data);
+      return;
+    }
+
+    const safeExternalUrl = await validatePublicMediaUrl(rawUrl);
+    if (!safeExternalUrl) {
+      res.status(400).json({ error: 'الرابط غير مسموح به أو يشير إلى عنوان داخلي محظور.' });
+      return;
+    }
+
+    try {
+      const imgRes = await fetchWithSafeRedirects(safeExternalUrl, {
+        'User-Agent': 'NujuzApp/1.0',
+        Accept: 'image/jpeg,image/png,image/gif,image/webp;q=0.8,*/*;q=0.1',
+      });
+      if (!imgRes || !imgRes.ok) {
+        res.status(502).json({ error: 'تعذر تحميل الصورة من المصدر الخارجي.' });
+        return;
+      }
+      const rawMime = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!rawMime.startsWith('image/') || rawMime.includes('svg')) {
+        res.status(400).json({ error: 'الملف البعيد ليس صورة صالحة للتحميل.' });
+        return;
+      }
+      const arrayBuf = await imgRes.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 15 * 1024 * 1024) {
+        res.status(400).json({ error: 'حجم الصورة غير مناسب للتحميل.' });
+        return;
+      }
+      const buf = Buffer.from(arrayBuf);
+      const mime = detectImageMimeFromBuffer(buf) ?? (rawMime === 'image/jpg' ? 'image/jpeg' : rawMime);
+      const ext =
+        mime === 'image/png'
+          ? '.png'
+          : mime === 'image/gif'
+            ? '.gif'
+            : mime === 'image/webp'
+              ? '.webp'
+              : '.jpg';
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}${ext}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buf);
+    } catch {
+      res.status(502).json({ error: 'تعذر إتمام تحميل الصورة.' });
+    }
+  });
+
   app.get('/api/media/:file', (req, res) => {
     const file = String(req.params.file || '');
     const id = file.split('.')[0];
@@ -1878,28 +2264,394 @@ async function startServer() {
     res.json({ shows: results.slice(0, 12) });
   });
 
-  // Public Internet Discord Profile Avatars, Banners & Video/Movie Scene Profiles (AniList + TVMaze Backgrounds)
+  // Multi-Source Luxury, Gaming, Anime, Video/GIF, Steam, Wallhaven & Discord Server Profile Search
   app.get('/api/search/profiles', requireSession, async (req: AuthedRequest, res) => {
-    const q = (typeof req.query.q === 'string' ? req.query.q : '').trim() || 'Gojo';
-    const category = typeof req.query.category === 'string' ? req.query.category : 'all';
-    const profiles: ProfileIdeaResult[] = [];
+    const session = req.engineSession!;
+    const rawQ = (typeof req.query.q === 'string' ? req.query.q : '').trim();
+    const rawCat = typeof req.query.category === 'string' ? req.query.category : 'all';
+    const category: ProfileSearchCategory =
+      rawCat === 'luxury' ||
+      rawCat === 'gaming' ||
+      rawCat === 'anime' ||
+      rawCat === 'video' ||
+      rawCat === 'discord' ||
+      rawCat === 'music'
+        ? rawCat
+        : 'all';
 
+    const profiles: ProfileIdeaResult[] = [];
+    const seenIds = new Set<string>();
+    const pushProfile = (p: ProfileIdeaResult) => {
+      if (!p.avatarUrl || seenIds.has(p.id)) return;
+      seenIds.add(p.id);
+      profiles.push(p);
+    };
+
+    const wantLuxury = category === 'all' || category === 'luxury';
+    const wantGaming = category === 'all' || category === 'gaming';
     const wantAnime = category === 'all' || category === 'anime';
     const wantVideo = category === 'all' || category === 'video';
+    const wantDiscord = category === 'all' || category === 'discord';
+    const wantMusic = category === 'all' || category === 'music';
 
     const requests: Promise<void>[] = [];
 
-    if (wantAnime) {
+    if (wantLuxury) {
+      // 1) Wallhaven 4K Luxury / Dark Aesthetic / Minimalist Art
       requests.push(
         (async () => {
           try {
-            const r = await fetch('https://graphql.anilist.co', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                query: `query ($search: String) {
-                  chars: Page(perPage: 6) {
-                    characters(search: $search) {
+            const whQuery = rawQ || 'dark luxury aesthetic cyberpunk';
+            const r = await fetch(
+              `https://wallhaven.cc/api/v1/search?q=${encodeURIComponent(whQuery.slice(0, 80))}&sorting=favorites&purity=100`,
+              {
+                headers: { 'User-Agent': 'NujuzApp/1.0' },
+                signal: AbortSignal.timeout(5000),
+              }
+            );
+            if (!r.ok) return;
+            const json = (await r.json()) as {
+              data?: Array<{
+                id?: string;
+                url?: string;
+                resolution?: string;
+                category?: string;
+                path?: string;
+                thumbs?: { large?: string; original?: string };
+              }>;
+            };
+            for (const w of (json.data ?? []).slice(0, category === 'luxury' ? 14 : 6)) {
+              const avatar = w.thumbs?.large || w.path;
+              const banner = w.path || w.thumbs?.original || null;
+              if (!w.id || !avatar) continue;
+              pushProfile({
+                id: `wh-${w.id}`,
+                title: `لوحة فخمة #${w.id.toUpperCase()} (${w.resolution || 'HD'})`,
+                subtitle: `${w.category || '4K Art'} · Wallhaven`,
+                avatarUrl: avatar,
+                bannerUrl: banner,
+                sourceUrl: w.url || 'https://wallhaven.cc',
+                sourceName: 'Wallhaven 4K',
+                category: 'aesthetic',
+              });
+            }
+          } catch {
+            // Ignore transient Wallhaven errors
+          }
+        })()
+      );
+    }
+
+    if (wantDiscord) {
+      // 2) Discord Real User Servers & Official Discord Discoverable Guilds
+      requests.push(
+        (async () => {
+          const selected = getSelectedAccount(session);
+          if (selected) {
+            try {
+              const headers = await buildDiscordUserHeaders(selected.token);
+              const qLower = rawQ.toLowerCase();
+
+              const [myGuildsRes, discoverRes] = await Promise.allSettled([
+                fetch(`${DISCORD_API_V10}/users/@me/guilds?with_counts=true`, {
+                  headers,
+                  signal: AbortSignal.timeout(4500),
+                }),
+                fetch(
+                  `${DISCORD_API_V9}/discoverable-guilds?limit=12${
+                    rawQ ? `&query=${encodeURIComponent(rawQ.slice(0, 60))}` : ''
+                  }`,
+                  { headers, signal: AbortSignal.timeout(5000) }
+                ),
+              ]);
+
+              if (discoverRes.status === 'fulfilled' && discoverRes.value.ok) {
+                const discJson = (await discoverRes.value.json()) as {
+                  guilds?: Array<{
+                    id?: string;
+                    name?: string;
+                    description?: string;
+                    icon?: string | null;
+                    splash?: string | null;
+                    banner?: string | null;
+                    approximate_member_count?: number;
+                  }>;
+                };
+                for (const g of discJson.guilds ?? []) {
+                  if (!g.id || !g.name || !g.icon) continue;
+                  const extIcon = g.icon.startsWith('a_') ? 'gif' : 'png';
+                  const avatarUrl = `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.${extIcon}?size=512`;
+                  const bannerHash = g.banner || g.splash;
+                  const bannerUrl = bannerHash
+                    ? g.banner
+                      ? `https://cdn.discordapp.com/banners/${g.id}/${bannerHash}.${bannerHash.startsWith('a_') ? 'gif' : 'png'}?size=1024`
+                      : `https://cdn.discordapp.com/splashes/${g.id}/${bannerHash}.jpg?size=1024`
+                    : avatarUrl;
+                  pushProfile({
+                    id: `disc-pub-${g.id}`,
+                    title: `${g.name} (سيرفر ديسكورد)`,
+                    subtitle: g.approximate_member_count
+                      ? `${g.approximate_member_count.toLocaleString('en-US')} عضو · Discord Discovery`
+                      : g.description?.slice(0, 50) || 'Discord Community Server',
+                    avatarUrl,
+                    bannerUrl,
+                    sourceUrl: `https://discord.com/servers/${g.id}`,
+                    sourceName: 'Discord Discovery',
+                    category: 'discord',
+                    isVideoProfile: extIcon === 'gif',
+                  });
+                }
+              }
+
+              if (myGuildsRes.status === 'fulfilled' && myGuildsRes.value.ok) {
+                const myGuilds = (await myGuildsRes.value.json()) as Array<{
+                  id?: string;
+                  name?: string;
+                  icon?: string | null;
+                  banner?: string | null;
+                }>;
+                const filtered = myGuilds.filter(
+                  (g) => g.id && g.name && g.icon && (!qLower || g.name.toLowerCase().includes(qLower))
+                );
+                for (const g of filtered.slice(0, 10)) {
+                  const extIcon = g.icon!.startsWith('a_') ? 'gif' : 'png';
+                  const avatarUrl = `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.${extIcon}?size=512`;
+                  const bannerUrl = g.banner
+                    ? `https://cdn.discordapp.com/banners/${g.id}/${g.banner}.${g.banner.startsWith('a_') ? 'gif' : 'png'}?size=1024`
+                    : avatarUrl;
+                  pushProfile({
+                    id: `disc-my-${g.id}`,
+                    title: `${g.name}`,
+                    subtitle: 'سيرفر مشترك بحسابك · أيقونة أصلية',
+                    avatarUrl,
+                    bannerUrl,
+                    sourceUrl: `https://discord.com/channels/${g.id}`,
+                    sourceName: 'Discord Guilds',
+                    category: 'discord',
+                    isVideoProfile: extIcon === 'gif',
+                  });
+                }
+              }
+            } catch {
+              // Ignore Discord discovery errors gracefully
+            }
+          }
+
+          // Fallback verified Discord Detectable Game Icons (official Discord CDN) + Wallhaven Discord PFP when browsing Discord tab
+          try {
+            const detectable = await getDetectableGames();
+            const qLower = rawQ.toLowerCase();
+            const genericDiscordQuery = !qLower || qLower === 'gaming' || qLower === 'discord';
+            const withIcons = detectable.filter(
+              (g) => g.iconUrl && (genericDiscordQuery || g.name.toLowerCase().includes(qLower))
+            );
+            for (const g of withIcons.slice(0, category === 'discord' ? 10 : 4)) {
+              pushProfile({
+                id: `disc-app-${g.id}`,
+                title: g.name,
+                subtitle: 'أيقونة وغلاف رسمي موثق · Discord CDN',
+                avatarUrl: g.iconUrl!,
+                bannerUrl: g.coverUrl ?? null,
+                sourceUrl: 'https://discord.com/discovery/quests',
+                sourceName: 'Discord Official',
+                category: 'discord',
+              });
+            }
+          } catch {
+            // Ignore detectable icons error
+          }
+
+          if (category === 'discord') {
+            try {
+              const pfpQuery = rawQ && rawQ.toLowerCase() !== 'gaming' && rawQ.toLowerCase() !== 'discord' ? rawQ : 'neon dark';
+              const whRes = await fetch(
+                `https://wallhaven.cc/api/v1/search?q=${encodeURIComponent(pfpQuery.slice(0, 80))}&sorting=favorites&purity=100`,
+                {
+                  headers: { 'User-Agent': 'NujuzApp/1.0' },
+                  signal: AbortSignal.timeout(4500),
+                }
+              );
+              if (whRes.ok) {
+                const json = (await whRes.json()) as {
+                  data?: Array<{
+                    id?: string;
+                    url?: string;
+                    resolution?: string;
+                    path?: string;
+                    thumbs?: { large?: string };
+                  }>;
+                };
+                for (const w of (json.data ?? []).slice(0, 8)) {
+                  const avatar = w.thumbs?.large || w.path;
+                  if (!w.id || !avatar) continue;
+                  pushProfile({
+                    id: `disc-pfp-${w.id}`,
+                    title: `Discord PFP & Banner #${w.id.toUpperCase()}`,
+                    subtitle: `${w.resolution || 'HD'} · بروفايل وبنر ديسكورد`,
+                    avatarUrl: avatar,
+                    bannerUrl: w.path || avatar,
+                    sourceUrl: w.url || 'https://wallhaven.cc',
+                    sourceName: 'Discord Style · Wallhaven',
+                    category: 'discord',
+                  });
+                }
+              }
+            } catch {
+              // Ignore transient Wallhaven errors
+            }
+          }
+        })()
+      );
+    }
+
+    if (wantGaming) {
+      // 3) Official Valorant API
+      requests.push(
+        (async () => {
+          try {
+            const vr = await fetch(
+              'https://valorant-api.com/v1/agents?isPlayableCharacter=true',
+              { signal: AbortSignal.timeout(4500) }
+            );
+            if (!vr.ok) return;
+            const json = (await vr.json()) as {
+              data?: Array<{
+                uuid?: string;
+                displayName?: string;
+                role?: { displayName?: string };
+                displayIcon?: string;
+                fullPortrait?: string;
+              }>;
+            };
+            const qLower = rawQ.toLowerCase();
+            const list = (json.data ?? []).filter((a) => {
+              if (!a.displayName || !a.displayIcon) return false;
+              if (!qLower) return true;
+              return (
+                a.displayName.toLowerCase().includes(qLower) ||
+                'valorant'.includes(qLower) ||
+                (a.role?.displayName ?? '').toLowerCase().includes(qLower)
+              );
+            });
+            for (const a of list.slice(0, rawQ ? 8 : 4)) {
+              pushProfile({
+                id: `val-${a.uuid ?? a.displayName}`,
+                title: `${a.displayName} (VALORANT)`,
+                subtitle: `${a.role?.displayName || 'Agent'} · Valorant Official`,
+                avatarUrl: a.displayIcon!,
+                bannerUrl: a.fullPortrait || null,
+                sourceUrl: 'https://playvalorant.com/en-us/agents/',
+                sourceName: 'Valorant Official',
+                category: 'gaming',
+              });
+            }
+          } catch {
+            // Ignore transient Valorant API errors
+          }
+        })()
+      );
+
+      // 4) Steam Official Store HD Game Art & Wallpapers
+      requests.push(
+        (async () => {
+          try {
+            const steamTerm = rawQ || 'Cyberpunk Elden Ring Red Dead';
+            const sr = await fetch(
+              `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(
+                steamTerm.slice(0, 80)
+              )}&cc=US&l=en`,
+              { signal: AbortSignal.timeout(4500) }
+            );
+            if (!sr.ok) return;
+            const sj = (await sr.json()) as {
+              items?: Array<{ id?: number; name?: string }>;
+            };
+            const items = (sj.items ?? []).filter((x) => x.id && x.name);
+            const fallbackIds = [1091500, 1245620, 1174180, 730];
+            const finalIds =
+              items.length > 0
+                ? items.slice(0, 6).map((x) => ({ id: x.id!, name: x.name! }))
+                : fallbackIds.map((id) => ({ id, name: `Steam App #${id}` }));
+            for (const g of finalIds) {
+              pushProfile({
+                id: `steam-${g.id}`,
+                title: g.name,
+                subtitle: 'غلاف وبنر HD · Steam Store',
+                avatarUrl: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${g.id}/header.jpg`,
+                bannerUrl: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${g.id}/page_bg_generated_v6b.jpg`,
+                sourceUrl: `https://store.steampowered.com/app/${g.id}/`,
+                sourceName: 'Steam Store',
+                category: 'gaming',
+              });
+            }
+          } catch {
+            // Ignore Steam API errors
+          }
+        })()
+      );
+
+      // 5) Riot Games Official League of Legends DataDragon
+      requests.push(
+        (async () => {
+          try {
+            const verRes = await fetch(
+              'https://ddragon.leagueoflegends.com/api/versions.json',
+              { signal: AbortSignal.timeout(3500) }
+            );
+            const versions = verRes.ok ? ((await verRes.json()) as string[]) : ['16.24.1'];
+            const ver = versions[0] || '16.24.1';
+            const champRes = await fetch(
+              `https://ddragon.leagueoflegends.com/cdn/${ver}/data/en_US/champion.json`,
+              { signal: AbortSignal.timeout(4500) }
+            );
+            if (!champRes.ok) return;
+            const champJson = (await champRes.json()) as {
+              data?: Record<
+                string,
+                { id: string; name: string; title: string }
+              >;
+            };
+            const allChamps = Object.values(champJson.data ?? {});
+            const qLower = rawQ.toLowerCase();
+            const featured = ['Yasuo', 'Yone', 'Zed', 'Akali', 'Jinx', 'Ahri', 'Kayn', 'Viego', 'Ekko', 'Katarina'];
+            const matched = qLower
+              ? allChamps.filter(
+                  (c) =>
+                    c.name.toLowerCase().includes(qLower) ||
+                    c.title.toLowerCase().includes(qLower) ||
+                    'league'.includes(qLower) ||
+                    'lol'.includes(qLower)
+                )
+              : allChamps.filter((c) => featured.includes(c.id));
+
+            for (const c of matched.slice(0, rawQ ? 8 : 5)) {
+              pushProfile({
+                id: `lol-${c.id}`,
+                title: `${c.name} (LoL)`,
+                subtitle: `${c.title} · Riot DataDragon`,
+                avatarUrl: `https://ddragon.leagueoflegends.com/cdn/${ver}/img/champion/${c.id}.png`,
+                bannerUrl: `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${c.id}_0.jpg`,
+                sourceUrl: `https://www.leagueoflegends.com/en-us/champions/${c.id.toLowerCase()}/`,
+                sourceName: 'League of Legends',
+                category: 'gaming',
+              });
+            }
+          } catch {
+            // Ignore transient LoL DataDragon errors
+          }
+        })()
+      );
+    }
+
+    if (wantAnime) {
+      // 6) AniList Official GraphQL
+      requests.push(
+        (async () => {
+          try {
+            const gqlQuery = rawQ
+              ? `query ($search: String) {
+                  chars: Page(perPage: 10) {
+                    characters(search: $search, sort: FAVOURITES_DESC) {
                       id
                       name { full native }
                       image { large }
@@ -1909,19 +2661,29 @@ async function startServer() {
                       }
                     }
                   }
-                  media: Page(perPage: 6) {
-                    media(search: $search, sort: POPULARITY_DESC) {
+                }`
+              : `{
+                  chars: Page(perPage: 10) {
+                    characters(sort: FAVOURITES_DESC) {
                       id
-                      title { romaji english }
-                      format
-                      coverImage { extraLarge large }
-                      bannerImage
+                      name { full native }
+                      image { large }
                       siteUrl
+                      media(perPage: 1, sort: POPULARITY_DESC) {
+                        nodes { title { romaji } bannerImage coverImage { extraLarge } }
+                      }
                     }
                   }
-                }`,
-                variables: { search: q.slice(0, 80) },
-              }),
+                }`;
+
+            const r = await fetch('https://graphql.anilist.co', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(
+                rawQ
+                  ? { query: gqlQuery, variables: { search: rawQ.slice(0, 80) } }
+                  : { query: gqlQuery }
+              ),
               signal: AbortSignal.timeout(5500),
             });
             if (!r.ok) return;
@@ -1942,16 +2704,6 @@ async function startServer() {
                     };
                   }>;
                 };
-                media?: {
-                  media?: Array<{
-                    id?: number;
-                    title?: { romaji?: string; english?: string };
-                    format?: string;
-                    coverImage?: { extraLarge?: string; large?: string };
-                    bannerImage?: string | null;
-                    siteUrl?: string;
-                  }>;
-                };
               };
             };
 
@@ -1959,33 +2711,17 @@ async function startServer() {
               const avatar = c.image?.large;
               if (!c.name?.full || !avatar) continue;
               const node = c.media?.nodes?.[0];
-              profiles.push({
+              pushProfile({
                 id: `ani-char-${c.id}`,
                 title: c.name.full,
                 subtitle: node?.title?.romaji
-                  ? `${node.title.romaji} · شخصية + بنر`
-                  : c.name.native || 'شخصية مع بنر',
+                  ? `${node.title.romaji} · AniList`
+                  : 'AniList Character',
                 avatarUrl: avatar,
                 bannerUrl: node?.bannerImage || node?.coverImage?.extraLarge || null,
-                sourceUrl: c.siteUrl || '',
+                sourceUrl: c.siteUrl || 'https://anilist.co',
+                sourceName: 'AniList',
                 category: 'anime',
-                isVideoProfile: false,
-              });
-            }
-
-            for (const m of json.data?.media?.media ?? []) {
-              const title = m.title?.english || m.title?.romaji;
-              const avatar = m.coverImage?.extraLarge || m.coverImage?.large;
-              if (!title || !avatar || !m.bannerImage) continue;
-              profiles.push({
-                id: `ani-media-${m.id}`,
-                title,
-                subtitle: `لقطة وبنر ${m.format || 'فيديو'}`,
-                avatarUrl: avatar,
-                bannerUrl: m.bannerImage,
-                sourceUrl: m.siteUrl || '',
-                category: 'video',
-                isVideoProfile: true,
               });
             }
           } catch {
@@ -1993,60 +2729,186 @@ async function startServer() {
           }
         })()
       );
-    }
 
-    if (wantVideo) {
+      // 7) Nekos.best + Otakugifs (Crisp Anime Art + Animated GIFs!)
       requests.push(
         (async () => {
           try {
-            const videoQuery = category === 'video' && q === 'Gojo' ? 'Batman' : q;
-            const tvRes = await fetch(
-              `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(videoQuery.slice(0, 80))}`,
-              { signal: AbortSignal.timeout(4500) }
-            );
-            if (!tvRes.ok) return;
-            const shows = (await tvRes.json()) as Array<{
-              show?: {
-                id?: number;
-                name?: string;
-                genres?: string[];
-                url?: string;
-                image?: { medium?: string; original?: string } | null;
-              };
-            }>;
+            const [nekoRes, gifRes1, gifRes2] = await Promise.allSettled([
+              fetch('https://nekos.best/api/v2/husbando?amount=4', {
+                headers: { 'User-Agent': 'NujuzApp/1.0' },
+                signal: AbortSignal.timeout(4000),
+              }),
+              fetch('https://api.otakugifs.xyz/gif?reaction=cool&format=gif', {
+                signal: AbortSignal.timeout(3500),
+              }),
+              fetch('https://api.otakugifs.xyz/gif?reaction=smug&format=gif', {
+                signal: AbortSignal.timeout(3500),
+              }),
+            ]);
 
-            const topShows = shows.filter((e) => e.show?.id && e.show?.image?.original).slice(0, 4);
-            const enriched = await Promise.all(
-              topShows.map(async ({ show }) => {
+            if (nekoRes.status === 'fulfilled' && nekoRes.value.ok) {
+              const nj = (await nekoRes.value.json()) as {
+                results?: Array<{ url?: string; artist_name?: string; source_url?: string }>;
+              };
+              for (const [idx, item] of (nj.results ?? []).entries()) {
+                if (!item.url) continue;
+                pushProfile({
+                  id: `nekos-${idx}-${item.url.slice(-10)}`,
+                  title: item.artist_name ? `رسمة أنمي · ${item.artist_name}` : `شخصية أنمي فاخرة #${idx + 1}`,
+                  subtitle: 'رسم فني أصلي · Nekos.best',
+                  avatarUrl: item.url,
+                  bannerUrl: item.url,
+                  sourceUrl: item.source_url || 'https://nekos.best',
+                  sourceName: 'Nekos.best Art',
+                  category: 'anime',
+                });
+              }
+            }
+
+            const gifResponses = [gifRes1, gifRes2];
+            for (const [idx, gRes] of gifResponses.entries()) {
+              if (gRes.status === 'fulfilled' && gRes.value.ok) {
+                const gj = (await gRes.value.json().catch(() => ({}))) as { url?: string };
+                if (gj.url) {
+                  pushProfile({
+                    id: `otakugif-${idx}-${gj.url.slice(-12)}`,
+                    title: idx === 0 ? 'صورة متحركة GIF — أسلوب Cool' : 'صورة متحركة GIF — أنمي نادر',
+                    subtitle: 'صورة بروفايل متحركة (GIF) · Otakugifs',
+                    avatarUrl: gj.url,
+                    bannerUrl: gj.url,
+                    sourceUrl: 'https://otakugifs.xyz',
+                    sourceName: 'OtakuGIFs',
+                    category: 'anime',
+                    isVideoProfile: true,
+                  });
+                }
+              }
+            }
+          } catch {
+            // Ignore anime art errors
+          }
+        })()
+      );
+
+      // 8) Kitsu.io Anime API
+      requests.push(
+        (async () => {
+          try {
+            const kitsuUrl = rawQ
+              ? `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(rawQ.slice(0, 80))}&page[limit]=5`
+              : 'https://kitsu.io/api/edge/anime?sort=-userCount&page[limit]=5';
+            const kr = await fetch(kitsuUrl, { signal: AbortSignal.timeout(4500) });
+            if (!kr.ok) return;
+            const kj = (await kr.json()) as {
+              data?: Array<{
+                id?: string;
+                attributes?: {
+                  canonicalTitle?: string;
+                  slug?: string;
+                  posterImage?: { large?: string; original?: string };
+                  coverImage?: { large?: string; original?: string } | null;
+                };
+              }>;
+            };
+            for (const a of kj.data ?? []) {
+              const title = a.attributes?.canonicalTitle;
+              const poster = a.attributes?.posterImage?.large || a.attributes?.posterImage?.original;
+              const cover = a.attributes?.coverImage?.large || a.attributes?.coverImage?.original || null;
+              if (!title || !poster) continue;
+              pushProfile({
+                id: `kitsu-${a.id}`,
+                title,
+                subtitle: 'أنمي · Kitsu Official',
+                avatarUrl: poster,
+                bannerUrl: cover,
+                sourceUrl: a.attributes?.slug
+                  ? `https://kitsu.io/anime/${a.attributes.slug}`
+                  : 'https://kitsu.io',
+                sourceName: 'Kitsu',
+                category: 'anime',
+              });
+            }
+          } catch {
+            // Ignore Kitsu transient errors
+          }
+        })()
+      );
+    }
+
+    if (wantVideo) {
+      // 9) TVMaze HD Shows & Cinema Scenes
+      requests.push(
+        (async () => {
+          try {
+            const queries = rawQ
+              ? [rawQ.slice(0, 80)]
+              : ['Arcane', 'Peaky Blinders', 'Breaking Bad', 'Cyberpunk Edgerunners', 'Mr. Robot', 'The Last of Us'];
+
+            const showObjects: Array<{
+              id?: number;
+              name?: string;
+              genres?: string[];
+              url?: string;
+              image?: { medium?: string; original?: string } | null;
+            }> = [];
+
+            await Promise.all(
+              queries.map(async (term) => {
+                const tvRes = await fetch(
+                  `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(term)}`,
+                  { signal: AbortSignal.timeout(4500) }
+                );
+                if (!tvRes.ok) return;
+                const shows = (await tvRes.json()) as Array<{
+                  show?: {
+                    id?: number;
+                    name?: string;
+                    genres?: string[];
+                    url?: string;
+                    image?: { medium?: string; original?: string } | null;
+                  };
+                }>;
+                const sliceCount = rawQ ? 6 : 1;
+                for (const entry of shows.slice(0, sliceCount)) {
+                  if (entry.show?.id && entry.show?.image?.original) {
+                    showObjects.push(entry.show);
+                  }
+                }
+              })
+            );
+
+            await Promise.all(
+              showObjects.slice(0, 6).map(async (show) => {
                 let bgUrl: string | null = null;
                 try {
-                  const imgRes = await fetch(`https://api.tvmaze.com/shows/${show!.id}/images`, {
+                  const imgRes = await fetch(`https://api.tvmaze.com/shows/${show.id}/images`, {
                     signal: AbortSignal.timeout(3500),
                   });
                   if (imgRes.ok) {
                     const imgs = (await imgRes.json()) as Array<{
                       type?: string;
-                      resolutions?: { original?: { url?: string }; medium?: { url?: string } };
+                      resolutions?: { original?: { url?: string } };
                     }>;
                     const bg = imgs.find((i) => i.type === 'background' && i.resolutions?.original?.url);
                     bgUrl = bg?.resolutions?.original?.url ?? null;
                   }
                 } catch {
-                  // Ignore show background timeout
+                  // Ignore background fetch timeout
                 }
-                return {
-                  id: `tv-prof-${show!.id}`,
-                  title: show!.name!,
-                  subtitle: `${(show!.genres && show!.genres[0]) || 'مشهد فيديو'} · صورة وبنر`,
-                  avatarUrl: show!.image!.original || show!.image!.medium || '',
-                  bannerUrl: bgUrl || show!.image!.original || null,
-                  sourceUrl: show!.url || '',
-                  category: 'video' as const,
+                pushProfile({
+                  id: `tv-prof-${show.id}`,
+                  title: show.name!,
+                  subtitle: `${(show.genres && show.genres[0]) || 'مسلسل'} · TVMaze`,
+                  avatarUrl: show.image!.original || show.image!.medium || '',
+                  bannerUrl: bgUrl || show.image!.original || null,
+                  sourceUrl: show.url || 'https://www.tvmaze.com',
+                  sourceName: 'TVMaze',
+                  category: 'video',
                   isVideoProfile: true,
-                };
+                });
               })
             );
-            profiles.push(...enriched);
           } catch {
             // Ignore TVMaze errors
           }
@@ -2054,8 +2916,49 @@ async function startServer() {
       );
     }
 
+    if (wantMusic) {
+      // 10) Apple Music / iTunes High-Res Album Covers & Video Previews
+      requests.push(
+        (async () => {
+          try {
+            const musicTerm = rawQ || 'The Weeknd';
+            const mr = await fetch(
+              `https://itunes.apple.com/search?term=${encodeURIComponent(musicTerm.slice(0, 80))}&media=music&entity=album&limit=8`,
+              { signal: AbortSignal.timeout(4000) }
+            );
+            if (!mr.ok) return;
+            const mj = (await mr.json()) as {
+              results?: Array<{
+                collectionId?: number;
+                collectionName?: string;
+                artistName?: string;
+                artworkUrl100?: string;
+                collectionViewUrl?: string;
+              }>;
+            };
+            for (const al of mj.results ?? []) {
+              if (!al.collectionName || !al.artworkUrl100) continue;
+              const hiRes = al.artworkUrl100.replace('100x100bb', '600x600bb');
+              pushProfile({
+                id: `music-${al.collectionId ?? al.collectionName}`,
+                title: al.collectionName,
+                subtitle: `${al.artistName || 'Artist'} · Apple Music`,
+                avatarUrl: hiRes,
+                bannerUrl: hiRes,
+                sourceUrl: al.collectionViewUrl || 'https://music.apple.com',
+                sourceName: 'Apple Music',
+                category: 'music',
+              });
+            }
+          } catch {
+            // Ignore Apple Music API errors
+          }
+        })()
+      );
+    }
+
     await Promise.all(requests);
-    res.json({ profiles: profiles.slice(0, 12) });
+    res.json({ profiles: profiles.slice(0, 48) });
   });
 
   // Add or update a Discord user account (supports unlimited concurrent accounts in RAM)
@@ -2126,6 +3029,8 @@ async function startServer() {
         nextAutoQueueAt: existing?.nextAutoQueueAt ?? 0,
         rateLimitedUntilMs: existing?.rateLimitedUntilMs ?? 0,
         lastQuestsFetchMs: existing?.lastQuestsFetchMs ?? 0,
+        questScanInFlight: false,
+        lastPresenceSignature: '',
       };
 
       session.accounts.set(user.id, runtime);
@@ -2238,6 +3143,26 @@ async function startServer() {
       session.state.safeQuestMode
         ? 'تم تفعيل وضع الحماية من حظر الكويستات (إنجاز متسلسل وتوقيت بشري آمن).'
         : 'تم التبديل إلى التشغيل المتوازي للمهام.',
+      'info'
+    );
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/quests/auto-solve', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    session.state.autoSolveNewQuests = Boolean(req.body?.autoSolveNewQuests);
+    if (!session.state.autoSolveNewQuests) {
+      session.state.nextAutoQuestScanAt = null;
+    } else {
+      session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
+    }
+    savePersistedPreferences(session.state);
+    addLog(
+      session,
+      'quests',
+      session.state.autoSolveNewQuests
+        ? 'تم تفعيل الفحص التلقائي للمهام الجديدة كل 30 ثانية وحلّها تلقائياً.'
+        : 'تم إيقاف الفحص التلقائي كل 30 ثانية.',
       'info'
     );
     res.json({ state: session.state });
@@ -2374,6 +3299,28 @@ async function startServer() {
       return;
     }
 
+    const formatDiscordPatchError = (status: number, rawBody: string): string => {
+      try {
+        const parsed = JSON.parse(rawBody) as {
+          message?: string;
+          code?: number;
+          captcha_key?: unknown;
+          mfa?: unknown;
+          errors?: Record<string, unknown>;
+        };
+        if (parsed.captcha_key) {
+          return 'طلب ديسكورد التحقق البشري (Captcha) قبل تعديل هذا الحقل — جرّب التعديل من تطبيق ديسكورد مرة أو انتظر قليلاً.';
+        }
+        if (parsed.mfa || parsed.code === 60003) {
+          return 'حسابك محمي بالتحقق بخطوتين (2FA/MFA) — يطلب ديسكورد تأكيد الرمز من التطبيق لتعديل بعض بيانات الحساب.';
+        }
+        const errJson = parsed.errors ? JSON.stringify(parsed.errors).slice(0, 140) : '';
+        return `رفض ديسكورد التعديل (${status}): ${parsed.message || 'خطأ غير محدد'}${errJson ? ` — ${errJson}` : ''}`;
+      } catch {
+        return `رفض ديسكورد التعديل (${status})${rawBody ? `: ${rawBody.slice(0, 120)}` : ''}`;
+      }
+    };
+
     const globalName =
       typeof req.body?.globalName === 'string' ? req.body.globalName.trim().slice(0, 32) : undefined;
     const bio =
@@ -2390,9 +3337,9 @@ async function startServer() {
         : typeof req.body?.bannerUrl === 'string' && req.body.bannerUrl.trim()
           ? req.body.bannerUrl.trim()
           : undefined;
-    const accentHex =
+    const rawAccentInput =
       typeof req.body?.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(req.body.accentColor.trim())
-        ? parseInt(req.body.accentColor.trim().slice(1), 16)
+        ? req.body.accentColor.trim().toLowerCase()
         : undefined;
 
     if (
@@ -2400,7 +3347,7 @@ async function startServer() {
       bio === undefined &&
       avatarSource === undefined &&
       bannerSource === undefined &&
-      accentHex === undefined
+      rawAccentInput === undefined
     ) {
       res.status(400).json({ error: 'يرجى اختيار صورة أو بنر أو تعديل الاسم/البايو أولاً.' });
       return;
@@ -2418,21 +3365,31 @@ async function startServer() {
 
       const headers = await buildDiscordUserHeaders(acc.token);
       const warnings: string[] = [];
+      let anySucceeded = false;
 
       // 2) Resolve Avatar & Banner to Data URIs if provided
+      const hasFullNitro = (acc.summary.profile?.premiumType ?? 0) === 2;
       let avatarDataUri: string | null = null;
       if (avatarSource) {
         avatarDataUri = await resolveImageSourceToDataUri(avatarSource);
         if (!avatarDataUri) {
-          warnings.push('تعذر تحميل صورة البروفايل المختارة من المصدر.');
+          warnings.push(
+            'تعذر قبول صيغة هذه الصورة في ديسكورد (ديسكورد يقبل JPG أو PNG أو GIF فقط) — يمكنك استخدام زر «تحميل الصورة» بالأسفل لحفظها.'
+          );
         }
       }
 
       let bannerDataUri: string | null = null;
       if (bannerSource) {
-        bannerDataUri = await resolveImageSourceToDataUri(bannerSource);
-        if (!bannerDataUri) {
-          warnings.push('تعذر تحميل صورة البنر المختارة من المصدر.');
+        if (!hasFullNitro) {
+          warnings.push(
+            'بنر البروفايل يتطلب اشتراك Discord Nitro الكامل على حسابك — يمكنك تحميل البنر بالضغط على زر «تحميل البنر».'
+          );
+        } else {
+          bannerDataUri = await resolveImageSourceToDataUri(bannerSource);
+          if (!bannerDataUri) {
+            warnings.push('تعذر تحميل صورة البنر المختارة بصيغة متوافقة مع ديسكورد.');
+          }
         }
       }
 
@@ -2456,9 +3413,29 @@ async function startServer() {
           res.status(429).json({ error: 'تم إيقاف التعديل مؤقتاً لحماية الحساب من الليميت.' });
           return;
         }
-        if (!meRes.ok) {
+        if (meRes.ok) {
+          anySucceeded = true;
+          const updatedMe = (await meRes.json().catch(() => null)) as {
+            id?: string;
+            global_name?: string | null;
+            avatar?: string | null;
+          } | null;
+          if (updatedMe && acc.summary.profile) {
+            if (updatedMe.global_name !== undefined) {
+              acc.summary.globalName = updatedMe.global_name ?? acc.summary.username;
+              acc.summary.profile.globalName = acc.summary.globalName;
+            }
+            if (updatedMe.avatar && /^[a-zA-Z0-9_-]+$/.test(updatedMe.avatar)) {
+              const newAvatarUrl = `https://cdn.discordapp.com/avatars/${acc.id}/${updatedMe.avatar}.${
+                updatedMe.avatar.startsWith('a_') ? 'gif' : 'png'
+              }?size=256`;
+              acc.summary.avatarUrl = newAvatarUrl;
+              acc.summary.profile.avatarUrl = newAvatarUrl;
+            }
+          }
+        } else {
           const errTxt = await meRes.text().catch(() => '');
-          // If both avatar & global_name failed together, retry avatar alone in case global_name was rate-limited/rejected
+          // If both avatar & global_name failed together, retry each individually
           if (mePatch.avatar && mePatch.global_name) {
             const retryAvatar = await fetch(`${DISCORD_API_V9}/users/@me`, {
               method: 'PATCH',
@@ -2466,26 +3443,45 @@ async function startServer() {
               body: JSON.stringify({ avatar: mePatch.avatar }),
             });
             if (retryAvatar.ok) {
-              warnings.push('تم تطبيق الصورة بنجاح، بينما رفض ديسكورد تغيير الاسم مؤقتاً (انتظر قليلًا).');
+              anySucceeded = true;
+              warnings.push('تم تحديث الصورة بنجاح، بينما رفض ديسكورد تغيير الاسم المعروض (ربما بسبب مهلة التغيير أو التحقق).');
             } else {
-              res.status(400).json({
-                error: `رفض ديسكورد تعديل البروفايل (${meRes.status}): ${errTxt.slice(0, 120)}`,
+              const retryName = await fetch(`${DISCORD_API_V9}/users/@me`, {
+                method: 'PATCH',
+                headers,
+                body: JSON.stringify({ global_name: mePatch.global_name }),
               });
-              return;
+              if (retryName.ok) {
+                anySucceeded = true;
+                warnings.push('تم تحديث الاسم بنجاح، بينما رفض ديسكورد الصورة المختارة (استخدم زر تحميل الصورة لحفظها).');
+              } else {
+                res.status(400).json({ error: formatDiscordPatchError(meRes.status, errTxt) });
+                return;
+              }
             }
           } else {
-            res.status(400).json({
-              error: `رفض ديسكورد تعديل البروفايل (${meRes.status}): ${errTxt.slice(0, 120)}`,
-            });
+            res.status(400).json({ error: formatDiscordPatchError(meRes.status, errTxt) });
             return;
           }
         }
       }
 
       // 4) Update /users/@me/profile (bio, accent_color, banner)
+      const currentBio = acc.summary.profile?.bio ?? '';
+      const currentAccent = acc.summary.profile?.accentColor?.toLowerCase() ?? null;
+      const shouldSendBio = bio !== undefined && bio !== currentBio;
+      const shouldSendAccent =
+        hasFullNitro &&
+        rawAccentInput !== undefined &&
+        rawAccentInput !== currentAccent &&
+        rawAccentInput !== '#5865f2';
+      const accentInt = shouldSendAccent ? parseInt(rawAccentInput!.slice(1), 16) : undefined;
+
       const profilePatch: Record<string, unknown> = {};
-      if (bio !== undefined) profilePatch.bio = bio;
-      if (accentHex !== undefined) profilePatch.accent_color = accentHex;
+      if (shouldSendBio || (bio !== undefined && Object.keys(mePatch).length === 0 && !bannerDataUri && !shouldSendAccent)) {
+        profilePatch.bio = bio;
+      }
+      if (accentInt !== undefined) profilePatch.accent_color = accentInt;
       if (bannerDataUri) profilePatch.banner = bannerDataUri;
 
       if (Object.keys(profilePatch).length > 0) {
@@ -2498,20 +3494,39 @@ async function startServer() {
           const rate = (await profPatchRes.json().catch(() => ({}))) as { retry_after?: number };
           triggerAccountRateLimit(session, acc, Number(rate.retry_after) || 20, 'تعديل البروفايل');
           warnings.push('تم إبطاء تعديل البايو/البنر لحماية الحساب من الليميت.');
-        } else if (!profPatchRes.ok && bannerDataUri) {
-          // Non-Nitro accounts cannot upload image banners; retry bio + accent_color cleanly
-          const fallbackPatch: Record<string, unknown> = {};
-          if (bio !== undefined) fallbackPatch.bio = bio;
-          if (accentHex !== undefined) fallbackPatch.accent_color = accentHex;
-          if (Object.keys(fallbackPatch).length > 0) {
-            await fetch(`${DISCORD_API_V9}/users/@me/profile`, {
+        } else if (profPatchRes.ok) {
+          anySucceeded = true;
+        } else {
+          const profErrTxt = await profPatchRes.text().catch(() => '');
+          if ((bannerDataUri || accentInt !== undefined) && bio !== undefined) {
+            const bioOnlyRes = await fetch(`${DISCORD_API_V9}/users/@me/profile`, {
               method: 'PATCH',
               headers,
-              body: JSON.stringify(fallbackPatch),
-            }).catch(() => undefined);
+              body: JSON.stringify({ bio }),
+            });
+            if (bioOnlyRes.ok) {
+              anySucceeded = true;
+              warnings.push('ملاحظة: ديسكورد يشترط اشتراك Nitro لرفع صورة البنر وتلوين الخلفية، بينما تم تطبيق الصورة والبايو بنجاح.');
+            } else {
+              const bioErr = await bioOnlyRes.text().catch(() => '');
+              if (!anySucceeded) {
+                res.status(400).json({ error: formatDiscordPatchError(bioOnlyRes.status, bioErr) });
+                return;
+              }
+              warnings.push(formatDiscordPatchError(bioOnlyRes.status, bioErr));
+            }
+          } else if (!anySucceeded) {
+            res.status(400).json({ error: formatDiscordPatchError(profPatchRes.status, profErrTxt) });
+            return;
+          } else {
+            warnings.push(formatDiscordPatchError(profPatchRes.status, profErrTxt));
           }
-          warnings.push('ملاحظة: ديسكورد يشترط اشتراك Nitro لرفع صورة البنر، بينما تم تطبيق الصورة والباقي بنجاح.');
         }
+      }
+
+      if (!anySucceeded && warnings.length > 0) {
+        res.status(400).json({ error: warnings.join(' ') });
+        return;
       }
 
       await fetchDiscordProfileAndBadges(session, acc);
@@ -2712,7 +3727,7 @@ async function startServer() {
     res.json({ results });
   });
 
-  // Simultaneous Multi-Activity Presence Studio (Playing + Listening + Watching + Streaming + Competing)
+  // Scheduled or Simultaneous Multi-Activity Presence Studio (Playing + Listening + Watching + Streaming + Competing)
   app.post('/api/presence/set', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     if (session.accounts.size === 0) {
@@ -2725,6 +3740,19 @@ async function startServer() {
       ? req.body.onlineStatus
       : 'online';
     const applyToAllAccounts = Boolean(req.body?.applyToAllAccounts);
+    const scheduleMode: PresenceScheduleMode =
+      req.body?.scheduleMode === 'simultaneous' ? 'simultaneous' : 'scheduled';
+    const timezone =
+      typeof req.body?.timezone === 'string' && req.body.timezone.trim()
+        ? req.body.timezone.trim().slice(0, 64)
+        : session.state.presence.timezone || 'Asia/Riyadh';
+
+    const sanitizeHHMM = (val: unknown, fallback: string): string => {
+      if (typeof val !== 'string') return fallback;
+      const m = val.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+      if (!m) return fallback;
+      return `${String(Number(m[1])).padStart(2, '0')}:${m[2]}`;
+    };
 
     const allowedTypes: ActivityType[] = [0, 2, 3, 1, 5];
     const incomingList = Array.isArray(req.body?.activities) ? req.body.activities : [];
@@ -2734,8 +3762,20 @@ async function startServer() {
         return Number((x as { activityType?: unknown }).activityType) === t;
       }) as Partial<ActivityItem> | undefined;
 
+      const defaults = createDefaultActivityItem(t);
       const rawImg = typeof raw?.imageUrl === 'string' ? raw.imageUrl.trim().slice(0, 400) : '';
       const safeImg = rawImg.startsWith('mp:') ? rawImg : sanitizeHttpUrl(rawImg);
+      const rawDuration = Number(raw?.durationMinutes);
+      const durationMinutes =
+        Number.isFinite(rawDuration) && rawDuration > 0 && rawDuration <= 720
+          ? Math.round(rawDuration)
+          : null;
+
+      const rawTimerMode = raw?.timerMode;
+      const timerMode: ActivityTimerMode =
+        rawTimerMode === 'countup_limit' || rawTimerMode === 'countdown'
+          ? rawTimerMode
+          : 'countup_open';
 
       return createDefaultActivityItem(t, {
         enabled: Boolean(raw?.enabled),
@@ -2753,13 +3793,39 @@ async function startServer() {
           typeof raw?.applicationId === 'string' && validateSnowflake(raw.applicationId)
             ? raw.applicationId.trim()
             : null,
-        startedAt: typeof raw?.startedAt === 'string' ? raw.startedAt : new Date().toISOString(),
+        startedAt:
+          Boolean(raw?.enabled)
+            ? typeof raw?.startedAt === 'string' && Number.isFinite(Date.parse(raw.startedAt))
+              ? raw.startedAt
+              : new Date().toISOString()
+            : null,
+        scheduleEnabled: typeof raw?.scheduleEnabled === 'boolean' ? raw.scheduleEnabled : false,
+        startTime: sanitizeHHMM(raw?.startTime, defaults.startTime),
+        endTime: sanitizeHHMM(raw?.endTime, defaults.endTime),
+        episodeNumber:
+          typeof raw?.episodeNumber === 'string' ? raw.episodeNumber.trim().slice(0, 48) : '',
+        durationMinutes,
+        timerMode,
+        autoStopOnTimerEnd: typeof raw?.autoStopOnTimerEnd === 'boolean' ? raw.autoStopOnTimerEnd : true,
       });
     });
 
     const activeEnabled = sanitizedActivities.filter((a) => a.enabled && a.name.trim());
     if (activeEnabled.length === 0) {
-      res.status(400).json({ error: 'يرجى تفعيل نشاط واحد على الأقل وكتابة اسمه.' });
+      session.state.presence = {
+        ...session.state.presence,
+        active: false,
+        onlineStatus,
+        applyToAllAccounts,
+        scheduleMode,
+        timezone,
+        activities: sanitizedActivities,
+        startedAt: null,
+      };
+      savePersistedPreferences(session.state);
+      syncAllAccountsPresence(session);
+      addLog(session, 'presence', 'تم إيقاف وتصفير جميع مؤقتات الحالات المخصصة.', 'info');
+      res.json({ state: session.state, assetWarnings: [] });
       return;
     }
 
@@ -2780,6 +3846,8 @@ async function startServer() {
       active: true,
       onlineStatus,
       applyToAllAccounts,
+      scheduleMode,
+      timezone,
       activities: sanitizedActivities,
       startedAt: new Date().toISOString(),
     };
@@ -2787,14 +3855,20 @@ async function startServer() {
     savePersistedPreferences(session.state);
     syncAllAccountsPresence(session);
 
-    const summaryLabels = activeEnabled
-      .map((a) => `${getActivityTypeLabel(a.activityType).split(' ')[0]}: ${a.name}`)
-      .join(' + ');
+    const activeNow = resolveActiveScheduledActivities(session.state.presence, Date.now());
+    const summaryLabels =
+      scheduleMode === 'scheduled'
+        ? activeNow.length > 0
+          ? `النشط الآن: ${activeNow[0].name}`
+          : `تمت جدولة (${activeEnabled.length}) حالات حسب أوقاتها`
+        : activeEnabled
+            .map((a) => `${getActivityTypeLabel(a.activityType).split(' ')[0]}: ${a.name}`)
+            .join(' + ');
 
     addLog(
       session,
       'presence',
-      `تم تفعيل وحفظ (${activeEnabled.length}) حالات معاً: ${summaryLabels}${
+      `تم تفعيل وحفظ الحالات (${scheduleMode === 'scheduled' ? 'حسب الوقت' : 'معاً في نفس الوقت'}): ${summaryLabels}${
         applyToAllAccounts ? ' على جميع الحسابات' : ''
       }.${assetWarnings.length > 0 ? ` (تنبيه صور: ${assetWarnings.join('، ')})` : ''}`,
       assetWarnings.length > 0 ? 'warning' : 'success'
@@ -2808,10 +3882,18 @@ async function startServer() {
       ...session.state.presence,
       active: false,
       startedAt: null,
+      activities: session.state.presence.activities.map((a) => ({
+        ...a,
+        enabled: false,
+        startedAt: null,
+      })),
     };
+    for (const acc of session.accounts.values()) {
+      acc.lastPresenceSignature = '';
+    }
     savePersistedPreferences(session.state);
     syncAllAccountsPresence(session);
-    addLog(session, 'presence', 'تم إيقاف الحالات المخصصة.', 'info');
+    addLog(session, 'presence', 'تم إيقاف الحالات المخصصة وإلغاء جميع المؤقتات فوراً.', 'info');
     res.json({ state: session.state });
   });
 

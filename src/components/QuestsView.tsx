@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   KeyRound,
   Pause,
   Play,
@@ -9,12 +10,14 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import {
   formatDuration,
   getQuestProgressPercent,
   getQuestTypeLabel,
+  resolveActiveScheduledActivities,
   validateDiscordTokenFormat,
 } from '../lib/questEngine';
 import type {
@@ -28,10 +31,14 @@ interface QuestsViewProps {
   selectedAccount: ManagedAccountSummary | null;
   presence: PresenceConfig;
   safeQuestMode: boolean;
+  autoSolveNewQuests: boolean;
+  lastAutoQuestScanAt: string | null;
+  nextAutoQuestScanAt: string | null;
   onAddAccount: (token: string) => Promise<void>;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRefreshQuests: (accountId: string) => Promise<void>;
   onToggleSafeMode: (safe: boolean) => Promise<void>;
+  onToggleAutoSolveQuests: (enabled: boolean) => Promise<void>;
   onToggleQuest: (questId: string) => void;
   onGoPresence: () => void;
 }
@@ -43,10 +50,14 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   selectedAccount,
   presence,
   safeQuestMode,
+  autoSolveNewQuests,
+  lastAutoQuestScanAt,
+  nextAutoQuestScanAt,
   onAddAccount,
   onSelectAccount,
   onRefreshQuests,
   onToggleSafeMode,
+  onToggleAutoSolveQuests,
   onToggleQuest,
   onGoPresence,
 }) => {
@@ -55,9 +66,29 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [countdownSec, setCountdownSec] = useState<number | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (!autoSolveNewQuests || !nextAutoQuestScanAt) {
+      setCountdownSec(null);
+      return;
+    }
+    const update = () => {
+      const targetMs = Date.parse(nextAutoQuestScanAt);
+      if (!Number.isFinite(targetMs)) {
+        setCountdownSec(null);
+        return;
+      }
+      const diff = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+      setCountdownSec(diff);
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [autoSolveNewQuests, nextAutoQuestScanAt]);
 
   const quests = selectedAccount?.quests ?? [];
 
@@ -132,8 +163,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   };
 
   const activePresenceList = presence.active
-    ? presence.activities.filter((a) => a.enabled && a.name.trim())
+    ? resolveActiveScheduledActivities(presence)
     : [];
+  const enabledPresenceCount = presence.active
+    ? presence.activities.filter((a) => a.enabled && a.name.trim()).length
+    : 0;
 
   // Unconnected Screen: Direct Real Discord Account Connection
   if (!selectedAccount) {
@@ -329,10 +363,14 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             <p className="text-xs text-slate-400">الحالات المخصصة النشطة</p>
             <p className="mt-2 text-sm font-semibold text-white truncate">
               {activePresenceList.length > 0
-                ? `${activePresenceList.length} حالات مفعّلة معاً`
-                : selectedAccount.gatewayStatus === 'ready'
-                  ? 'جاهز للتخصيص'
-                  : 'جاري المزامنة'}
+                ? presence.scheduleMode === 'simultaneous'
+                  ? `${activePresenceList.length} حالات مفعّلة معاً`
+                  : `نشط الآن: ${activePresenceList[0].name}`
+                : enabledPresenceCount > 0
+                  ? `${enabledPresenceCount} حالات مجدولة بالوقت`
+                  : selectedAccount.gatewayStatus === 'ready'
+                    ? 'جاهز للتخصيص'
+                    : 'جاري المزامنة'}
             </p>
           </div>
           <button
@@ -341,10 +379,60 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             className="mt-1 text-right text-xs text-[#818CF8] hover:underline truncate"
           >
             {activePresenceList.length > 0
-              ? activePresenceList.map((a) => a.name).join(' + ')
+              ? activePresenceList.map((a) => a.name).join(' · ')
               : 'فتح استوديو الحالة والنشاط ←'}
           </button>
         </div>
+      </section>
+
+      {/* 30-Second Auto-Quest Watcher Banner */}
+      <section className="rounded-xl bg-[#121722] border border-white/8 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3">
+          <span
+            className={`flex h-9 w-9 items-center justify-center rounded-lg border shrink-0 ${
+              autoSolveNewQuests
+                ? 'bg-[#5865F2]/20 border-[#5865F2]/40 text-[#818CF8]'
+                : 'bg-[#0B0E14] border-white/10 text-slate-400'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-xs font-bold text-white">
+              فحص وحل الكويستات الجديدة تلقائياً كل 30 ثانية
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+              {autoSolveNewQuests ? (
+                <>
+                  <span className="inline-flex items-center gap-1 text-emerald-400">
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    مفعّل ·{' '}
+                    {countdownSec !== null
+                      ? `الفحص القادم خلال ${countdownSec} ثانية`
+                      : 'جاهز للفحص'}
+                  </span>
+                  {lastAutoQuestScanAt && (
+                    <span className="text-slate-500">
+                      · آخر فحص: {new Date(lastAutoQuestScanAt).toLocaleTimeString('ar-EG')}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span>متوقف — فعّله ليتم اكتشاف أي كويست جديد وحلّه تلقائياً فور نزوله.</span>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <label className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap shrink-0">
+          <input
+            type="checkbox"
+            checked={autoSolveNewQuests}
+            onChange={(e) => void onToggleAutoSolveQuests(e.target.checked)}
+            className="h-4 w-4 accent-[#5865F2] rounded"
+          />
+          <span>{autoSolveNewQuests ? 'الفحص كل 30ث مفعّل' : 'تفعيل الفحص التلقائي'}</span>
+        </label>
       </section>
 
       {/* Filter & Safe Anti-Ban Toolbar */}

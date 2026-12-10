@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Eye,
@@ -8,6 +8,7 @@ import {
   PhoneOff,
   Radio,
   RefreshCw,
+  RotateCcw,
   Users,
 } from 'lucide-react';
 import {
@@ -60,16 +61,31 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const isDirtyRef = useRef(false);
+  const lastConfigJsonRef = useRef<string>(JSON.stringify(config));
+
+  const markDirty = () => {
+    isDirtyRef.current = true;
+    setIsDirty(true);
+    setSavedToast(null);
+  };
 
   useEffect(() => {
-    setDraft(config);
+    const serialized = JSON.stringify(config);
+    if (!isDirtyRef.current && serialized !== lastConfigJsonRef.current) {
+      lastConfigJsonRef.current = serialized;
+      setDraft(config);
+    }
     if (availableGuilds.length === 0) {
       setUseCustomIds(true);
+    } else if (!isDirtyRef.current && config.guildId) {
+      setUseCustomIds(false);
     }
   }, [config, availableGuilds.length]);
 
-  const selectedGuild =
-    availableGuilds.find((g) => g.id === draft.guildId) ?? availableGuilds[0];
+  const selectedGuild = availableGuilds.find((g) => g.id === draft.guildId);
   const badgeInfo = computeStreamingBadgeState(session.badgeHoursTotal);
 
   const secondaryAccounts = useMemo(
@@ -78,18 +94,30 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   );
 
   const handleGuildChange = (newGuildId: string) => {
+    markDirty();
+    if (!newGuildId) {
+      setDraft((prev) => ({
+        ...prev,
+        guildId: '',
+        guildName: 'لم يتم الاختيار',
+        channelId: '',
+        channelName: 'لم يتم الاختيار',
+      }));
+      return;
+    }
     const guild = availableGuilds.find((g) => g.id === newGuildId);
     const firstChannel = guild?.voiceChannels[0];
     setDraft((prev) => ({
       ...prev,
       guildId: newGuildId,
       guildName: guild?.name ?? prev.guildName,
-      channelId: firstChannel?.id ?? prev.channelId,
-      channelName: firstChannel?.name ?? prev.channelName,
+      channelId: firstChannel?.id ?? '',
+      channelName: firstChannel?.name ?? 'لا توجد رومات صوتية',
     }));
   };
 
   const handleChannelChange = (newChannelId: string) => {
+    markDirty();
     const channel = selectedGuild?.voiceChannels.find((c) => c.id === newChannelId);
     setDraft((prev) => ({
       ...prev,
@@ -99,6 +127,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   };
 
   const toggleWatcherAccount = (accountId: string) => {
+    markDirty();
     setDraft((prev) => {
       const exists = prev.watchStreamAccountIds.includes(accountId);
       const nextIds = exists
@@ -108,16 +137,28 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
     });
   };
 
+  const handleDiscardChanges = () => {
+    isDirtyRef.current = false;
+    setIsDirty(false);
+    lastConfigJsonRef.current = JSON.stringify(config);
+    setDraft(config);
+    setFormError(null);
+    setSavedToast(null);
+  };
+
   const handleSaveAndApply = async (alsoJoin: boolean) => {
     setFormError(null);
     setSavedToast(null);
     if (!validateSnowflake(draft.guildId) || !validateSnowflake(draft.channelId)) {
-      setFormError('يرجى إدخال معرف سيرفر وروم صوتي صحيح مكون من 17 إلى 20 رقماً.');
+      setFormError('يرجى اختيار السيرفر والروم الصوتي (أو إدخال معرف صحيح من 17 إلى 20 رقماً).');
       return;
     }
     setSaving(true);
     try {
       await onUpdateConfig(draft);
+      isDirtyRef.current = false;
+      setIsDirty(false);
+      lastConfigJsonRef.current = JSON.stringify(draft);
       if (alsoJoin) {
         await onJoinVoice();
         setSavedToast('تم تثبيت الروم الصوتي وحفظ الجلسة بنجاح.');
@@ -223,13 +264,15 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   id="guild-id-input"
                   type="text"
                   value={draft.guildId}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    markDirty();
+                    const val = e.target.value;
                     setDraft((prev) => ({
                       ...prev,
-                      guildId: e.target.value,
-                      guildName: `سيرفر (${e.target.value.slice(-4)})`,
-                    }))
-                  }
+                      guildId: val,
+                      guildName: `سيرفر (${val.slice(-4)})`,
+                    }));
+                  }}
                   placeholder="أدخل معرف السيرفر..."
                   className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
                 />
@@ -246,13 +289,15 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   id="channel-id-input"
                   type="text"
                   value={draft.channelId}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    markDirty();
+                    const val = e.target.value;
                     setDraft((prev) => ({
                       ...prev,
-                      channelId: e.target.value,
-                      channelName: `روم (${e.target.value.slice(-4)})`,
-                    }))
-                  }
+                      channelId: val,
+                      channelName: `روم (${val.slice(-4)})`,
+                    }));
+                  }}
                   placeholder="أدخل معرف الروم الصوتي..."
                   className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
                 />
@@ -273,6 +318,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   onChange={(e) => handleGuildChange(e.target.value)}
                   className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
                 >
+                  <option value="">-- اختر السيرفر --</option>
                   {availableGuilds.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name}
@@ -294,11 +340,15 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   onChange={(e) => handleChannelChange(e.target.value)}
                   className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
                 >
-                  {(selectedGuild?.voiceChannels ?? []).map((ch) => (
-                    <option key={ch.id} value={ch.id}>
-                      {ch.name}
-                    </option>
-                  ))}
+                  {(selectedGuild?.voiceChannels ?? []).length === 0 ? (
+                    <option value="">-- اختر الروم الصوتي --</option>
+                  ) : (
+                    (selectedGuild?.voiceChannels ?? []).map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        {ch.name}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             </div>
@@ -357,18 +407,34 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                     id={`toggle-${item.key}`}
                     type="checkbox"
                     checked={checked}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      markDirty();
+                      const isChecked = e.target.checked;
                       setDraft((prev) => ({
                         ...prev,
-                        [item.key]: e.target.checked,
-                      }))
-                    }
+                        [item.key]: isChecked,
+                      }));
+                    }}
                     className="h-5 w-5 accent-[#5865F2] rounded cursor-pointer shrink-0"
                   />
                 </div>
               );
             })}
           </div>
+
+          {isDirty && (
+            <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+              <span>لديك اختيارات غير محفوظة — اضغط «دخول وتثبيت الروم الآن» أو «حفظ الإعدادات» لتطبيقها.</span>
+              <button
+                type="button"
+                onClick={handleDiscardChanges}
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/30"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                تراجع
+              </button>
+            </div>
+          )}
 
           {formError && (
             <p role="alert" className="text-xs text-red-400 font-medium">
