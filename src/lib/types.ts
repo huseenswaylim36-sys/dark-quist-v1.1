@@ -260,3 +260,18 @@ export interface AppEngineState {
   nextAutoQuestScanAt: string | null;
   logs: AutomationLogEntry[];
 }
+
+export interface DiscordOAuthUser {
+  id: string;
+  username: string;
+  globalName: string;
+  avatarUrl: string | null;
+}
+
+export interface DiscordOAuthStatus {
+  connected: boolean;
+  configured: boolean;
+  user: DiscordOAuthUser | null;
+  callbackUrls: string[];
+}
+

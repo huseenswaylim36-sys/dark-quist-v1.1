@@ -1,0 +1,271 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'safeQuestMode',
+        'autoSolveNewQuests',
+        'badgeHoursTotal',
+        'completedQuestsCount',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'email',
+        'displayName',
+        'photoUrl',
+        'discordId',
+        'discordUsername',
+        'discordAvatarUrl',
+        'safeQuestMode',
+        'autoSolveNewQuests',
+        'badgeHoursTotal',
+        'completedQuestsCount',
+        'presenceOnlineStatus',
+        'presenceScheduleMode',
+        'presenceTimezone',
+        'presenceActivities',
+        'voiceGuildId',
+        'voiceGuildName',
+        'voiceChannelId',
+        'voiceChannelName',
+        'voiceSelfMute',
+        'voiceSelfDeaf',
+        'voiceAutoReconnect',
+        'voiceGoLiveEnabled',
+        'voiceWatcherEnabled',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.safeQuestMode is bool &&
+      data.autoSolveNewQuests is bool &&
+      data.badgeHoursTotal is number &&
+      data.badgeHoursTotal >= 0 &&
+      data.badgeHoursTotal <= 100000 &&
+      data.completedQuestsCount is int &&
+      data.completedQuestsCount >= 0 &&
+      data.completedQuestsCount <= 100000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      isOptString(data, 'email', 254) &&
+      isOptString(data, 'displayName', 100) &&
+      isOptString(data, 'photoUrl', 500) &&
+      isOptString(data, 'discordId', 32) &&
+      isOptString(data, 'discordUsername', 100) &&
+      isOptString(data, 'discordAvatarUrl', 500) &&
+      (!('presenceOnlineStatus' in data) || data.presenceOnlineStatus in ['online', 'idle', 'dnd', 'invisible']) &&
+      (!('presenceScheduleMode' in data) || data.presenceScheduleMode in ['simultaneous', 'scheduled']) &&
+      isOptString(data, 'presenceTimezone', 64) &&
+      (!('presenceActivities' in data) || (
+        data.presenceActivities is list &&
+        data.presenceActivities.size() <= 5 &&
+        (data.presenceActivities.size() == 0 || data.presenceActivities[0] is map)
+      )) &&
+      isOptString(data, 'voiceGuildId', 32) &&
+      isOptString(data, 'voiceGuildName', 100) &&
+      isOptString(data, 'voiceChannelId', 32) &&
+      isOptString(data, 'voiceChannelName', 100) &&
+      isOptBool(data, 'voiceSelfMute') &&
+      isOptBool(data, 'voiceSelfDeaf') &&
+      isOptBool(data, 'voiceAutoReconnect') &&
+      isOptBool(data, 'voiceGoLiveEnabled') &&
+      isOptBool(data, 'voiceWatcherEnabled');
+    }
+
+    function hasParentWorkspace(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidSavedAccount(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'discordId',
+        'username',
+        'globalName',
+        'encryptedToken',
+        'completedQuestsCount',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'discordId',
+        'username',
+        'globalName',
+        'avatarUrl',
+        'encryptedToken',
+        'completedQuestsCount',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId == request.auth.uid &&
+      data.ownerId == userId &&
+      data.discordId is string &&
+      data.discordId.size() >= 10 &&
+      data.discordId.size() <= 32 &&
+      data.discordId.matches('^[0-9]+$') &&
+      data.username is string &&
+      data.username.size() >= 1 &&
+      data.username.size() <= 64 &&
+      data.globalName is string &&
+      data.globalName.size() <= 64 &&
+      isOptString(data, 'avatarUrl', 500) &&
+      data.encryptedToken is string &&
+      data.encryptedToken.size() >= 1 &&
+      data.encryptedToken.size() <= 2048 &&
+      data.completedQuestsCount is int &&
+      data.completedQuestsCount >= 0 &&
+      data.completedQuestsCount <= 100000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      // PII-isolated owner-only single-doc read; listing user documents is denied
+      allow get: if isValidId(userId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Link or refresh identity / Discord OAuth info
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'displayName',
+            'photoUrl',
+            'discordId',
+            'discordUsername',
+            'discordAvatarUrl',
+            'updatedAt'
+          ]) ||
+          // Action 2: Sync dashboard progress, voice, and presence settings
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'safeQuestMode',
+            'autoSolveNewQuests',
+            'badgeHoursTotal',
+            'completedQuestsCount',
+            'presenceOnlineStatus',
+            'presenceScheduleMode',
+            'presenceTimezone',
+            'presenceActivities',
+            'voiceGuildId',
+            'voiceGuildName',
+            'voiceChannelId',
+            'voiceChannelName',
+            'voiceSelfMute',
+            'voiceSelfDeaf',
+            'voiceAutoReconnect',
+            'voiceGoLiveEnabled',
+            'voiceWatcherEnabled',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+
+      match /accounts/{accountId} {
+        allow get: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          hasParentWorkspace(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          hasParentWorkspace(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          isValidSavedAccount(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentWorkspace(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          isValidSavedAccount(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().discordId == existing().discordId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasParentWorkspace(userId) &&
+          (
+            // Action 1: Update saved Discord profile metadata & encrypted token
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'username',
+              'globalName',
+              'avatarUrl',
+              'encryptedToken',
+              'completedQuestsCount',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(userId) &&
+          isValidId(accountId) &&
+          isOwner(userId) &&
+          hasParentWorkspace(userId) &&
+          existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

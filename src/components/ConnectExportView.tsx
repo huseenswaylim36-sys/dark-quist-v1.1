@@ -140,7 +140,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'nujuz-java-host.zip';
+      a.download = 'damnit-java-host.zip';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -164,14 +164,14 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
   return (
     <div className="space-y-8">
-      <div className="rounded-xl bg-[#121722] border border-white/8 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start gap-3">
           <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
           <div>
             <h2 className="font-display text-sm font-bold text-white">
               إدارة الحسابات المتعددة وحماية الجلسة
             </h2>
-            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+            <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
               يمكنك إضافة أكثر من حساب ديسكورد للعمل معاً في وقت واحد. تبقى جميع التوكنات في ذاكرة الخادم المؤقتة ولا تُكتب على القرص.
             </p>
           </div>
@@ -192,23 +192,23 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <form
           onSubmit={handleAccountSubmit}
-          className="rounded-xl bg-[#121722] border border-white/8 p-5 space-y-4 flex flex-col justify-between"
+          className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4 flex flex-col justify-between"
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+                <KeyRound className="h-4 w-4 text-white" aria-hidden="true" />
                 إضافة حساب ديسكورد (أساسي أو إضافي)
               </h3>
-              <span className="text-xs font-medium text-slate-400 whitespace-nowrap shrink-0">
+              <span className="text-xs font-medium text-zinc-400 whitespace-nowrap shrink-0">
                 {accounts.length} مربوط
               </span>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               أضف حسابك الأساسي أو أي حسابات إضافية لإنجاز مهامها أو تفعيل الحالات أو مشاهدة البث.
             </p>
             <div>
-              <label htmlFor="user-token-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="user-token-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 توكن حساب ديسكورد
               </label>
               <input
@@ -218,7 +218,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 value={userToken}
                 onChange={(e) => setUserToken(e.target.value)}
                 placeholder="الصق توكن الحساب هنا..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
               />
             </div>
             {userError && (
@@ -230,7 +230,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
           <button
             type="submit"
             disabled={loadingUser}
-            className="w-full rounded-lg bg-[#5865F2] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50"
+            className="w-full rounded-lg bg-white px-4 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
           >
             {loadingUser ? 'جاري الربط...' : 'إضافة وربط الحساب الآن'}
           </button>
@@ -238,27 +238,27 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
         <form
           onSubmit={handleBotSubmit}
-          className="rounded-xl bg-[#121722] border border-white/8 p-5 space-y-4 flex flex-col justify-between"
+          className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4 flex flex-col justify-between"
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-                <Plug className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+                <Plug className="h-4 w-4 text-white" aria-hidden="true" />
                 بوت الثبات الصوتي (Bot)
               </h3>
               <span
                 className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                  bot.connected ? 'text-emerald-400' : 'text-slate-400'
+                  bot.connected ? 'text-emerald-400' : 'text-zinc-400'
                 }`}
               >
                 {bot.connected ? bot.username : 'اختياري'}
               </span>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               بوت رسمي من بوابة مطوري ديسكورد للثبات الدائم في الروم الصوتي 24/7 ومراقبة السيرفر.
             </p>
             <div>
-              <label htmlFor="bot-token-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="bot-token-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 توكن البوت (Bot Token)
               </label>
               <input
@@ -268,7 +268,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 value={botToken}
                 onChange={(e) => setBotToken(e.target.value)}
                 placeholder="أدخل توكن البوت..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
               />
             </div>
             {botError && (
@@ -289,18 +289,18 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
       {/* Connected Accounts List */}
       {accounts.length > 0 && (
-        <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-4">
+        <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-              <Users className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <Users className="h-4 w-4 text-white" aria-hidden="true" />
               الحسابات المتصلة حالياً
             </h3>
-            <span className="text-xs text-slate-400 font-mono-tabular">
+            <span className="text-xs text-zinc-400 font-mono-tabular">
               {accounts.length} حساب
             </span>
           </div>
 
-          <div className="divide-y divide-white/8">
+          <div className="divide-y divide-white/12">
             {accounts.map((acc) => {
               const isSelected = acc.id === selectedAccountId;
               return (
@@ -312,7 +312,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                     <img
                       src={
                         acc.avatarUrl ||
-                        '/src/assets/images/bot_watcher_avatar_1796928688833.jpg'
+                        '/assets/aistudio/damnit_avatar_3_4048e908.gif'
                       }
                       alt={acc.username}
                       referrerPolicy="no-referrer"
@@ -322,7 +322,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                       <p className="text-sm font-semibold text-white truncate">
                         {acc.globalName || acc.username}
                       </p>
-                      <p className="text-xs text-slate-400 truncate">
+                      <p className="text-xs text-zinc-400 truncate">
                         @{acc.username} · {acc.quests.length} مهمة ·{' '}
                         {acc.gatewayStatus === 'ready' ? 'متصل' : 'جاري المزامنة'}
                       </p>
@@ -335,8 +335,8 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                       onClick={() => void onSelectAccount(acc.id)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
                         isSelected
-                          ? 'bg-[#5865F2] text-white'
-                          : 'border border-white/12 bg-white/5 text-slate-200 hover:bg-white/10'
+                          ? 'bg-white text-black'
+                          : 'border border-white/12 bg-white/5 text-zinc-200 hover:bg-white/10'
                       }`}
                     >
                       {isSelected ? 'الحساب النشط' : 'تحديد كنشط'}
@@ -358,25 +358,25 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
       )}
 
       {/* Standalone Java & Node.js Exporter */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 overflow-hidden">
-        <div className="p-5 border-b border-white/8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 overflow-hidden">
+        <div className="p-5 border-b border-white/12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Code2 className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <Code2 className="h-4 w-4 text-white" aria-hidden="true" />
               تصدير مشروع الاستضافة الدائمة (Java + لوحة تحكم ويب)
             </h3>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-zinc-400">
               مشروع Java 17+ كامل بدون مكتبات خارجية مع لوحة تحكم عربية على أي هوست (Pterodactyl / VPS / Docker / Railway) أو سكربتات Node.js.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap rounded-lg bg-[#0B0E14] border border-white/8 p-1">
+            <div className="inline-flex flex-wrap rounded-lg bg-black border border-white/12 p-1">
               <button
                 type="button"
                 onClick={() => setScriptTab('java')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                  scriptTab === 'java' ? 'bg-[#5865F2] text-white' : 'text-slate-400 hover:text-white'
+                  scriptTab === 'java' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 مشروع جافا الكامل (Java)
@@ -385,7 +385,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 type="button"
                 onClick={() => setScriptTab('bot')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                  scriptTab === 'bot' ? 'bg-[#5865F2] text-white' : 'text-slate-400 hover:text-white'
+                  scriptTab === 'bot' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 بوت Node.js
@@ -394,7 +394,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 type="button"
                 onClick={() => setScriptTab('quests')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                  scriptTab === 'quests' ? 'bg-[#5865F2] text-white' : 'text-slate-400 hover:text-white'
+                  scriptTab === 'quests' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 مهام Node.js
@@ -422,7 +422,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#5865F2] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#4752C4] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               {scriptTab === 'java' ? 'تحميل مشروع الجافا (.zip)' : 'تحميل الملف'}
@@ -431,7 +431,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
         </div>
 
         {scriptTab === 'java' && (
-          <div className="px-5 py-2.5 bg-[#0F131C] border-b border-white/8 flex flex-wrap items-center gap-2">
+          <div className="px-5 py-2.5 bg-[#080808] border-b border-white/12 flex flex-wrap items-center gap-2">
             {javaFiles.map((file, idx) => (
               <button
                 key={file.path}
@@ -439,8 +439,8 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 onClick={() => setJavaFileIdx(idx)}
                 className={`rounded-md px-2.5 py-1 text-xs font-mono transition-colors ${
                   javaFileIdx === idx
-                    ? 'bg-[#5865F2]/25 text-white border border-[#5865F2]/50'
-                    : 'text-slate-400 hover:text-white border border-transparent'
+                    ? 'bg-white/25 text-white border border-white/50'
+                    : 'text-zinc-400 hover:text-white border border-transparent'
                 }`}
               >
                 {file.path}
@@ -451,24 +451,24 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
         <pre
           dir="ltr"
-          className="p-5 bg-[#090C11] text-xs font-mono text-slate-300 overflow-x-auto max-h-80 leading-relaxed text-left"
+          className="p-5 bg-[#050505] text-xs font-mono text-zinc-300 overflow-x-auto max-h-80 leading-relaxed text-left"
         >
           <code>{generatedCode}</code>
         </pre>
       </section>
 
       {/* Live Execution Logs */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-4">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-sm font-bold text-white">
             سجل العمليات المباشر مع ديسكورد
           </h3>
-          <span className="text-xs text-slate-400 font-mono-tabular">
+          <span className="text-xs text-zinc-400 font-mono-tabular">
             {logs.length} أحداث
           </span>
         </div>
 
-        <div className="divide-y divide-white/8 max-h-64 overflow-y-auto">
+        <div className="divide-y divide-white/12 max-h-64 overflow-y-auto">
           {logs.map((entry) => {
             const timeLabel = new Date(entry.timestamp).toLocaleTimeString('ar-EG', {
               hour: '2-digit',
@@ -482,14 +482,14 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                   ? 'text-amber-400'
                   : entry.level === 'error'
                     ? 'text-red-400'
-                    : 'text-slate-400';
+                    : 'text-zinc-400';
 
             return (
               <div
                 key={entry.id}
                 className="py-2.5 flex items-start justify-between gap-4 text-xs"
               >
-                <p className="text-slate-200 leading-relaxed">{entry.message}</p>
+                <p className="text-zinc-200 leading-relaxed">{entry.message}</p>
                 <span className={`font-mono-tabular whitespace-nowrap shrink-0 ${levelColor}`}>
                   {timeLabel}
                 </span>

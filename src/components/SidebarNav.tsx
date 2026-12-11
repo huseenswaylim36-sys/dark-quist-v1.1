@@ -1,7 +1,20 @@
 import React from 'react';
-import { Award, ListChecks, PlugZap, Radio, Sparkles, UserCheck, X } from 'lucide-react';
+import {
+  ListChecks,
+  LogOut,
+  PlugZap,
+  Radio,
+  Sparkles,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { resolveActiveScheduledActivities } from '../lib/questEngine';
-import type { BotConnectionSummary, ManagedAccountSummary, PresenceConfig } from '../lib/types';
+import type {
+  BotConnectionSummary,
+  DiscordOAuthUser,
+  ManagedAccountSummary,
+  PresenceConfig,
+} from '../lib/types';
 
 export type ActiveTab = 'quests' | 'presence' | 'profile' | 'voice' | 'connect';
 
@@ -16,6 +29,11 @@ interface SidebarNavProps {
   runningQuestsCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  authUserLabel: string;
+  authUserAvatar: string | null;
+  discordOAuthUser: DiscordOAuthUser | null;
+  cloudSyncStatus: 'synced' | 'syncing' | 'discord-session';
+  onSignOut: () => Promise<void>;
 }
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({
@@ -29,6 +47,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   runningQuestsCount,
   mobileOpen,
   onCloseMobile,
+  authUserLabel,
+  authUserAvatar,
+  discordOAuthUser,
+  cloudSyncStatus,
+  onSignOut,
 }) => {
   const activeActivitiesCount = presence.active
     ? presence.activities.filter((a) => a.enabled && a.name.trim()).length
@@ -46,7 +69,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       label: 'مهام ديسكورد',
       subtitle:
         accounts.length === 0
-          ? 'بانتظار ربط الحساب'
+          ? 'بانتظار وضع التوكن'
           : runningQuestsCount > 0
             ? `${runningQuestsCount} قيد الإنجاز`
             : `${selectedAccount?.quests.length ?? 0} مهمة نشطة`,
@@ -96,25 +119,36 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   };
 
   const navContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0F131C] border-l border-white/8 p-5">
+    <div className="flex h-full flex-col justify-between bg-[#080808] border-l border-white/12 p-5">
       <div>
-        <div className="flex items-center justify-between pb-6 border-b border-white/8">
+        <div className="flex items-center justify-between pb-6 border-b border-white/12">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#5865F2] text-white">
-              <Award className="h-5 w-5" />
-            </div>
+            <img
+              src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
+              alt="Damn It"
+              className="h-10 w-10 rounded-xl object-cover border border-white/25 bg-black shrink-0"
+            />
             <div>
-              <span className="font-display text-lg font-bold tracking-tight text-white block leading-tight">
-                نُجُز
+              <span
+                className="font-display text-lg font-bold tracking-tight text-white block leading-tight"
+                dir="ltr"
+              >
+                Damn It
               </span>
-              <span className="text-xs text-slate-400">تحكم ديسكورد المباشر</span>
+              <span className="text-[11px] text-zinc-400">
+                {cloudSyncStatus === 'syncing'
+                  ? 'جاري المزامنة السحابية...'
+                  : cloudSyncStatus === 'synced'
+                    ? 'متزامن سحابياً'
+                    : 'جلسة ديسكورد موثقة'}
+              </span>
             </div>
           </div>
           <button
             type="button"
             onClick={onCloseMobile}
             aria-label="إغلاق القائمة الجانبية"
-            className="lg:hidden rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]"
+            className="lg:hidden rounded-lg p-2 text-zinc-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -129,20 +163,24 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 type="button"
                 onClick={() => handleSelect(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-3 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2] ${
+                className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-3 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                   active
-                    ? 'bg-[#5865F2]/15 text-white border border-[#5865F2]/40'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+                    ? 'bg-white text-black font-semibold border border-white'
+                    : 'text-zinc-300 hover:bg-white/8 hover:text-white border border-transparent'
                 }`}
               >
-                <span className={active ? 'text-[#818CF8]' : 'text-slate-400'}>
+                <span className={active ? 'text-black' : 'text-zinc-400'}>
                   {item.icon}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium whitespace-nowrap truncate">
                     {item.label}
                   </span>
-                  <span className="block text-xs text-slate-400 truncate">
+                  <span
+                    className={`block text-xs truncate ${
+                      active ? 'text-zinc-700' : 'text-zinc-400'
+                    }`}
+                  >
                     {item.subtitle}
                   </span>
                 </span>
@@ -152,38 +190,45 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         </nav>
       </div>
 
-      <div className="pt-5 border-t border-white/8 space-y-3">
+      <div className="pt-5 border-t border-white/12 space-y-3">
         <div className="flex items-center gap-3">
-          {selectedAccount?.avatarUrl ? (
-            <img
-              src={selectedAccount.avatarUrl}
-              alt={selectedAccount.username}
-              referrerPolicy="no-referrer"
-              className="h-9 w-9 rounded-lg object-cover border border-white/10 shrink-0"
-            />
-          ) : (
-            <img
-              src="/src/assets/images/bot_watcher_avatar_1796928688833.jpg"
-              alt="حالة الحساب"
-              referrerPolicy="no-referrer"
-              className="h-9 w-9 rounded-lg object-cover border border-white/10 shrink-0"
-            />
-          )}
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-slate-200 truncate">
+          <img
+            src={
+              selectedAccount?.avatarUrl ||
+              discordOAuthUser?.avatarUrl ||
+              authUserAvatar ||
+              '/assets/aistudio/damnit_avatar_3_4048e908.gif'
+            }
+            alt={authUserLabel}
+            referrerPolicy="no-referrer"
+            className="h-9 w-9 rounded-lg object-cover border border-white/20 shrink-0 bg-black"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-white truncate">
               {selectedAccount
                 ? selectedAccount.globalName || selectedAccount.username
-                : 'لم يتم ربط الحساب بعد'}
+                : authUserLabel}
             </p>
-            <p className="text-xs text-slate-400 truncate">
+            <p className="text-[11px] text-zinc-400 truncate">
               {selectedAccount
-                ? selectedAccount.gatewayStatus === 'ready'
-                  ? `متصل · ${accounts.length} حساب`
-                  : 'جاري مزامنة البوابة...'
-                : 'أضف حساباً للبدء'}
+                ? `${accounts.length} حساب مربوط · ${
+                    selectedAccount.gatewayStatus === 'ready' ? 'متصل' : 'مزامنة'
+                  }`
+                : discordOAuthUser
+                  ? `@${discordOAuthUser.username} · بانتظار التوكن`
+                  : 'بانتظار وضع توكن ديسكورد'}
             </p>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void onSignOut()}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-black px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition-colors"
+        >
+          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+          تسجيل الخروج
+        </button>
       </div>
     </div>
   );
@@ -197,7 +242,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/75"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

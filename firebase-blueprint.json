@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Authenticated user workspace storing Damn It progress, Discord OAuth link, voice settings, and presence configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Authenticated user email address.",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the signed-in user.",
+          "maxLength": 100
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Avatar URL of the signed-in user.",
+          "maxLength": 500
+        },
+        "discordId": {
+          "type": "string",
+          "description": "Linked Discord user ID from Discord OAuth.",
+          "maxLength": 32
+        },
+        "discordUsername": {
+          "type": "string",
+          "description": "Linked Discord username from Discord OAuth.",
+          "maxLength": 100
+        },
+        "discordAvatarUrl": {
+          "type": "string",
+          "description": "Linked Discord avatar URL.",
+          "maxLength": 500
+        },
+        "safeQuestMode": {
+          "type": "boolean",
+          "description": "Whether sequential anti-ban quest mode is enabled."
+        },
+        "autoSolveNewQuests": {
+          "type": "boolean",
+          "description": "Whether automatic 30-second quest scanning and solving is enabled."
+        },
+        "badgeHoursTotal": {
+          "type": "number",
+          "description": "Accumulated streaming badge hours across sessions."
+        },
+        "completedQuestsCount": {
+          "type": "number",
+          "description": "Total completed Discord quests recorded."
+        },
+        "presenceOnlineStatus": {
+          "type": "string",
+          "enum": ["online", "idle", "dnd", "invisible"],
+          "description": "Configured Discord online status."
+        },
+        "presenceScheduleMode": {
+          "type": "string",
+          "enum": ["simultaneous", "scheduled"],
+          "description": "Presence execution mode."
+        },
+        "presenceTimezone": {
+          "type": "string",
+          "description": "IANA timezone for scheduled presence windows.",
+          "maxLength": 64
+        },
+        "presenceActivities": {
+          "type": "array",
+          "description": "Up to 5 configured Rich Presence activity items."
+        },
+        "voiceGuildId": {
+          "type": "string",
+          "description": "Saved voice guild ID.",
+          "maxLength": 32
+        },
+        "voiceGuildName": {
+          "type": "string",
+          "description": "Saved voice guild display name.",
+          "maxLength": 100
+        },
+        "voiceChannelId": {
+          "type": "string",
+          "description": "Saved voice channel ID.",
+          "maxLength": 32
+        },
+        "voiceChannelName": {
+          "type": "string",
+          "description": "Saved voice channel display name.",
+          "maxLength": 100
+        },
+        "voiceSelfMute": {
+          "type": "boolean"
+        },
+        "voiceSelfDeaf": {
+          "type": "boolean"
+        },
+        "voiceAutoReconnect": {
+          "type": "boolean"
+        },
+        "voiceGoLiveEnabled": {
+          "type": "boolean"
+        },
+        "voiceWatcherEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "safeQuestMode",
+        "autoSolveNewQuests",
+        "badgeHoursTotal",
+        "completedQuestsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedDiscordAccount": {
+      "title": "SavedDiscordAccount",
+      "description": "Saved Discord account entry owned by an authenticated user for automatic reconnection and progress tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "discordId": {
+          "type": "string",
+          "description": "Discord snowflake ID.",
+          "minLength": 10,
+          "maxLength": 32,
+          "pattern": "^[0-9]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Discord username.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "globalName": {
+          "type": "string",
+          "description": "Discord display name.",
+          "maxLength": 64
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Discord avatar URL.",
+          "maxLength": 500
+        },
+        "encryptedToken": {
+          "type": "string",
+          "description": "Client-side AES-GCM encrypted Discord account token payload.",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "completedQuestsCount": {
+          "type": "number",
+          "description": "Completed quests recorded for this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "discordId",
+        "username",
+        "globalName",
+        "encryptedToken",
+        "completedQuestsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Private workspace settings, progress metrics, voice config, and presence state for each authenticated user."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": {
+        "$ref": "#/entities/SavedDiscordAccount"
+      },
+      "description": "User-owned saved Discord accounts for restoring tokens and progress across sessions."
+    }
+  }
+}

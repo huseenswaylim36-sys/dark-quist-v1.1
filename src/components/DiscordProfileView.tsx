@@ -118,7 +118,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   const [avatarDataUri, setAvatarDataUri] = useState<string | null>(null);
   const [bannerUrlInput, setBannerUrlInput] = useState('');
   const [bannerDataUri, setBannerDataUri] = useState<string | null>(null);
-  const [accentInput, setAccentInput] = useState(profile?.accentColor || '#5865F2');
+  const [accentInput, setAccentInput] = useState(profile?.accentColor || '#18181b');
   const [accentTouched, setAccentTouched] = useState(false);
 
   const [previewAvatarOverride, setPreviewAvatarOverride] = useState<string | null>(null);
@@ -144,11 +144,11 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
 
   useEffect(() => {
     const nextName =
-      profile?.globalName || selectedAccount?.globalName || selectedAccount?.username || 'نُجُز';
+      profile?.globalName || selectedAccount?.globalName || selectedAccount?.username || 'Damn It';
     setBaseName(nextName);
     setDecoratedName(nextName);
     setBioInput(profile?.bio || '');
-    setAccentInput(profile?.accentColor || '#5865F2');
+    setAccentInput(profile?.accentColor || '#18181b');
     setAccentTouched(false);
     setPreviewAvatarOverride(null);
     setPreviewBannerOverride(null);
@@ -432,7 +432,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
     previewAvatarOverride ||
     profile?.avatarUrl ||
     selectedAccount?.avatarUrl ||
-    '/src/assets/images/bot_watcher_avatar_1796928688833.jpg';
+    '/assets/aistudio/damnit_avatar_3_4048e908.gif';
   const displayBanner = previewBannerOverride ?? profile?.bannerUrl ?? null;
   const displayAccent = previewAccentOverride || profile?.accentColor || '#1E2433';
   const displayName =
@@ -445,7 +445,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   return (
     <div className="space-y-8">
       {/* Section 1: Authentic Discord Account Profile, ALL Achievements & Previous Backups */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 overflow-hidden">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 overflow-hidden">
         <div
           className="h-36 w-full relative"
           style={{ backgroundColor: displayAccent }}
@@ -466,7 +466,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               src={displayAvatar}
               alt={displayName}
               referrerPolicy="no-referrer"
-              className="h-24 w-24 rounded-full object-cover border-4 border-[#121722] bg-[#0B0E14] shrink-0 shadow-lg"
+              className="h-24 w-24 rounded-full object-cover border-4 border-[#0A0A0A] bg-black shrink-0 shadow-lg"
             />
 
             <div className="flex flex-wrap items-center gap-2 pt-14 sm:pt-0">
@@ -481,9 +481,9 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                       `discord-avatar-${selectedAccount?.username || 'profile'}.png`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 whitespace-nowrap shrink-0"
                 >
-                  <Download className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  <Download className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   {downloadingKey === 'hero-avatar' ? 'جاري التحميل...' : 'تحميل الصورة'}
                 </button>
               )}
@@ -498,7 +498,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                       `discord-banner-${selectedAccount?.username || 'profile'}.jpg`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 whitespace-nowrap shrink-0"
                 >
                   <Download className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                   {downloadingKey === 'hero-banner' ? 'جاري التحميل...' : 'تحميل البنر'}
@@ -541,7 +541,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 <button
                   type="button"
                   onClick={onGoConnect}
-                  className="rounded-lg bg-[#5865F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4752C4] whitespace-nowrap shrink-0"
+                  className="rounded-lg bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-zinc-200 whitespace-nowrap shrink-0"
                 >
                   ربط حساب ديسكورد
                 </button>
@@ -553,7 +553,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             <h2 className="font-display text-xl font-bold text-white truncate">
               {selectedAccount ? displayName : 'اربط حسابك لعرض شكلك وإنجازاتك الحقيقية'}
             </h2>
-            <p className="text-xs text-slate-400 truncate mt-0.5" dir="ltr">
+            <p className="text-xs text-zinc-400 truncate mt-0.5" dir="ltr">
               {selectedAccount
                 ? `@${selectedAccount.username} · ID: ${selectedAccount.id}`
                 : 'معاينة حية لبروفايل ديسكورد'}
@@ -578,22 +578,22 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           )}
 
           {/* Bio + Previous Profile Backups */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-white/8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-white/12">
             <div className="lg:col-span-5 space-y-2">
-              <h3 className="text-xs font-semibold text-slate-300">النبذة التعريفية (Bio)</h3>
-              <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-line bg-[#0B0E14] border border-white/8 rounded-lg p-3.5 min-h-[82px]">
+              <h3 className="text-xs font-semibold text-zinc-300">النبذة التعريفية (Bio)</h3>
+              <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line bg-black border border-white/12 rounded-lg p-3.5 min-h-[82px]">
                 {bioInput.trim() || 'لا توجد نبذة مكتوبة في الحساب حالياً.'}
               </p>
             </div>
 
             <div className="lg:col-span-7 space-y-2.5">
-              <h3 className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <History className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <h3 className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                <History className="h-4 w-4 text-white" aria-hidden="true" />
                 النسخ السابقة المحفوظة (استعادة البروفايل السابق) ({backups.length})
               </h3>
 
               {backups.length === 0 ? (
-                <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-4 text-xs text-slate-400 leading-relaxed">
+                <div className="rounded-lg bg-black border border-white/12 p-4 text-xs text-zinc-400 leading-relaxed">
                   عند تفعيل أي بروفايل جاهز أو تغيير صورتك وبنرك، يتم حفظ نسخة احتياطية كاملة من بروفايلك السابق هنا تلقائياً لتتمكن من استعادته بضغطة زر.
                 </div>
               ) : (
@@ -601,7 +601,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   {backups.map((b) => (
                     <div
                       key={b.id}
-                      className="rounded-lg bg-[#0B0E14] border border-white/8 p-3 flex flex-wrap items-center justify-between gap-3"
+                      className="rounded-lg bg-black border border-white/12 p-3 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         {b.avatarUrl ? (
@@ -609,18 +609,18 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                             src={b.avatarUrl}
                             alt={b.globalName}
                             referrerPolicy="no-referrer"
-                            className="h-10 w-10 rounded-full object-cover border border-white/10 shrink-0 bg-[#1A202E]"
+                            className="h-10 w-10 rounded-full object-cover border border-white/10 shrink-0 bg-[#141414]"
                           />
                         ) : (
-                          <div className="h-10 w-10 rounded-full bg-[#1A202E] border border-white/10 flex items-center justify-center shrink-0">
-                            <ImageIcon className="h-4 w-4 text-slate-500" />
+                          <div className="h-10 w-10 rounded-full bg-[#141414] border border-white/10 flex items-center justify-center shrink-0">
+                            <ImageIcon className="h-4 w-4 text-zinc-500" />
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-semibold text-white truncate">
                             {b.globalName || 'البروفايل السابق'} · {b.label}
                           </p>
-                          <p className="text-xs text-slate-400 truncate">
+                          <p className="text-xs text-zinc-400 truncate">
                             {b.bio || 'بدون بايو'} · {new Date(b.savedAt).toLocaleString('ar-EG')}
                           </p>
                         </div>
@@ -632,7 +632,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                         onClick={() => void handleRestore(b.id)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 hover:bg-white/12 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 whitespace-nowrap shrink-0"
                       >
-                        <RotateCcw className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                        <RotateCcw className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                         {restoringId === b.id ? 'جاري الاستعادة...' : 'استعادة البروفايل السابق'}
                       </button>
                     </div>
@@ -643,51 +643,51 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           </div>
 
           {/* Complete Discord Achievements, Gaming Hours & Streaming Badges Section */}
-          <div className="mt-6 pt-5 border-t border-white/8 space-y-5">
+          <div className="mt-6 pt-5 border-t border-white/12 space-y-5">
             {/* Gaming & Streaming Hours Badge Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 flex items-center gap-3.5">
-                <div className="h-11 w-11 rounded-lg bg-[#5865F2]/15 border border-[#5865F2]/30 flex items-center justify-center shrink-0">
-                  <Radio className="h-5 w-5 text-[#818CF8]" aria-hidden="true" />
+              <div className="rounded-xl bg-black border border-white/10 p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-lg bg-white/15 border border-white/30 flex items-center justify-center shrink-0">
+                  <Radio className="h-5 w-5 text-white" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs text-slate-400">شارة الستريمنغ وساعات البث</p>
+                  <p className="text-xs text-zinc-400">شارة الستريمنغ وساعات البث</p>
                   <p className="text-sm font-bold text-white truncate">
                     {gamingStreamingSummary.streamingTier >= 1
                       ? `${gamingStreamingSummary.streamingTierNameAr} (المستوى ${gamingStreamingSummary.streamingTier})`
                       : 'لم تُفتح بعد (أكمل 5 س بث)'}
                   </p>
-                  <p className="text-[11px] text-slate-400 font-mono-tabular mt-0.5">
+                  <p className="text-[11px] text-zinc-400 font-mono-tabular mt-0.5">
                     {gamingStreamingSummary.streamingHoursTotal.toFixed(2)} س بث · {gamingStreamingSummary.streamingProgressPercent}% نحو {gamingStreamingSummary.streamingNextTierHours} س
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 flex items-center gap-3.5">
+              <div className="rounded-xl bg-black border border-white/10 p-4 flex items-center gap-3.5">
                 <div className="h-11 w-11 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
                   <Gamepad2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs text-slate-400">شارة الألعاب وساعات اللعب</p>
+                  <p className="text-xs text-zinc-400">شارة الألعاب وساعات اللعب</p>
                   <p className="text-sm font-bold text-white font-mono-tabular truncate">
                     {gamingStreamingSummary.gamingHoursTotal.toFixed(2)} ساعة مسجلة
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
                     {gamingStreamingSummary.completedPlayQuests} مهمة ألعاب مكتملة · {gamingStreamingSummary.completedVideoQuests} فيديو
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 flex items-center gap-3.5">
+              <div className="rounded-xl bg-black border border-white/10 p-4 flex items-center gap-3.5">
                 <div className="h-11 w-11 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
                   <Award className="h-5 w-5 text-amber-400" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs text-slate-400">شارات الحساب الحقيقية</p>
+                  <p className="text-xs text-zinc-400">شارات الحساب الحقيقية</p>
                   <p className="text-sm font-bold text-white font-mono-tabular truncate">
                     {badges.length} شارة رسمية في ديسكورد
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
                     {gamingStreamingSummary.completedStreamQuests} مهمة بث جماعي منجزة
                   </p>
                 </div>
@@ -696,19 +696,19 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
 
             {/* Real Unlocked Badges directly from Discord Account */}
             {selectedAccount && (
-              <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 space-y-3">
+              <div className="rounded-xl bg-black border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-white flex items-center gap-2">
                     <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
                     شارات حسابك الفعلية كما يرجعها ديسكورد ({badges.length})
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-zinc-400">
                     مأخوذة مباشرة من ملف حسابك الرسمي دون إضافة أي شارات غير مملوكة
                   </span>
                 </div>
 
                 {badges.length === 0 ? (
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     لم يرجع ديسكورد شارات نشطة على هذا الحساب بعد — اضغط «تحديث البروفايل والشارات» لإعادة الفحص.
                   </p>
                 ) : (
@@ -716,7 +716,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     {badges.map((b) => (
                       <div
                         key={b.id}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#121722] border border-emerald-500/35 px-3 py-1.5"
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#0A0A0A] border border-emerald-500/35 px-3 py-1.5"
                       >
                         {b.iconUrl ? (
                           <img
@@ -739,10 +739,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Award className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+                  <Award className="h-4 w-4 text-white" aria-hidden="true" />
                   شاراتك المفتوحة ودليل الإنجازات ({unlockedCount} مفتوحة حالياً)
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   تظهر افتراضياً الشارات التي تمتلكها فعلاً وشارات الألعاب والستريمنغ الخاصة بك — ويمكنك التبديل لعرض كل شارات ديسكورد.
                 </p>
               </div>
@@ -750,7 +750,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               <div
                 role="tablist"
                 aria-label="تصفية الإنجازات"
-                className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
+                className="inline-flex items-center gap-1 p-1 rounded-lg bg-black border border-white/12 self-start"
               >
                 <button
                   type="button"
@@ -759,8 +759,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   onClick={() => setAchievementFilter('unlocked')}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                     achievementFilter === 'unlocked'
-                      ? 'bg-[#5865F2] text-white'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-white text-black'
+                      : 'text-zinc-300 hover:text-white'
                   }`}
                 >
                   المفتوحة بحسابي ({unlockedCount})
@@ -772,8 +772,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   onClick={() => setAchievementFilter('all')}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                     achievementFilter === 'all'
-                      ? 'bg-[#5865F2] text-white'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-white text-black'
+                      : 'text-zinc-300 hover:text-white'
                   }`}
                 >
                   كل الشارات المرجعية ({achievementsCatalog.length + extraAccountBadges.length})
@@ -786,7 +786,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               {extraAccountBadges.map((badge) => (
                 <div
                   key={badge.id}
-                  className="flex items-start gap-3 rounded-lg bg-[#0B0E14] border border-emerald-500/35 p-3"
+                  className="flex items-start gap-3 rounded-lg bg-black border border-emerald-500/35 p-3"
                 >
                   {badge.iconUrl ? (
                     <img
@@ -816,10 +816,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 .map((item) => (
                   <div
                     key={item.id}
-                    className={`flex items-start gap-3 rounded-lg bg-[#0B0E14] border p-3 transition-colors ${
+                    className={`flex items-start gap-3 rounded-lg bg-black border p-3 transition-colors ${
                       item.unlocked
                         ? 'border-emerald-500/35'
-                        : 'border-white/8 opacity-75'
+                        : 'border-white/12 opacity-75'
                     }`}
                   >
                     <img
@@ -841,10 +841,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                         {item.unlocked ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
                         ) : (
-                          <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                          <Lock className="h-3.5 w-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
                         )}
                       </div>
-                      <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                      <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
                         {item.descriptionAr}
                       </p>
                     </div>
@@ -856,13 +856,13 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
       </section>
 
       {/* Section 2: Name Decorator, Custom Avatar/Banner & Direct Discord Account Update */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-5">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
         <div>
           <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-            <Wand2 className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+            <Wand2 className="h-4 w-4 text-white" aria-hidden="true" />
             تخصيص الصورة والبنر والاسم والبايو مباشرة على ديسكورد
           </h2>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-zinc-400">
             ارفع صورة وبنر مخصصين أو ضع روابطهما واختر زخرفة اسمك — يتم حفظ نسخة احتياطية لبروفايلك تلقائياً قبل كل تعديل.
           </p>
         </div>
@@ -870,7 +870,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         <form onSubmit={handleSaveCustomToDiscord} className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div className="lg:col-span-4">
-              <label htmlFor="base-name-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="base-name-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 الاسم الأساسي لتوليد الزخارف
               </label>
               <input
@@ -879,12 +879,12 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 value={baseName}
                 onChange={(e) => setBaseName(e.target.value)}
                 placeholder="اكتب اسمك هنا..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3.5 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3.5 py-2.5 text-xs text-white focus:border-white focus:outline-none"
               />
             </div>
 
             <div className="lg:col-span-4">
-              <label htmlFor="decorated-name-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="decorated-name-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 الاسم النهائي الذي سيظهر في ديسكورد
               </label>
               <input
@@ -894,12 +894,12 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 value={decoratedName}
                 onChange={(e) => setDecoratedName(e.target.value)}
                 placeholder="اختر زخرفة أو عدّل يدوياً..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3.5 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3.5 py-2.5 text-xs text-white focus:border-white focus:outline-none"
               />
             </div>
 
             <div className="lg:col-span-4">
-              <label htmlFor="profile-bio-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="profile-bio-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 النبذة التعريفية (Bio)
               </label>
               <input
@@ -909,14 +909,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 value={bioInput}
                 onChange={(e) => setBioInput(e.target.value)}
                 placeholder="اكتب بايو الحساب..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3.5 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3.5 py-2.5 text-xs text-white focus:border-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
             <div className="lg:col-span-5">
-              <label htmlFor="custom-avatar-url" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="custom-avatar-url" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 صورة البروفايل المخصصة (رابط أو رفع ملف)
               </label>
               <div className="flex gap-2">
@@ -930,10 +930,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     setAvatarDataUri(null);
                   }}
                   placeholder="https://..."
-                  className="flex-1 rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white text-left focus:border-[#5865F2] focus:outline-none"
+                  className="flex-1 rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white text-left focus:border-white focus:outline-none"
                 />
                 <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3 py-2 text-xs text-white cursor-pointer whitespace-nowrap shrink-0">
-                  <Upload className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  <Upload className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   <span>{avatarDataUri ? 'تم اختيار ملف' : 'رفع صورة'}</span>
                   <input
                     type="file"
@@ -952,7 +952,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             </div>
 
             <div className="lg:col-span-5">
-              <label htmlFor="custom-banner-url" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="custom-banner-url" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 بنر البروفايل المخصص (رابط أو رفع ملف)
               </label>
               <div className="flex gap-2">
@@ -966,10 +966,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     setBannerDataUri(null);
                   }}
                   placeholder="https://..."
-                  className="flex-1 rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white text-left focus:border-[#5865F2] focus:outline-none"
+                  className="flex-1 rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white text-left focus:border-white focus:outline-none"
                 />
                 <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3 py-2 text-xs text-white cursor-pointer whitespace-nowrap shrink-0">
-                  <Upload className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  <Upload className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   <span>{bannerDataUri ? 'تم اختيار بنر' : 'رفع بنر'}</span>
                   <input
                     type="file"
@@ -988,7 +988,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             </div>
 
             <div className="lg:col-span-2">
-              <label htmlFor="custom-accent-color" className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label htmlFor="custom-accent-color" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 لون الغلاف
               </label>
               <input
@@ -1000,13 +1000,13 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   setAccentTouched(true);
                   setPreviewAccentOverride(e.target.value);
                 }}
-                className="h-9 w-full rounded-lg bg-[#0B0E14] border border-white/10 p-1 cursor-pointer"
+                className="h-9 w-full rounded-lg bg-black border border-white/10 p-1 cursor-pointer"
               />
             </div>
           </div>
 
           {(profileError || profileMsg || profileWarning) && (
-            <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-3 space-y-1 text-xs">
+            <div className="rounded-lg bg-black border border-white/10 p-3 space-y-1 text-xs">
               {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
               {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
               {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
@@ -1014,7 +1014,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <span className="text-xs text-slate-400">
+            <span className="text-xs text-zinc-400">
               يتم التعديل بأمان وحفظ نسخة احتياطية كاملة لبروفايلك السابق تلقائياً (الصور المدعومة في ديسكورد: PNG / JPG / GIF).
             </span>
             <div className="flex flex-wrap items-center gap-2">
@@ -1036,7 +1036,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               <button
                 type="submit"
                 disabled={!selectedAccount || savingProfile}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#5865F2] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-45 whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-45 whitespace-nowrap"
               >
                 <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 {savingProfile
@@ -1047,14 +1047,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           </div>
         </form>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-white/8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-white/12">
           {variants.map((v) => (
             <div
               key={v.id}
-              className="rounded-lg bg-[#0B0E14] border border-white/8 p-3 flex flex-col justify-between gap-2.5"
+              className="rounded-lg bg-black border border-white/12 p-3 flex flex-col justify-between gap-2.5"
             >
               <div>
-                <p className="text-xs text-slate-400">{v.labelAr}</p>
+                <p className="text-xs text-zinc-400">{v.labelAr}</p>
                 <p className="mt-1 text-sm font-semibold text-white truncate">{v.value}</p>
               </div>
               <div className="flex items-center gap-2">
@@ -1069,7 +1069,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   type="button"
                   onClick={() => void handleCopy(v.id, v.value)}
                   aria-label={`نسخ ${v.labelAr}`}
-                  className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                  className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white"
                 >
                   {copiedId === v.id ? (
                     <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -1084,14 +1084,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
       </section>
 
       {/* Section 3: Curated Ready-Made Real Profiles from Official & 4K Sources */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-5">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
               بروفايلات أصلية وفخمة جاهزة ({filteredPresets.length})
             </h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-zinc-400">
               مجموعة مختارة من أعمال Wallhaven 4K وSteam وRiot Games وAniList وTVMaze — يمكنك تفعيلها مباشرة أو تحميل الصورة والبنر على جهازك.
             </p>
           </div>
@@ -1099,7 +1099,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           <div
             role="tablist"
             aria-label="تصنيف البروفايلات الجاهزة"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black border border-white/12 self-start"
           >
             {(
               [
@@ -1118,8 +1118,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 onClick={() => setPresetCategory(tab.id)}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                   presetCategory === tab.id
-                    ? 'bg-[#5865F2] text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white text-black'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -1129,7 +1129,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         </div>
 
         {(profileError || profileMsg || profileWarning) && (
-          <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-3 space-y-1 text-xs">
+          <div className="rounded-lg bg-black border border-white/10 p-3 space-y-1 text-xs">
             {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
             {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
             {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
@@ -1141,7 +1141,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             <article
               key={preset.id}
               data-testid={`preset-profile-${preset.id}`}
-              className="rounded-xl bg-[#0B0E14] border border-white/8 overflow-hidden flex flex-col justify-between"
+              className="rounded-xl bg-black border border-white/12 overflow-hidden flex flex-col justify-between"
             >
               <div>
                 <div
@@ -1162,9 +1162,9 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                       src={preset.avatarUrl}
                       alt={preset.titleAr}
                       referrerPolicy="no-referrer"
-                      className="h-16 w-16 rounded-full object-cover border-4 border-[#0B0E14] bg-[#121722] shrink-0"
+                      className="h-16 w-16 rounded-full object-cover border-4 border-black bg-[#0A0A0A] shrink-0"
                     />
-                    <span className="text-[11px] text-slate-300 bg-[#121722]/95 border border-white/10 px-2.5 py-1 rounded-md">
+                    <span className="text-[11px] text-zinc-300 bg-[#0A0A0A]/95 border border-white/10 px-2.5 py-1 rounded-md">
                       {preset.categoryAr} · {preset.sourceName}
                     </span>
                   </div>
@@ -1173,11 +1173,11 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     <h3 className="font-display text-sm font-bold text-white">
                       {preset.titleAr}
                     </h3>
-                    <p className="text-xs text-[#818CF8] font-medium truncate">
+                    <p className="text-xs text-white font-medium truncate">
                       الاسم: {preset.nameTemplate(baseName)}
                     </p>
-                    <p className="text-xs text-slate-300 whitespace-pre-line">{preset.bio}</p>
-                    <p className="text-xs text-slate-400 truncate">
+                    <p className="text-xs text-zinc-300 whitespace-pre-line">{preset.bio}</p>
+                    <p className="text-xs text-zinc-400 truncate">
                       الجدول: {preset.activities.map((a) => a.name).join(' · ')}
                     </p>
                   </div>
@@ -1203,7 +1203,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     type="button"
                     disabled={savingProfile}
                     onClick={() => void handleApplyPreset(preset)}
-                    className="flex-1 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                    className="flex-1 rounded-lg bg-white hover:bg-zinc-200 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-black transition-colors whitespace-nowrap"
                   >
                     {savingProfile ? 'جاري التفعيل...' : 'تفعيل على ديسكورد'}
                   </button>
@@ -1220,9 +1220,9 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                         `${preset.id}-avatar.jpg`
                       )
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
                   >
-                    <Download className="h-3 w-3 text-[#818CF8]" aria-hidden="true" />
+                    <Download className="h-3 w-3 text-white" aria-hidden="true" />
                     تحميل الصورة
                   </button>
                   <button
@@ -1235,7 +1235,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                         `${preset.id}-banner.jpg`
                       )
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
                   >
                     <Download className="h-3 w-3 text-emerald-400" aria-hidden="true" />
                     تحميل البنر
@@ -1248,14 +1248,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
       </section>
 
       {/* Section 4: Expanded Trusted External Sources (Wallhaven 4K, Discord Discovery/Servers, Steam, Riot, Nekos GIFs, AniList, TVMaze, Apple Music) */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-5">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Film className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <Film className="h-4 w-4 text-white" aria-hidden="true" />
               مكتبة البحث الموسّعة للصور والبنرات وسيرفرات ديسكورد
             </h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-zinc-400">
               يجلب تصاميم فخمة 4K وصور متحركة وبنرات وسيرفرات حقيقية من Wallhaven وDiscord Discovery وSteam وNekos.best وRiot Games وAniList وTVMaze مع تحميل مباشر.
             </p>
           </div>
@@ -1263,7 +1263,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           <div
             role="tablist"
             aria-label="تصنيف بروفايلات الإنترنت"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/8 self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-black border border-white/12 self-start"
           >
             {(
               [
@@ -1287,8 +1287,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 }}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                   searchCategory === tab.id
-                    ? 'bg-[#5865F2] text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white text-black'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -1305,7 +1305,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           className="flex flex-col sm:flex-row gap-3"
         >
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-4 w-4 text-zinc-400" />
             <label htmlFor="internet-profile-search" className="sr-only">
               ابحث عن شخصية أو لعبة أو خلفية فخمة أو سيرفر ديسكورد
             </label>
@@ -1315,20 +1315,20 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث بالإنجليزية (مثال: cyberpunk, samurai, dark knight, valorant, gojo, arcane, car, space)..."
-              className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2.5 pr-10 pl-4 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              className="w-full rounded-lg bg-black border border-white/10 py-2.5 pr-10 pl-4 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={searchingProfiles}
-            className="rounded-lg bg-[#5865F2] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="rounded-lg bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {searchingProfiles ? 'جاري البحث...' : 'بحث في المصادر الموثوقة'}
           </button>
         </form>
 
         {(profileError || profileMsg || profileWarning) && (
-          <div className="rounded-lg bg-[#0B0E14] border border-white/10 p-3 space-y-1 text-xs">
+          <div className="rounded-lg bg-black border border-white/10 p-3 space-y-1 text-xs">
             {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
             {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
             {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
@@ -1336,7 +1336,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         )}
 
         {internetProfiles.length === 0 && !searchingProfiles ? (
-          <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-6 text-center text-xs text-slate-400">
+          <div className="rounded-lg bg-black border border-white/12 p-6 text-center text-xs text-zinc-400">
             لا توجد نتائج مطابقة حالياً — جرّب كلمة بحث أخرى بالإنجليزية أو بدّل المصدر.
           </div>
         ) : (
@@ -1347,10 +1347,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 <article
                   key={item.id}
                   data-testid={`internet-profile-${item.id}`}
-                  className="rounded-xl bg-[#0B0E14] border border-white/8 overflow-hidden flex flex-col justify-between"
+                  className="rounded-xl bg-black border border-white/12 overflow-hidden flex flex-col justify-between"
                 >
                   <div>
-                    <div className="h-24 w-full bg-[#1A202E] relative overflow-hidden">
+                    <div className="h-24 w-full bg-[#141414] relative overflow-hidden">
                       {item.bannerUrl ? (
                         <img
                           src={item.bannerUrl}
@@ -1359,10 +1359,10 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="h-full w-full bg-gradient-to-r from-[#1A202E] to-[#262E42]" />
+                        <div className="h-full w-full bg-gradient-to-r from-[#141414] to-[#1F1F23]" />
                       )}
                       {item.sourceName && (
-                        <span className="absolute top-2 left-2 rounded bg-[#0B0E14]/85 border border-white/10 px-2 py-0.5 text-[10px] text-slate-200">
+                        <span className="absolute top-2 left-2 rounded bg-black/85 border border-white/10 px-2 py-0.5 text-[10px] text-zinc-200">
                           {item.sourceName}
                         </span>
                       )}
@@ -1374,7 +1374,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                           src={item.avatarUrl}
                           alt={item.title}
                           referrerPolicy="no-referrer"
-                          className="h-14 w-14 rounded-full object-cover border-4 border-[#0B0E14] bg-[#1A202E] shrink-0"
+                          className="h-14 w-14 rounded-full object-cover border-4 border-black bg-[#141414] shrink-0"
                         />
                         {safeSource && (
                           <a
@@ -1382,14 +1382,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={`فتح مصدر ${item.title}`}
-                            className="text-slate-400 hover:text-white p-1"
+                            className="text-zinc-400 hover:text-white p-1"
                           >
                             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                           </a>
                         )}
                       </div>
                       <h3 className="text-xs font-bold text-white truncate">{item.title}</h3>
-                      <p className="text-xs text-slate-400 truncate mt-0.5">{item.subtitle}</p>
+                      <p className="text-xs text-zinc-400 truncate mt-0.5">{item.subtitle}</p>
                     </div>
                   </div>
 
@@ -1399,7 +1399,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                         type="button"
                         disabled={savingProfile}
                         onClick={() => void handleApplyInternetProfile(item)}
-                        className="flex-1 rounded-md bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+                        className="flex-1 rounded-md bg-white hover:bg-zinc-200 disabled:opacity-50 px-2.5 py-1.5 text-xs font-semibold text-black whitespace-nowrap"
                       >
                         تفعيل على ديسكورد
                       </button>
@@ -1420,7 +1420,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleCopy(`img-${item.id}`, item.avatarUrl)}
-                        className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white whitespace-nowrap"
+                        className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white whitespace-nowrap"
                       >
                         {copiedId === `img-${item.id}` ? 'تم النسخ' : 'نسخ'}
                       </button>
@@ -1437,9 +1437,9 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                             `${item.id}-avatar.jpg`
                           )
                         }
-                        className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
                       >
-                        <Download className="h-3 w-3 text-[#818CF8]" aria-hidden="true" />
+                        <Download className="h-3 w-3 text-white" aria-hidden="true" />
                         تحميل الصورة
                       </button>
                       {item.bannerUrl ? (
@@ -1453,13 +1453,13 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                               `${item.id}-banner.jpg`
                             )
                           }
-                          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 whitespace-nowrap"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
                         >
                           <Download className="h-3 w-3 text-emerald-400" aria-hidden="true" />
                           تحميل البنر
                         </button>
                       ) : (
-                        <span className="inline-flex items-center justify-center rounded-md border border-white/5 px-2.5 py-1.5 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center justify-center rounded-md border border-white/5 px-2.5 py-1.5 text-[11px] text-zinc-500">
                           بدون بنر
                         </span>
                       )}

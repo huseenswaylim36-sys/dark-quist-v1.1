@@ -216,14 +216,14 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
       {/* Configuration Column */}
-      <section className="lg:col-span-7 rounded-xl bg-[#121722] border border-white/8 p-6 flex flex-col justify-between space-y-6">
+      <section className="lg:col-span-7 rounded-xl bg-[#0A0A0A] border border-white/12 p-6 flex flex-col justify-between space-y-6">
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/8">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/12">
             <div>
               <h2 className="font-display text-lg font-bold text-white">
                 التحكم الفعلي بالروم الصوتي والبث
               </h2>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-zinc-400">
                 اختر أي روم صوتي من سيرفراتك ليدخل حسابك ويفتح الشير ويبقى محفوظاً حتى بعد إعادة تحديث الصفحة.
               </p>
             </div>
@@ -231,7 +231,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <button
                 type="button"
                 onClick={() => setUseCustomIds((v) => !v)}
-                className="text-xs font-medium text-[#818CF8] hover:text-white underline-offset-4 hover:underline whitespace-nowrap shrink-0"
+                className="text-xs font-medium text-white hover:text-white underline-offset-4 hover:underline whitespace-nowrap shrink-0"
               >
                 {useCustomIds ? 'الاختيار من السيرفرات' : 'إدخال المعرفات يدوياً (ID)'}
               </button>
@@ -256,7 +256,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <div>
                 <label
                   htmlFor="guild-id-input"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
                   معرف السيرفر (Guild ID)
                 </label>
@@ -274,14 +274,14 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                     }));
                   }}
                   placeholder="أدخل معرف السيرفر..."
-                  className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="channel-id-input"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
                   معرف الروم الصوتي (Channel ID)
                 </label>
@@ -299,7 +299,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                     }));
                   }}
                   placeholder="أدخل معرف الروم الصوتي..."
-                  className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                 />
               </div>
             </div>
@@ -308,7 +308,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <div>
                 <label
                   htmlFor="guild-select"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
                   السيرفر
                 </label>
@@ -316,7 +316,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   id="guild-select"
                   value={draft.guildId}
                   onChange={(e) => handleGuildChange(e.target.value)}
-                  className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white focus:border-white focus:outline-none"
                 >
                   <option value="">-- اختر السيرفر --</option>
                   {availableGuilds.map((g) => (
@@ -330,7 +330,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <div>
                 <label
                   htmlFor="channel-select"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
                   الروم الصوتي المستهدف
                 </label>
@@ -338,7 +338,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   id="channel-select"
                   value={draft.channelId}
                   onChange={(e) => handleChannelChange(e.target.value)}
-                  className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2.5 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white focus:border-white focus:outline-none"
                 >
                   {(selectedGuild?.voiceChannels ?? []).length === 0 ? (
                     <option value="">-- اختر الروم الصوتي --</option>
@@ -355,9 +355,9 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
           )}
 
           {secondaryAccounts.length > 0 && (
-            <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-4 space-y-2.5">
+            <div className="rounded-lg bg-black border border-white/12 p-4 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                <Users className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                <Users className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                 الحسابات الإضافية لمشاهدة البث في نفس الروم
               </div>
               <div className="flex flex-wrap gap-2">
@@ -368,15 +368,15 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                       key={acc.id}
                       className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs cursor-pointer transition-colors ${
                         active
-                          ? 'bg-[#5865F2]/20 border-[#5865F2]/50 text-white'
-                          : 'bg-[#121722] border-white/10 text-slate-300 hover:border-white/25'
+                          ? 'bg-white/20 border-white/50 text-white'
+                          : 'bg-[#0A0A0A] border-white/10 text-zinc-300 hover:border-white/25'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={active}
                         onChange={() => toggleWatcherAccount(acc.id)}
-                        className="h-3.5 w-3.5 accent-[#5865F2]"
+                        className="h-3.5 w-3.5 accent-white"
                       />
                       <span>{acc.globalName || acc.username}</span>
                     </label>
@@ -386,7 +386,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
             </div>
           )}
 
-          <div className="divide-y divide-white/8 border-t border-b border-white/8">
+          <div className="divide-y divide-white/12 border-t border-b border-white/12">
             {toggleItems.map((item) => {
               const checked = draft[item.key];
               return (
@@ -397,11 +397,11 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   <div>
                     <label
                       htmlFor={`toggle-${item.key}`}
-                      className="block text-sm font-medium text-slate-100 cursor-pointer"
+                      className="block text-sm font-medium text-zinc-100 cursor-pointer"
                     >
                       {item.label}
                     </label>
-                    <p className="text-xs text-slate-400">{item.description}</p>
+                    <p className="text-xs text-zinc-400">{item.description}</p>
                   </div>
                   <input
                     id={`toggle-${item.key}`}
@@ -415,7 +415,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                         [item.key]: isChecked,
                       }));
                     }}
-                    className="h-5 w-5 accent-[#5865F2] rounded cursor-pointer shrink-0"
+                    className="h-5 w-5 accent-white rounded cursor-pointer shrink-0"
                   />
                 </div>
               );
@@ -451,7 +451,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
             type="button"
             disabled={saving}
             onClick={() => void handleSaveAndApply(false)}
-            className="rounded-lg border border-white/12 bg-white/5 px-4 py-2.5 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+            className="rounded-lg border border-white/12 bg-white/5 px-4 py-2.5 text-xs font-medium text-zinc-200 hover:bg-white/10 whitespace-nowrap shrink-0"
           >
             حفظ الإعدادات
           </button>
@@ -471,7 +471,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               type="button"
               disabled={saving}
               onClick={() => void handleSaveAndApply(true)}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#5865F2] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Radio className="h-3.5 w-3.5" aria-hidden="true" />
               {session.connected ? 'تحديث الجلسة المحفوظة' : 'دخول وتثبيت الروم الآن'}
@@ -482,7 +482,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
 
       {/* Right/Left Status Column */}
       <section className="lg:col-span-5 space-y-6 flex flex-col justify-between">
-        <div className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-5">
+        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
           <div className="flex items-center gap-4">
             <img
               src="/src/assets/images/streaming_badge_emblem_1796928688834.jpg"
@@ -491,7 +491,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               className="h-16 w-16 rounded-xl object-cover border border-white/10 shrink-0"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-[#818CF8]">
+              <div className="flex items-center gap-2 text-xs text-white">
                 <Award className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>المستوى {badgeInfo.tier}</span>
                 <span aria-hidden="true">·</span>
@@ -500,14 +500,14 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <h3 className="mt-1 font-display text-lg font-bold text-white">
                 تطوير شارة الستريمنغ
               </h3>
-              <p className="text-xs text-slate-400 font-mono-tabular">
+              <p className="text-xs text-zinc-400 font-mono-tabular">
                 الجلسة الحالية: {session.badgeHoursTotal.toFixed(2)} س
               </p>
             </div>
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-300">
+            <div className="flex items-center justify-between text-xs text-zinc-300">
               <span>التقدم في هذه الجلسة</span>
               <span className="font-mono-tabular">{badgeInfo.progressPercent}%</span>
             </div>
@@ -520,21 +520,21 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               className="h-2.5 w-full rounded-full bg-white/8 overflow-hidden"
             >
               <div
-                className="h-full bg-[#5865F2] transition-all duration-300"
+                className="h-full bg-white transition-all duration-300"
                 style={{ width: `${badgeInfo.progressPercent}%` }}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-white/8 text-xs">
+          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-white/12 text-xs">
             <div>
-              <span className="text-slate-400 block">مدة البث الفعلي</span>
+              <span className="text-zinc-400 block">مدة البث الفعلي</span>
               <span className="mt-1 block font-mono-tabular text-base font-semibold text-white">
                 {formatDuration(session.streamDurationSeconds)}
               </span>
             </div>
             <div>
-              <span className="text-slate-400 block">إعادات الاتصال</span>
+              <span className="text-zinc-400 block">إعادات الاتصال</span>
               <span className="mt-1 block font-mono-tabular text-base font-semibold text-white">
                 {session.reconnectCount}
               </span>
@@ -544,37 +544,37 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
 
         <div
           data-testid="voice-room-roster"
-          className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-4 flex-1"
+          className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-4 flex-1"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/8">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/12">
             <div>
               <h3 className="font-display text-sm font-bold text-white">
                 حالة الروم الصوتي المباشر
               </h3>
-              <p className="text-xs text-slate-400 truncate">
+              <p className="text-xs text-zinc-400 truncate">
                 {config.guildName} · {config.channelName}
               </p>
             </div>
             <span
               className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                session.connected ? 'text-emerald-400' : 'text-slate-400'
+                session.connected ? 'text-emerald-400' : 'text-zinc-400'
               }`}
             >
               {session.connected ? 'محفوظ ومتصل' : 'غير متصل'}
             </span>
           </div>
 
-          <div className="divide-y divide-white/8">
+          <div className="divide-y divide-white/12">
             <div className="py-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-lg bg-[#5865F2]/25 border border-[#5865F2]/40 flex items-center justify-center text-xs font-bold text-white shrink-0">
+                <div className="h-9 w-9 rounded-lg bg-white/25 border border-white/40 flex items-center justify-center text-xs font-bold text-white shrink-0">
                   أنت
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-white truncate">
                     {selectedAccount?.globalName || selectedAccount?.username || 'الحساب الأساسي'}
                   </p>
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <div className="flex items-center gap-2 text-xs text-zinc-400">
                     {config.selfMute && (
                       <span className="inline-flex items-center gap-1">
                         <MicOff className="h-3 w-3" aria-hidden="true" />
@@ -592,7 +592,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               </div>
               <span
                 className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                  session.isStreaming ? 'text-emerald-400' : 'text-slate-400'
+                  session.isStreaming ? 'text-emerald-400' : 'text-zinc-400'
                 }`}
               >
                 <MonitorPlay className="h-3.5 w-3.5" aria-hidden="true" />
@@ -604,7 +604,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <div className="py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <img
-                    src="/src/assets/images/bot_watcher_avatar_1796928688833.jpg"
+                    src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
                     alt="البوت"
                     referrerPolicy="no-referrer"
                     className="h-9 w-9 rounded-lg object-cover border border-white/10 shrink-0"
@@ -613,7 +613,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                     <p className="text-sm font-medium text-white truncate">
                       {bot.username} (Bot)
                     </p>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-zinc-400">
                       {session.connected && config.watcherEnabled ? 'داخل الروم الصوتي' : 'متصل وجاهز'}
                     </p>
                   </div>
@@ -628,7 +628,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <div key={acc.id} className="py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <img
-                    src={acc.avatarUrl || '/src/assets/images/bot_watcher_avatar_1796928688833.jpg'}
+                    src={acc.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                     alt={acc.username}
                     referrerPolicy="no-referrer"
                     className="h-9 w-9 rounded-lg object-cover border border-white/10 shrink-0"
@@ -637,12 +637,12 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                     <p className="text-sm font-medium text-white truncate">
                       {acc.globalName || acc.username}
                     </p>
-                    <p className="text-xs text-slate-400">حساب مراقب للبث</p>
+                    <p className="text-xs text-zinc-400">حساب مراقب للبث</p>
                   </div>
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                    session.viewerCount >= 1 ? 'text-[#818CF8]' : 'text-slate-400'
+                    session.viewerCount >= 1 ? 'text-white' : 'text-zinc-400'
                   }`}
                 >
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -653,15 +653,15 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
           </div>
 
           {!watcherConnected && (
-            <div className="rounded-lg bg-white/5 border border-white/10 p-3 text-xs text-slate-300 flex items-center justify-between gap-2">
+            <div className="rounded-lg bg-white/5 border border-white/10 p-3 text-xs text-zinc-300 flex items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[#818CF8]" aria-hidden="true" />
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 text-white" aria-hidden="true" />
                 أضف حساباً ثانياً أو بوتاً لمشاهدة بثك تلقائياً.
               </span>
               <button
                 type="button"
                 onClick={onGoConnect}
-                className="text-[#818CF8] hover:text-white font-medium whitespace-nowrap shrink-0"
+                className="text-white hover:text-white font-medium whitespace-nowrap shrink-0"
               >
                 إضافة حساب/بوت
               </button>

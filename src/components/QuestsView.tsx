@@ -178,16 +178,16 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   if (!selectedAccount) {
     return (
       <div className="max-w-3xl mx-auto space-y-6">
-        <section className="rounded-xl bg-[#121722] border border-white/8 p-6 sm:p-8 space-y-6">
+        <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 sm:p-8 space-y-6">
           <div className="flex items-start gap-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#5865F2]/20 border border-[#5865F2]/40 text-[#818CF8] shrink-0">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/20 border border-white/40 text-white shrink-0">
               <KeyRound className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2 className="font-display text-xl font-bold text-white">
                 اربط حسابك في ديسكورد لعرض مهامك الحقيقية
               </h2>
-              <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">
+              <p className="mt-1.5 text-sm text-zinc-300 leading-relaxed">
                 بمجرد إضافة حسابك (أو عدة حسابات معاً)، يجلب الخادم المهام الحقيقية (المنجزة وغير المنجزة) مباشرة من ديسكورد وينجزها بتوقيت آمن لمنع حظر الكويستات.
               </p>
             </div>
@@ -197,7 +197,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             <div>
               <label
                 htmlFor="direct-user-token"
-                className="block text-xs font-medium text-slate-300 mb-2"
+                className="block text-xs font-medium text-zinc-300 mb-2"
               >
                 توكن حساب ديسكورد (Discord Account Token)
               </label>
@@ -208,7 +208,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="الصق توكن حساب ديسكورد هنا..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/12 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/12 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
               />
             </div>
 
@@ -219,7 +219,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-              <div className="flex items-center gap-2 text-xs text-slate-400">
+              <div className="flex items-center gap-2 text-xs text-zinc-400">
                 <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
                 <span>التوكن يُحفظ في ذاكرة الجلسة المؤقتة فقط مع حماية ضد حظر الكويستات.</span>
               </div>
@@ -227,7 +227,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               <button
                 type="submit"
                 disabled={connecting}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#5865F2] px-6 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="inline-flex items-center gap-2 rounded-lg bg-white px-6 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 {connecting ? 'جاري التحقق وجلب المهام...' : 'ربط الحساب وجلب المهام الحقيقية'}
               </button>
@@ -235,11 +235,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           </form>
         </section>
 
-        <section className="rounded-xl bg-[#121722] border border-white/8 p-6 space-y-3">
+        <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-3">
           <h3 className="font-display text-sm font-bold text-white">
             المزايا المدمجة لحساباتك
           </h3>
-          <ul className="space-y-2 text-xs text-slate-300 leading-relaxed list-disc pr-5">
+          <ul className="space-y-2 text-xs text-zinc-300 leading-relaxed list-disc pr-5">
             <li>إضافة عدة حسابات ديسكورد في نفس الوقت والتبديل بينها أو تشغيلها معاً.</li>
             <li>جلب المهام الحقيقية عبر بوابة ديسكورد الحديثة وإنجازها بوضع الأمان المتسلسل (Anti-Ban).</li>
             <li>تفعيل وحفظ أي حالة نشاط: لعب لعبة، استماع لأغنية، مشاهدة، بث مباشر، أو منافسة (Competing).</li>
@@ -260,11 +260,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   return (
     <div className="space-y-7">
       {/* Multi-Account Switcher & Quick Add */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-4 space-y-3">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 ml-1">
-              <Users className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 ml-1">
+              <Users className="h-3.5 w-3.5 text-white" aria-hidden="true" />
               الحسابات المربوطة ({accounts.length}):
             </span>
             {accounts.map((acc) => {
@@ -276,8 +276,8 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   onClick={() => void onSelectAccount(acc.id)}
                   className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-[#5865F2]/20 border-[#5865F2]/60 text-white'
-                      : 'bg-[#0B0E14] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                      ? 'bg-white/20 border-white/60 text-white'
+                      : 'bg-black border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
                   }`}
                 >
                   <span
@@ -286,7 +286,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                         ? 'bg-emerald-400'
                         : acc.gatewayStatus === 'connecting'
                           ? 'bg-amber-400'
-                          : 'bg-slate-500'
+                          : 'bg-zinc-500'
                     }`}
                     aria-hidden="true"
                   />
@@ -309,7 +309,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
         {showAddAccountBox && (
           <form
             onSubmit={handleConnectSubmit}
-            className="pt-3 border-t border-white/8 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
+            className="pt-3 border-t border-white/12 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center"
           >
             <input
               type="password"
@@ -317,12 +317,12 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
               placeholder="الصق توكن الحساب الإضافي هنا..."
-              className="flex-1 rounded-lg bg-[#0B0E14] border border-white/12 px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              className="flex-1 rounded-lg bg-black border border-white/12 px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
             />
             <button
               type="submit"
               disabled={connecting}
-              className="rounded-lg bg-[#5865F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="rounded-lg bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {connecting ? 'جاري الإضافة...' : 'ربط الحساب الآن'}
             </button>
@@ -337,35 +337,35 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
       {/* 4-Column KPI Strip */}
       <section aria-label="ملخص المهام الحقيقية" className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-[#121722] border border-white/8 p-5">
-          <p className="text-xs text-slate-400">مهام غير منجزة</p>
+        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
+          <p className="text-xs text-zinc-400">مهام غير منجزة</p>
           <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
             {counts.incomplete}
           </p>
-          <p className="mt-1 text-xs text-slate-400">على حساب {selectedAccount.username}</p>
+          <p className="mt-1 text-xs text-zinc-400">على حساب {selectedAccount.username}</p>
         </div>
 
-        <div className="rounded-xl bg-[#121722] border border-white/8 p-5">
-          <p className="text-xs text-slate-400">قيد الإنجاز الآن</p>
-          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-[#818CF8]">
+        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
+          <p className="text-xs text-zinc-400">قيد الإنجاز الآن</p>
+          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
             {counts.running}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-zinc-400">
             {safeQuestMode ? 'طابور آمن متسلسل' : 'تشغيل مباشر'}
           </p>
         </div>
 
-        <div className="rounded-xl bg-[#121722] border border-white/8 p-5">
-          <p className="text-xs text-slate-400">مهام منجزة</p>
+        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
+          <p className="text-xs text-zinc-400">مهام منجزة</p>
           <p className="mt-2 font-mono-tabular text-2xl font-semibold text-emerald-400">
             {counts.completed}
           </p>
-          <p className="mt-1 text-xs text-slate-400">مكتملة على حسابك</p>
+          <p className="mt-1 text-xs text-zinc-400">مكتملة على حسابك</p>
         </div>
 
-        <div className="rounded-xl bg-[#121722] border border-white/8 p-5 flex flex-col justify-between">
+        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col justify-between">
           <div>
-            <p className="text-xs text-slate-400">الحالات المخصصة النشطة</p>
+            <p className="text-xs text-zinc-400">الحالات المخصصة النشطة</p>
             <p className="mt-2 text-sm font-semibold text-white truncate">
               {activePresenceList.length > 0
                 ? presence.scheduleMode === 'simultaneous'
@@ -381,7 +381,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           <button
             type="button"
             onClick={onGoPresence}
-            className="mt-1 text-right text-xs text-[#818CF8] hover:underline truncate"
+            className="mt-1 text-right text-xs text-white hover:underline truncate"
           >
             {activePresenceList.length > 0
               ? activePresenceList.map((a) => a.name).join(' · ')
@@ -391,13 +391,13 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
       </section>
 
       {/* 1-Click Auto-Activate Any New Quest (Play Quests Excluded & Hidden) */}
-      <section className="rounded-xl bg-[#121722] border border-[#5865F2]/30 px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/30 px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3">
           <span
             className={`flex h-10 w-10 items-center justify-center rounded-lg border shrink-0 ${
               autoSolveNewQuests
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-[#5865F2]/15 border-[#5865F2]/35 text-[#818CF8]'
+                : 'bg-white/15 border-white/35 text-white'
             }`}
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -406,7 +406,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             <p className="text-xs sm:text-sm font-bold text-white">
               زر التفعيل التلقائي الفوري لأي كويست ينزل
             </p>
-            <p className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
+            <p className="text-[11px] text-zinc-400 mt-0.5 flex flex-wrap items-center gap-2">
               {autoSolveNewQuests ? (
                 <>
                   <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
@@ -417,7 +417,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       : 'يفحص كل 30 ثانية ويحل فوراً'}
                   </span>
                   {lastAutoQuestScanAt && (
-                    <span className="text-slate-500">
+                    <span className="text-zinc-500">
                       · آخر فحص: {new Date(lastAutoQuestScanAt).toLocaleTimeString('ar-EG')}
                     </span>
                   )}
@@ -425,7 +425,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               ) : (
                 <span>اضغط الزر لتفعيل أي كويست مشاهدة أو بث ينزل على حسابك تلقائياً دون تدخل.</span>
               )}
-              <span className="text-slate-500">· كويستات اللعب داخل ديسكورد مستبعدة ومخفية نهائياً.</span>
+              <span className="text-zinc-500">· كويستات اللعب داخل ديسكورد مستبعدة ومخفية نهائياً.</span>
             </p>
           </div>
         </div>
@@ -446,7 +446,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
               autoSolveNewQuests
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                : 'bg-[#5865F2] hover:bg-[#4752C4] text-white'
+                : 'bg-white hover:bg-zinc-200 text-black'
             } disabled:opacity-50`}
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -469,7 +469,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   setTogglingAuto(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#0B0E14] px-3 py-2.5 text-xs font-medium text-slate-300 hover:bg-white/5 hover:text-white whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-black px-3 py-2.5 text-xs font-medium text-zinc-300 hover:bg-white/5 hover:text-white whitespace-nowrap shrink-0"
             >
               <Pause className="h-3.5 w-3.5" aria-hidden="true" />
               إيقاف
@@ -479,12 +479,12 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
       </section>
 
       {/* Filter & Safe Anti-Ban Toolbar */}
-      <section className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-white/8 pb-5">
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-white/12 pb-5">
         <div className="flex flex-wrap items-center gap-3">
           <div
             role="tablist"
             aria-label="تصفية مهام الحساب"
-            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#121722] border border-white/8"
+            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0A0A0A] border border-white/12"
           >
             {filterButtons.map((tab) => {
               const active = filter === tab.id;
@@ -495,10 +495,10 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2] ${
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                     active
-                      ? 'bg-[#5865F2] text-white'
-                      : 'text-slate-300 hover:text-white hover:bg-white/5'
+                      ? 'bg-white text-black'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/5'
                   }`}
                 >
                   {tab.label} ({tab.count})
@@ -509,7 +509,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
           <div className="relative">
             <Search
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+              className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-4 w-4 text-zinc-400"
               aria-hidden="true"
             />
             <label htmlFor="quest-search" className="sr-only">
@@ -521,14 +521,14 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="ابحث في مهامك..."
-              className="w-52 rounded-lg bg-[#121722] border border-white/8 py-2 pr-9 pl-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+              className="w-52 rounded-lg bg-[#0A0A0A] border border-white/12 py-2 pr-9 pl-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-white focus:outline-none"
             />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {(selectedAccount.expiredHiddenCount ?? 0) > 0 && (
-            <span className="text-xs text-slate-400 whitespace-nowrap">
+            <span className="text-xs text-zinc-400 whitespace-nowrap">
               تم إخفاء {selectedAccount.expiredHiddenCount} مهمة منتهية
             </span>
           )}
@@ -547,7 +547,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             type="button"
             disabled={refreshing}
             onClick={() => void handleRefresh()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#121722] px-4 py-2 text-xs font-medium text-slate-200 hover:bg-white/5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0A0A0A] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
@@ -595,13 +595,13 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
       {/* Real Quests Grid */}
       {filteredQuests.length === 0 ? (
-        <div className="rounded-xl bg-[#121722] border border-white/8 p-8 text-center space-y-2">
-          <p className="text-sm font-medium text-slate-200">
+        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-8 text-center space-y-2">
+          <p className="text-sm font-medium text-zinc-200">
             {quests.length === 0
               ? 'لا توجد مهام (Quests) ظاهرة على هذا الحساب حالياً.'
               : 'لا توجد مهام مطابقة للتصفية الحالية.'}
           </p>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-zinc-400">
             {quests.length === 0
               ? 'اضغط «تحديث المهام من ديسكورد» للتأكد من مزامنة جميع المهام الحقيقية لحسابك.'
               : 'جرّب اختيار تبويب آخر لعرض باقي المهام.'}
@@ -622,10 +622,10 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               <article
                 key={quest.id}
                 data-testid={`quest-card-${quest.id}`}
-                className="rounded-xl bg-[#121722] border border-white/8 overflow-hidden flex flex-col justify-between transition-colors hover:border-white/15"
+                className="rounded-xl bg-[#0A0A0A] border border-white/12 overflow-hidden flex flex-col justify-between transition-colors hover:border-white/15"
               >
                 <div>
-                  <div className="relative h-44 w-full bg-[#1A202E] overflow-hidden">
+                  <div className="relative h-44 w-full bg-[#141414] overflow-hidden">
                     <img
                       src={quest.coverImage}
                       alt={quest.gameTitle}
@@ -647,7 +647,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       className="h-full w-full object-cover"
                     />
                     <div
-                      className="absolute inset-0 bg-gradient-to-t from-[#121722] via-[#121722]/45 to-transparent"
+                      className="absolute inset-0 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/45 to-transparent"
                       aria-hidden="true"
                     />
                     <div className="absolute bottom-3 right-4 left-4 flex items-end justify-between gap-3">
@@ -660,11 +660,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                             onError={(e) => {
                               e.currentTarget.style.display = 'none';
                             }}
-                            className="h-10 w-10 rounded-lg object-cover border border-white/20 bg-[#0B0E14] shrink-0"
+                            className="h-10 w-10 rounded-lg object-cover border border-white/20 bg-black shrink-0"
                           />
                         )}
                         <div className="min-w-0">
-                          <p className="text-xs text-slate-300 truncate">{quest.gameTitle}</p>
+                          <p className="text-xs text-zinc-300 truncate">{quest.gameTitle}</p>
                           <h3 className="font-display text-base font-bold text-white truncate">
                             {quest.title}
                           </h3>
@@ -675,7 +675,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                           isCompleted
                             ? 'text-emerald-400'
                             : isRunning
-                              ? 'text-[#818CF8]'
+                              ? 'text-white'
                               : 'text-amber-300'
                         }`}
                       >
@@ -689,7 +689,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   </div>
 
                   <div className="p-5 space-y-4">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
                       <span>{getQuestTypeLabel(quest.type)}</span>
                       <span aria-hidden="true">·</span>
                       <span>المكافأة: {quest.rewardName}</span>
@@ -703,11 +703,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
                     <div className="space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-300 font-mono-tabular">
+                        <span className="text-zinc-300 font-mono-tabular">
                           {formatDuration(quest.progressSeconds)} /{' '}
                           {formatDuration(quest.targetSeconds)}
                         </span>
-                        <span className="text-slate-400 font-mono-tabular">
+                        <span className="text-zinc-400 font-mono-tabular">
                           {isCompleted
                             ? '100%'
                             : `${percent}% · متبقي ${formatDuration(remaining)}`}
@@ -726,8 +726,8 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                             isCompleted
                               ? 'bg-emerald-500'
                               : isRunning
-                                ? 'bg-[#5865F2]'
-                                : 'bg-slate-500'
+                                ? 'bg-white'
+                                : 'bg-zinc-500'
                           }`}
                           style={{ width: `${percent}%` }}
                         />
@@ -736,8 +736,8 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="px-5 py-3.5 border-t border-white/8 flex items-center justify-between gap-3">
-                  <span className="text-xs text-slate-400 truncate">
+                <div className="px-5 py-3.5 border-t border-white/12 flex items-center justify-between gap-3">
+                  <span className="text-xs text-zinc-400 truncate">
                     {isCompleted
                       ? 'تم استيفاء المطلوب على حسابك'
                       : isRunning
@@ -756,10 +756,10 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleQuest(quest.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2] ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                         isRunning
                           ? 'bg-white/10 text-white hover:bg-white/15'
-                          : 'bg-[#5865F2] text-white hover:bg-[#4752C4]'
+                          : 'bg-white text-black hover:bg-zinc-200'
                       }`}
                     >
                       {isRunning ? (

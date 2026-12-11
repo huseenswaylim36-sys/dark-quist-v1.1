@@ -174,7 +174,7 @@ function getStatusColorClass(status: DiscordOnlineStatus): string {
     case 'dnd':
       return 'bg-red-500';
     case 'invisible':
-      return 'bg-slate-500';
+      return 'bg-zinc-500';
   }
 }
 
@@ -641,8 +641,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const previewAvatar =
     selectedAccount?.profile?.avatarUrl ||
     selectedAccount?.avatarUrl ||
-    '/src/assets/images/bot_watcher_avatar_1796928688833.jpg';
-  const previewAccent = selectedAccount?.profile?.accentColor || '#5865F2';
+    '/assets/aistudio/damnit_avatar_3_4048e908.gif';
+  const previewAccent = selectedAccount?.profile?.accentColor || '#18181B';
 
   const hasAnyActiveOrStarted =
     presence.active ||
@@ -652,14 +652,14 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Bar: Selectable Activity Options + Simultaneous/Scheduled + Global Emergency Stop */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 p-5 space-y-5">
+      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Timer className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <Timer className="h-4 w-4 text-white" aria-hidden="true" />
               خيارات الحالات والمؤقت التصاعدي المباشر
             </h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-zinc-400">
               اضغط على النشاط الذي تريده لتعديله وتفعيله (عد تصاعدي مفتوح من 00:00 أو محدد بدقائق) — كل الحالات المفعّلة تتفاعل معاً وتستطيع فصل أي مؤقت بضغطة زر.
             </p>
           </div>
@@ -669,7 +669,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               type="button"
               disabled={checkingImages}
               onClick={() => void handleCheckSlotOrAllImages()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
               {checkingImages ? 'جاري الفحص...' : 'فحص صور الحالات'}
@@ -728,20 +728,20 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 onClick={() => setSelectedTab(meta.type)}
                 className={`rounded-xl border p-3 text-right transition-all flex flex-col justify-between gap-2 ${
                   isSelected
-                    ? 'bg-[#5865F2]/20 border-[#5865F2] text-white shadow-sm'
+                    ? 'bg-white/20 border-white text-white shadow-sm'
                     : isEnabled
-                      ? 'bg-emerald-500/8 border-emerald-500/35 text-slate-100 hover:border-emerald-400/60'
-                      : 'bg-[#0B0E14] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
+                      ? 'bg-emerald-500/8 border-emerald-500/35 text-zinc-100 hover:border-emerald-400/60'
+                      : 'bg-black border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 w-full">
                   <span
                     className={`flex h-8 w-8 items-center justify-center rounded-lg border shrink-0 ${
                       isSelected
-                        ? 'bg-[#5865F2] border-[#818CF8] text-white'
+                        ? 'bg-white border-white text-black'
                         : isEnabled
                           ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                          : 'bg-[#121722] border-white/10 text-slate-400'
+                          : 'bg-[#0A0A0A] border-white/10 text-zinc-400'
                     }`}
                   >
                     {getTypeIcon(meta.type)}
@@ -751,8 +751,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       isLive
                         ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                         : isEnabled
-                          ? 'bg-[#5865F2]/25 text-[#A5B4FC]'
-                          : 'bg-white/5 text-slate-400'
+                          ? 'bg-white/25 text-zinc-200'
+                          : 'bg-white/5 text-zinc-400'
                     }`}
                   >
                     {isLive ? 'تعمل الآن' : isEnabled ? 'مفعّلة' : 'اختر'}
@@ -761,7 +761,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
 
                 <div className="min-w-0 w-full">
                   <p className="text-xs font-bold truncate">{meta.shortAr}</p>
-                  <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                  <p className="text-[11px] text-zinc-400 truncate mt-0.5">
                     {slot.name.trim()
                       ? isEnabled
                         ? `${slot.name} · ${formatDuration(elapsedSecs)}`
@@ -777,13 +777,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
         {/* Global Interaction Mode, Status & Apply All */}
         <form
           onSubmit={handleSubmitAll}
-          className="pt-3 border-t border-white/8 flex flex-wrap items-center justify-between gap-4"
+          className="pt-3 border-t border-white/12 flex flex-wrap items-center justify-between gap-4"
         >
           <div className="flex flex-wrap items-center gap-3">
             <div
               role="tablist"
               aria-label="نمط تفاعل الحالات"
-              className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/10"
+              className="inline-flex items-center gap-1 p-1 rounded-lg bg-black border border-white/10"
             >
               <button
                 type="button"
@@ -795,8 +795,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                   scheduleMode === 'simultaneous'
-                    ? 'bg-[#5865F2] text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white text-black'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -812,8 +812,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                   scheduleMode === 'scheduled'
-                    ? 'bg-[#5865F2] text-white'
-                    : 'text-slate-300 hover:text-white'
+                    ? 'bg-white text-black'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -824,7 +824,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div className="flex items-center gap-2">
               <label
                 htmlFor="presence-online-status"
-                className="text-xs font-medium text-slate-300 whitespace-nowrap"
+                className="text-xs font-medium text-zinc-300 whitespace-nowrap"
               >
                 الحالة:
               </label>
@@ -835,7 +835,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   localDirtyRef.current = true;
                   setOnlineStatus(e.target.value as DiscordOnlineStatus);
                 }}
-                className="rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                className="rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
               >
                 <option value="online">متصل (Online)</option>
                 <option value="idle">بالخارج (Idle)</option>
@@ -848,7 +848,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               <div className="flex items-center gap-2">
                 <label
                   htmlFor="presence-timezone"
-                  className="text-xs font-medium text-slate-300 whitespace-nowrap"
+                  className="text-xs font-medium text-zinc-300 whitespace-nowrap"
                 >
                   التوقيت:
                 </label>
@@ -865,7 +865,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       setTimezone(e.target.value);
                     }
                   }}
-                  className="rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                  className="rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
                 >
                   {TIMEZONE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -879,7 +879,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               </div>
             )}
 
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer whitespace-nowrap">
+            <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={applyToAllAccounts}
@@ -887,7 +887,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   localDirtyRef.current = true;
                   setApplyToAllAccounts(e.target.checked);
                 }}
-                className="h-4 w-4 accent-[#5865F2] rounded"
+                className="h-4 w-4 accent-white rounded"
               />
               <span>كل الحسابات ({accounts.length})</span>
             </label>
@@ -896,7 +896,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
           <button
             type="submit"
             disabled={saving || accounts.length === 0}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#5865F2] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-45 whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-45 whitespace-nowrap shrink-0"
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
             {saving
@@ -924,19 +924,19 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
         {/* Selected Activity Editor ONLY (clean & focused) */}
         <section
           data-testid={`activity-section-${selectedMeta.type}`}
-          className="xl:col-span-8 rounded-xl bg-[#121722] border border-[#5865F2]/40 p-5 space-y-5"
+          className="xl:col-span-8 rounded-xl bg-[#0A0A0A] border border-white/40 p-5 space-y-5"
         >
           {/* Panel Header with Toggle + Immediate Start/Cancel */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/8">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/12">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#5865F2]/20 border border-[#5865F2]/40 text-[#818CF8] shrink-0">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/20 border border-white/40 text-white shrink-0">
                 {getTypeIcon(selectedMeta.type)}
               </span>
               <div className="min-w-0">
                 <h3 className="font-display text-sm font-bold text-white truncate">
                   {selectedMeta.titleAr}
                 </h3>
-                <p className="text-xs text-slate-400 truncate">{selectedMeta.descAr}</p>
+                <p className="text-xs text-zinc-400 truncate">{selectedMeta.descAr}</p>
               </div>
             </div>
 
@@ -966,14 +966,14 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
           </div>
 
           {/* Count-Up / Bounded Timer Configuration (Unified across all 5 modes!) */}
-          <div className="rounded-xl bg-[#0B0E14] border border-white/10 p-4 space-y-3.5">
+          <div className="rounded-xl bg-black border border-white/10 p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-white flex items-center gap-2">
-                <Timer className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+                <Timer className="h-4 w-4 text-white" aria-hidden="true" />
                 نظام الوقت والعدّ لهذه الحالة
               </span>
 
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={selectedSlot.enabled}
@@ -985,7 +985,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                         : null,
                     })
                   }
-                  className="h-4 w-4 accent-[#5865F2] rounded"
+                  className="h-4 w-4 accent-white rounded"
                 />
                 <span>تضمين ضمن الحالات المفعّلة</span>
               </label>
@@ -1028,12 +1028,12 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     }
                     className={`rounded-lg border p-2.5 text-right transition-colors ${
                       active
-                        ? 'bg-[#5865F2]/20 border-[#5865F2] text-white'
-                        : 'bg-[#121722] border-white/10 text-slate-300 hover:border-white/25'
+                        ? 'bg-white/20 border-white text-white'
+                        : 'bg-[#0A0A0A] border-white/10 text-zinc-300 hover:border-white/25'
                     }`}
                   >
                     <p className="text-xs font-semibold">{m.title}</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">{m.desc}</p>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">{m.desc}</p>
                   </button>
                 );
               })}
@@ -1045,7 +1045,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 <div className="w-40">
                   <label
                     htmlFor={`act-${selectedMeta.type}-duration`}
-                    className="block text-xs text-slate-300 mb-1"
+                    className="block text-xs text-zinc-300 mb-1"
                   >
                     {selectedSlot.timerMode === 'countup_limit'
                       ? 'العد التصاعدي من 0 إلى (دقيقة):'
@@ -1062,7 +1062,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       const val = Math.max(1, Math.min(720, Number(e.target.value) || 10));
                       updateSlot(selectedMeta.type, { durationMinutes: val });
                     }}
-                    className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-1.5 text-xs text-white focus:border-[#5865F2] focus:outline-none text-left font-mono-tabular"
+                    className="w-full rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-1.5 text-xs text-white focus:border-white focus:outline-none text-left font-mono-tabular"
                   />
                 </div>
 
@@ -1076,8 +1076,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       }
                       className={`rounded-md border px-2.5 py-1.5 text-xs font-mono-tabular transition-colors ${
                         selectedSlot.durationMinutes === mins
-                          ? 'bg-[#5865F2] border-[#5865F2] text-white'
-                          : 'bg-[#121722] border-white/10 text-slate-300 hover:text-white'
+                          ? 'bg-white border-white text-black'
+                          : 'bg-[#0A0A0A] border-white/10 text-zinc-300 hover:text-white'
                       }`}
                     >
                       {mins} د
@@ -1085,14 +1085,14 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   ))}
                 </div>
 
-                <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={selectedSlot.autoStopOnTimerEnd !== false}
                     onChange={(e) =>
                       updateSlot(selectedMeta.type, { autoStopOnTimerEnd: e.target.checked })
                     }
-                    className="h-3.5 w-3.5 accent-[#5865F2] rounded"
+                    className="h-3.5 w-3.5 accent-white rounded"
                   />
                   <span>إيقاف تلقائي عند الوصول للدقيقة المحددة</span>
                 </label>
@@ -1100,12 +1100,12 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             )}
 
             {/* Optional Watching Episode + Optional Scheduled Clock Window */}
-            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-white/8">
+            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-white/12">
               {selectedMeta.type === 3 && (
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor="act-3-episode"
-                    className="text-xs text-slate-300 whitespace-nowrap"
+                    className="text-xs text-zinc-300 whitespace-nowrap"
                   >
                     رقم الحلقة:
                   </label>
@@ -1115,19 +1115,19 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     value={selectedSlot.episodeNumber}
                     onChange={(e) => updateSlot(3, { episodeNumber: e.target.value })}
                     placeholder="مثال: الحلقة 12"
-                    className="w-36 rounded-lg bg-[#121722] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                    className="w-36 rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                   />
                 </div>
               )}
 
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={selectedSlot.scheduleEnabled}
                   onChange={(e) =>
                     updateSlot(selectedMeta.type, { scheduleEnabled: e.target.checked })
                   }
-                  className="h-3.5 w-3.5 accent-[#5865F2] rounded"
+                  className="h-3.5 w-3.5 accent-white rounded"
                 />
                 <span>تقييد بساعات محددة من اليوم (من – إلى)</span>
               </label>
@@ -1142,9 +1142,9 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     onChange={(e) =>
                       updateSlot(selectedMeta.type, { startTime: e.target.value })
                     }
-                    className="rounded-lg bg-[#121722] border border-white/10 px-2.5 py-1 text-xs text-white font-mono-tabular"
+                    className="rounded-lg bg-[#0A0A0A] border border-white/10 px-2.5 py-1 text-xs text-white font-mono-tabular"
                   />
-                  <span className="text-xs text-slate-400">إلى</span>
+                  <span className="text-xs text-zinc-400">إلى</span>
                   <input
                     aria-label="إلى الساعة"
                     type="time"
@@ -1153,7 +1153,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     onChange={(e) =>
                       updateSlot(selectedMeta.type, { endTime: e.target.value })
                     }
-                    className="rounded-lg bg-[#121722] border border-white/10 px-2.5 py-1 text-xs text-white font-mono-tabular"
+                    className="rounded-lg bg-[#0A0A0A] border border-white/10 px-2.5 py-1 text-xs text-white font-mono-tabular"
                   />
                 </div>
               )}
@@ -1166,26 +1166,26 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               <div>
                 <label
                   htmlFor="play-game-search"
-                  className="block text-xs text-slate-300 mb-1.5"
+                  className="block text-xs text-zinc-300 mb-1.5"
                 >
                   بحث في ألعاب ديسكورد الرسمية
                 </label>
                 <div className="relative">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <Search className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                   <input
                     id="play-game-search"
                     type="search"
                     value={gameQuery}
                     onChange={(e) => setGameQuery(e.target.value)}
                     placeholder="اكتب اسم لعبة..."
-                    className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                    className="w-full rounded-lg bg-black border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                   />
                 </div>
               </div>
               <div>
                 <label
                   htmlFor="play-game-select"
-                  className="block text-xs text-slate-300 mb-1.5"
+                  className="block text-xs text-zinc-300 mb-1.5"
                 >
                   اختيار سريع ({gameResults.length})
                 </label>
@@ -1205,7 +1205,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       });
                     }
                   }}
-                  className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
                 >
                   <option value="">اختر لعبة...</option>
                   {gameResults.map((g) => (
@@ -1222,7 +1222,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
-                  <Music className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <Music className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                   <input
                     aria-label="بحث عن أغنية من الإنترنت"
                     type="search"
@@ -1235,7 +1235,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       }
                     }}
                     placeholder="ابحث عن أي أغنية أو فنان من الإنترنت (فيروز، Weeknd، عمرو دياب)..."
-                    className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                    className="w-full rounded-lg bg-black border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                   />
                 </div>
                 <button
@@ -1267,19 +1267,19 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           startedAt: selectedSlot.startedAt || new Date().toISOString(),
                         })
                       }
-                      className="flex items-center gap-3 rounded-lg bg-[#0B0E14] border border-white/8 p-2 text-right hover:border-[#5865F2]/60 transition-colors"
+                      className="flex items-center gap-3 rounded-lg bg-black border border-white/12 p-2 text-right hover:border-white/60 transition-colors"
                     >
                       <img
                         src={track.coverUrl}
                         alt={track.title}
                         referrerPolicy="no-referrer"
-                        className="h-11 w-11 rounded object-cover shrink-0 bg-[#1A202E]"
+                        className="h-11 w-11 rounded object-cover shrink-0 bg-[#141414]"
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-white truncate">
                           {track.title}
                         </p>
-                        <p className="text-xs text-slate-400 truncate">
+                        <p className="text-xs text-zinc-400 truncate">
                           {track.artist}
                         </p>
                       </div>
@@ -1294,7 +1294,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
-                  <Tv className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <Tv className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                   <input
                     aria-label="بحث عن فيلم أو مسلسل أو أنمي"
                     type="search"
@@ -1307,7 +1307,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       }
                     }}
                     placeholder="ابحث عن مسلسل أو فيلم أو أنمي لإضافة صورته..."
-                    className="w-full rounded-lg bg-[#0B0E14] border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                    className="w-full rounded-lg bg-black border border-white/10 py-2 pr-9 pl-3 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                   />
                 </div>
                 <button
@@ -1338,25 +1338,25 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           startedAt: selectedSlot.startedAt || new Date().toISOString(),
                         })
                       }
-                      className="flex items-center gap-3 rounded-lg bg-[#0B0E14] border border-white/8 p-2 text-right hover:border-[#5865F2]/60 transition-colors"
+                      className="flex items-center gap-3 rounded-lg bg-black border border-white/12 p-2 text-right hover:border-white/60 transition-colors"
                     >
                       {show.imageUrl ? (
                         <img
                           src={show.imageUrl}
                           alt={show.title}
                           referrerPolicy="no-referrer"
-                          className="h-11 w-9 rounded object-cover shrink-0 bg-[#1A202E]"
+                          className="h-11 w-9 rounded object-cover shrink-0 bg-[#141414]"
                         />
                       ) : (
-                        <div className="h-11 w-9 rounded bg-[#1A202E] flex items-center justify-center shrink-0">
-                          <Tv className="h-4 w-4 text-slate-400" />
+                        <div className="h-11 w-9 rounded bg-[#141414] flex items-center justify-center shrink-0">
+                          <Tv className="h-4 w-4 text-zinc-400" />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-white truncate">
                           {show.title}
                         </p>
-                        <p className="text-xs text-slate-400 truncate">
+                        <p className="text-xs text-zinc-400 truncate">
                           {show.subtitle}
                         </p>
                       </div>
@@ -1372,7 +1372,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div>
               <label
                 htmlFor={`act-${selectedMeta.type}-name`}
-                className="block text-xs font-medium text-slate-300 mb-1.5"
+                className="block text-xs font-medium text-zinc-300 mb-1.5"
               >
                 {selectedMeta.nameLabelAr}
               </label>
@@ -1387,13 +1387,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   })
                 }
                 placeholder={selectedMeta.namePlaceholder}
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor={`act-${selectedMeta.type}-details`}
-                className="block text-xs font-medium text-slate-300 mb-1.5"
+                className="block text-xs font-medium text-zinc-300 mb-1.5"
               >
                 {selectedMeta.detailsLabelAr}
               </label>
@@ -1403,13 +1403,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 value={selectedSlot.details}
                 onChange={(e) => updateSlot(selectedMeta.type, { details: e.target.value })}
                 placeholder={selectedMeta.detailsPlaceholder}
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
               />
             </div>
             <div>
               <label
                 htmlFor={`act-${selectedMeta.type}-state`}
-                className="block text-xs font-medium text-slate-300 mb-1.5"
+                className="block text-xs font-medium text-zinc-300 mb-1.5"
               >
                 {selectedMeta.stateLabelAr}
               </label>
@@ -1419,7 +1419,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 value={selectedSlot.stateText}
                 onChange={(e) => updateSlot(selectedMeta.type, { stateText: e.target.value })}
                 placeholder={selectedMeta.statePlaceholder}
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
               />
             </div>
           </div>
@@ -1428,7 +1428,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div>
               <label
                 htmlFor="act-1-stream-url"
-                className="block text-xs font-medium text-slate-300 mb-1.5"
+                className="block text-xs font-medium text-zinc-300 mb-1.5"
               >
                 رابط البث (Twitch أو YouTube لتظهر الدائرة البنفسجية)
               </label>
@@ -1439,15 +1439,15 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 value={selectedSlot.streamUrl}
                 onChange={(e) => updateSlot(1, { streamUrl: e.target.value })}
                 placeholder="https://twitch.tv/discord"
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none text-left"
               />
             </div>
           )}
 
           {/* Custom Image & Verification */}
-          <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-3.5 space-y-3">
+          <div className="rounded-lg bg-black border border-white/12 p-3.5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="h-14 w-14 rounded-lg bg-[#1A202E] border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
+              <div className="h-14 w-14 rounded-lg bg-[#141414] border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
                 {safeSelectedImg && !selectedImgBroken ? (
                   <img
                     src={safeSelectedImg}
@@ -1462,14 +1462,14 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <ImageIcon className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                  <ImageIcon className="h-5 w-5 text-zinc-500" aria-hidden="true" />
                 )}
               </div>
 
               <div className="flex-1 min-w-0">
                 <label
                   htmlFor={`act-${selectedMeta.type}-image`}
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
                   صورة النشاط (رابط مباشر https:// أو ارفع صورة من جهازك)
                 </label>
@@ -1480,13 +1480,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   value={selectedSlot.imageUrl}
                   onChange={(e) => updateSlot(selectedMeta.type, { imageUrl: e.target.value })}
                   placeholder="https://..."
-                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                  className="w-full rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none text-left"
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-5">
                 <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap">
-                  <Upload className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  <Upload className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   <span>
                     {uploadingType === selectedMeta.type ? 'جاري الرفع...' : 'رفع صورة'}
                   </span>
@@ -1507,7 +1507,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   type="button"
                   disabled={checkingImages || !selectedSlot.imageUrl.trim()}
                   onClick={() => void handleCheckSlotOrAllImages(selectedMeta.type)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#5865F2]/35 bg-[#5865F2]/15 hover:bg-[#5865F2]/25 px-3 py-2 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/35 bg-white/15 hover:bg-white/25 px-3 py-2 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap"
                 >
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                   فحص الصورة
@@ -1538,10 +1538,10 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
 
             {/* Quick Image Search Gallery for Non-Music Activities */}
             {selectedMeta.type !== 2 && (
-              <div className="pt-2.5 border-t border-white/8 space-y-2.5">
+              <div className="pt-2.5 border-t border-white/12 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                     بحث سريع عن صورة جاهزة لهذه الحالة (بدون أغاني):
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1559,8 +1559,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                         onClick={() => void handleArtSearch(cat.id)}
                         className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                           artCategory === cat.id && artResults.length > 0
-                            ? 'bg-[#5865F2] text-white'
-                            : 'bg-[#121722] border border-white/10 text-slate-300 hover:text-white'
+                            ? 'bg-white text-black'
+                            : 'bg-[#0A0A0A] border border-white/10 text-zinc-300 hover:text-white'
                         }`}
                       >
                         {cat.label}
@@ -1582,7 +1582,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       }
                     }}
                     placeholder="اكتب اسم لعبة، أنمي، ستريم أو ستايل للبحث عن صورتها..."
-                    className="flex-1 rounded-lg bg-[#121722] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                    className="flex-1 rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1608,9 +1608,9 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           })
                         }
                         title={item.title}
-                        className={`group relative rounded-lg overflow-hidden border transition-all h-16 bg-[#121722] ${
+                        className={`group relative rounded-lg overflow-hidden border transition-all h-16 bg-[#0A0A0A] ${
                           selectedSlot.imageUrl === item.avatarUrl
-                            ? 'border-[#5865F2] ring-2 ring-[#5865F2]/50'
+                            ? 'border-white ring-2 ring-white/40'
                             : 'border-white/10 hover:border-white/30'
                         }`}
                       >
@@ -1629,19 +1629,19 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
           </div>
 
           {/* Clickable Discord Buttons (All Activity Types) */}
-          <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-3.5 space-y-3">
+          <div className="rounded-lg bg-black border border-white/12 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                <Link2 className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                <Link2 className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                 أزرار الروابط القابلة للضغط (متاحة في جميع الحالات)
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-zinc-400">
                 ضع أي رابط وسيظهر كزر قابل للضغط حتى لو تركت نص الزر فارغاً
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-slate-400 ml-1">تسمية سريعة للزر الأول:</span>
+              <span className="text-[11px] text-zinc-400 ml-1">تسمية سريعة للزر الأول:</span>
               {['انضم الآن', 'شاهد البث', 'شاهد الآن', 'رابط البطولة', 'حسابي / سيرفري'].map((lbl) => (
                 <button
                   key={lbl}
@@ -1649,8 +1649,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   onClick={() => updateSlot(selectedMeta.type, { button1Label: lbl })}
                   className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
                     selectedSlot.button1Label === lbl
-                      ? 'bg-[#5865F2] text-white'
-                      : 'bg-[#121722] border border-white/10 text-slate-300 hover:text-white'
+                      ? 'bg-white text-black'
+                      : 'bg-[#0A0A0A] border border-white/10 text-zinc-300 hover:text-white'
                   }`}
                 >
                   {lbl}
@@ -1662,7 +1662,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               <div>
                 <label
                   htmlFor={`act-${selectedMeta.type}-b1-label`}
-                  className="block text-xs text-slate-400 mb-1"
+                  className="block text-xs text-zinc-400 mb-1"
                 >
                   نص الزر الأول
                 </label>
@@ -1672,13 +1672,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   value={selectedSlot.button1Label}
                   onChange={(e) => updateSlot(selectedMeta.type, { button1Label: e.target.value })}
                   placeholder={getDefaultActivityButtonLabel(selectedMeta.type, 1)}
-                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                 />
               </div>
               <div>
                 <label
                   htmlFor={`act-${selectedMeta.type}-b1-url`}
-                  className="block text-xs text-slate-400 mb-1"
+                  className="block text-xs text-zinc-400 mb-1"
                 >
                   رابط الزر الأول (URL)
                 </label>
@@ -1689,13 +1689,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   value={selectedSlot.button1Url}
                   onChange={(e) => updateSlot(selectedMeta.type, { button1Url: e.target.value })}
                   placeholder="https://..."
-                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                  className="w-full rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none text-left"
                 />
               </div>
               <div>
                 <label
                   htmlFor={`act-${selectedMeta.type}-b2-label`}
-                  className="block text-xs text-slate-400 mb-1"
+                  className="block text-xs text-zinc-400 mb-1"
                 >
                   نص الزر الثاني (اختياري)
                 </label>
@@ -1705,13 +1705,13 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   value={selectedSlot.button2Label}
                   onChange={(e) => updateSlot(selectedMeta.type, { button2Label: e.target.value })}
                   placeholder={getDefaultActivityButtonLabel(selectedMeta.type, 2)}
-                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  className="w-full rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
                 />
               </div>
               <div>
                 <label
                   htmlFor={`act-${selectedMeta.type}-b2-url`}
-                  className="block text-xs text-slate-400 mb-1"
+                  className="block text-xs text-zinc-400 mb-1"
                 >
                   رابط الزر الثاني (URL)
                 </label>
@@ -1722,7 +1722,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   value={selectedSlot.button2Url}
                   onChange={(e) => updateSlot(selectedMeta.type, { button2Url: e.target.value })}
                   placeholder="https://..."
-                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                  className="w-full rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none text-left"
                 />
               </div>
             </div>
@@ -1730,7 +1730,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
         </section>
 
         {/* Sticky Live Discord Profile Card Preview */}
-        <aside className="xl:col-span-4 xl:sticky xl:top-6 rounded-xl bg-[#111214] border border-white/10 overflow-hidden">
+        <aside className="xl:col-span-4 xl:sticky xl:top-6 rounded-xl bg-[#0A0A0A] border border-white/15 overflow-hidden">
           <div
             className="h-24 w-full relative overflow-hidden"
             style={{ backgroundColor: previewAccent }}
@@ -1752,17 +1752,17 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   src={previewAvatar}
                   alt={previewName}
                   referrerPolicy="no-referrer"
-                  className="h-20 w-20 rounded-full object-cover border-4 border-[#111214] bg-[#1E1F22]"
+                  className="h-20 w-20 rounded-full object-cover border-4 border-[#0A0A0A] bg-black"
                 />
                 <span
-                  className={`absolute bottom-1 left-1 h-4 w-4 rounded-full border-2 border-[#111214] ${getStatusColorClass(
+                  className={`absolute bottom-1 left-1 h-4 w-4 rounded-full border-2 border-[#0A0A0A] ${getStatusColorClass(
                     onlineStatus
                   )}`}
                   title={getStatusLabelAr(onlineStatus)}
                 />
               </div>
 
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-zinc-400">
                 البطاقة الحية ({currentLocalTime})
               </span>
             </div>
@@ -1771,16 +1771,16 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               <h3 className="font-display text-base font-bold text-white truncate">
                 {previewName}
               </h3>
-              <p className="text-xs text-slate-400 truncate" dir="ltr">
+              <p className="text-xs text-zinc-400 truncate" dir="ltr">
                 @{previewUsername} · {getStatusLabelAr(onlineStatus)}
               </p>
             </div>
 
-            <div className="mt-5 space-y-3 border-t border-white/8 pt-4">
+            <div className="mt-5 space-y-3 border-t border-white/12 pt-4">
               {previewActivities.length === 0 ? (
-                <div className="rounded-lg bg-[#1A1C21] border border-white/6 p-4 text-center space-y-1.5 text-xs text-slate-400">
+                <div className="rounded-lg bg-black border border-white/10 p-4 text-center space-y-1.5 text-xs text-zinc-400">
                   <p>لا توجد حالات مفعّلة حالياً.</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-zinc-500">
                     اختر أي نشاط بالأعلى واضغط «تفعيل والبدء من 00:00».
                   </p>
                 </div>
@@ -1817,9 +1817,9 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   return (
                     <div
                       key={act.activityType}
-                      className="rounded-lg bg-[#1A1C21] border border-white/8 p-3.5 space-y-2.5"
+                      className="rounded-lg bg-black border border-white/12 p-3.5 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                      <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
                         <span className="font-semibold flex items-center gap-1.5">
                           {getTypeIcon(act.activityType)}
                           {meta.actionWordAr}
@@ -1850,10 +1850,10 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                                 [safeImg]: true,
                               }))
                             }
-                            className="h-14 w-14 rounded-lg object-cover border border-white/10 shrink-0 bg-[#0B0E14]"
+                            className="h-14 w-14 rounded-lg object-cover border border-white/10 shrink-0 bg-black"
                           />
                         ) : (
-                          <div className="h-14 w-14 rounded-lg bg-[#0B0E14] border border-white/8 flex items-center justify-center text-slate-500 shrink-0">
+                          <div className="h-14 w-14 rounded-lg bg-black border border-white/12 flex items-center justify-center text-zinc-500 shrink-0">
                             <ImageIcon className="h-5 w-5" aria-hidden="true" />
                           </div>
                         )}
@@ -1863,10 +1863,10 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                             {act.name}
                           </p>
                           {mergedDetails && (
-                            <p className="text-xs text-slate-300 truncate">{mergedDetails}</p>
+                            <p className="text-xs text-zinc-300 truncate">{mergedDetails}</p>
                           )}
                           {act.stateText && (
-                            <p className="text-xs text-slate-400 truncate">{act.stateText}</p>
+                            <p className="text-xs text-zinc-400 truncate">{act.stateText}</p>
                           )}
 
                           {/* Live Count-Up Clock Display */}
@@ -1890,7 +1890,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                             />
                           </div>
                           <div
-                            className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-400"
+                            className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-400"
                             dir="ltr"
                           >
                             <span>

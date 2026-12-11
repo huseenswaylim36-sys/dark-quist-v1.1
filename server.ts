@@ -4,8 +4,22 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import dotenv from 'dotenv';
+import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import WebSocket from 'ws';
+import {
+  OAUTH_SESSION_COOKIE_NAME,
+  OAUTH_STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteOAuthSession,
+  getOAuthSession,
+  getRedirectUri,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveOAuthSession,
+  type DiscordOAuthUser,
+} from './server/oauthHelpers.ts';
 import {
   DEFAULT_APP_ID_BY_ACTIVITY_TYPE,
   FALLBACK_DISCORD_RPC_APP_IDS,
@@ -1928,6 +1942,227 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
+  app.use(cookieParser());
+
+  const DISCORD_OAUTH_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
+  const DISCORD_OAUTH_TOKEN_URL = 'https://discord.com/api/oauth2/token';
+  const BASE_OAUTH_COOKIE_OPTIONS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+  const STATE_OAUTH_COOKIE_BASE = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
+  function getConfiguredCallbackUrls(): string[] {
+    const devBase = process.env['APP_URL']
+      ? getRedirectUri('/auth/callback')
+      : 'https://ais-dev-463ryg5k5btumo4lp7gkg4-721686350437.europe-west2.run.app/auth/callback';
+    const preBase =
+      'https://ais-pre-463ryg5k5btumo4lp7gkg4-721686350437.europe-west2.run.app/auth/callback';
+    return Array.from(new Set([devBase, preBase]));
+  }
+
+  app.get('/api/auth/discord/status', (req, res) => {
+    const clientId = process.env['DISCORD_CLIENT_ID'] || '';
+    const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
+    const sid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+    const oauthSession = getOAuthSession(sid);
+    res.json({
+      connected: Boolean(oauthSession),
+      configured: Boolean(clientId && clientSecret),
+      user: oauthSession?.user ?? null,
+      callbackUrls: getConfiguredCallbackUrls(),
+    });
+  });
+
+  app.get('/api/auth/discord/url', (_req, res) => {
+    const clientId = process.env['DISCORD_CLIENT_ID'] || '';
+    const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
+    if (!clientId || !clientSecret) {
+      res.json({
+        configured: false,
+        callbackUrls: getConfiguredCallbackUrls(),
+        error:
+          'DISCORD_CLIENT_ID و DISCORD_CLIENT_SECRET غير مضافين بعد في Settings > Secrets.',
+      });
+      return;
+    }
+
+    const { state, nonce } = createOAuthState();
+    res.cookie(OAUTH_STATE_COOKIE_NAME, nonce, {
+      ...STATE_OAUTH_COOKIE_BASE,
+      maxAge: 10 * 60 * 1000,
+    });
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getRedirectUri('/auth/callback'),
+      response_type: 'code',
+      scope: 'identify',
+      state,
+      prompt: 'consent',
+    });
+    res.json({
+      configured: true,
+      url: `${DISCORD_OAUTH_AUTHORIZE_URL}?${params.toString()}`,
+    });
+  });
+
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[OAUTH_STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(OAUTH_STATE_COOKIE_NAME, STATE_OAUTH_COOKIE_BASE);
+
+    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
+      return;
+    }
+
+    try {
+      const tokenResp = await fetch(DISCORD_OAUTH_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: process.env['DISCORD_CLIENT_ID'] || '',
+          client_secret: process.env['DISCORD_CLIENT_SECRET'] || '',
+          code,
+          redirect_uri: getRedirectUri('/auth/callback'),
+        }),
+      });
+
+      const tokenData = (await tokenResp.json()) as {
+        access_token?: string;
+        error?: string;
+      };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error || 'Token exchange failed');
+      }
+
+      const meResp = await fetch(`${DISCORD_API_V10}/users/@me`, {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      if (!meResp.ok) {
+        throw new Error('Failed to load Discord user profile');
+      }
+      const me = (await meResp.json()) as {
+        id: string;
+        username: string;
+        global_name?: string | null;
+        avatar?: string | null;
+      };
+
+      const avatarUrl =
+        me.avatar && /^[a-zA-Z0-9_-]+$/.test(me.avatar)
+          ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.${
+              me.avatar.startsWith('a_') ? 'gif' : 'png'
+            }?size=256`
+          : null;
+
+      const discordUser: DiscordOAuthUser = {
+        id: me.id,
+        username: me.username,
+        globalName: me.global_name ?? me.username,
+        avatarUrl,
+      };
+
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      saveOAuthSession(sessionId, tokenData.access_token, discordUser);
+      res.cookie(OAUTH_SESSION_COOKIE_NAME, sessionId, {
+        ...BASE_OAUTH_COOKIE_OPTIONS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      console.error('Discord OAuth callback error:', err);
+      res
+        .status(500)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'تعذر إتمام الربط مع ديسكورد'));
+    }
+  });
+
+  app.post('/api/auth/discord/logout', (req, res) => {
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    if (!isAllowedRequestOrigin(req.headers.origin, hostHeader)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+    deleteOAuthSession(sid);
+    res.clearCookie(OAUTH_SESSION_COOKIE_NAME, BASE_OAUTH_COOKIE_OPTIONS);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/workspace/hydrate', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const body = req.body ?? {};
+    if (typeof body.safeQuestMode === 'boolean') {
+      session.state.safeQuestMode = body.safeQuestMode;
+    }
+    if (typeof body.autoSolveNewQuests === 'boolean') {
+      session.state.autoSolveNewQuests = body.autoSolveNewQuests;
+      session.state.nextAutoQuestScanAt = body.autoSolveNewQuests
+        ? new Date(Date.now() + 30_000).toISOString()
+        : null;
+    }
+    if (typeof body.badgeHoursTotal === 'number' && Number.isFinite(body.badgeHoursTotal) && body.badgeHoursTotal >= 0) {
+      session.state.voiceSession.badgeHoursTotal = Math.max(
+        session.state.voiceSession.badgeHoursTotal,
+        body.badgeHoursTotal
+      );
+    }
+    if (body.voiceConfig && typeof body.voiceConfig === 'object') {
+      const vc = body.voiceConfig as Partial<VoiceAnchorConfig>;
+      session.state.voiceConfig = {
+        ...session.state.voiceConfig,
+        guildId: typeof vc.guildId === 'string' ? vc.guildId : session.state.voiceConfig.guildId,
+        guildName: typeof vc.guildName === 'string' ? vc.guildName : session.state.voiceConfig.guildName,
+        channelId: typeof vc.channelId === 'string' ? vc.channelId : session.state.voiceConfig.channelId,
+        channelName: typeof vc.channelName === 'string' ? vc.channelName : session.state.voiceConfig.channelName,
+        selfMute: typeof vc.selfMute === 'boolean' ? vc.selfMute : session.state.voiceConfig.selfMute,
+        selfDeaf: typeof vc.selfDeaf === 'boolean' ? vc.selfDeaf : session.state.voiceConfig.selfDeaf,
+        autoReconnect:
+          typeof vc.autoReconnect === 'boolean' ? vc.autoReconnect : session.state.voiceConfig.autoReconnect,
+        goLiveEnabled:
+          typeof vc.goLiveEnabled === 'boolean' ? vc.goLiveEnabled : session.state.voiceConfig.goLiveEnabled,
+        watcherEnabled:
+          typeof vc.watcherEnabled === 'boolean' ? vc.watcherEnabled : session.state.voiceConfig.watcherEnabled,
+      };
+    }
+    if (body.presence && typeof body.presence === 'object') {
+      const pr = body.presence as Partial<PresenceConfig>;
+      const allowedTypes: ActivityType[] = [0, 2, 3, 1, 5];
+      const incomingActs = Array.isArray(pr.activities) ? pr.activities : [];
+      session.state.presence = {
+        ...session.state.presence,
+        onlineStatus: pr.onlineStatus || session.state.presence.onlineStatus,
+        scheduleMode: pr.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
+        timezone: typeof pr.timezone === 'string' && pr.timezone.trim() ? pr.timezone : session.state.presence.timezone,
+        activities: allowedTypes.map((t) => {
+          const found = incomingActs.find((a) => a && Number(a.activityType) === t);
+          return found ? createDefaultActivityItem(t, found) : createDefaultActivityItem(t);
+        }),
+      };
+    }
+    savePersistedPreferences(session.state);
+    res.json({ state: session.state });
+  });
 
   app.post('/api/session/init', (req, res) => {
     if (!validateSameOriginOrXhr(req)) {
