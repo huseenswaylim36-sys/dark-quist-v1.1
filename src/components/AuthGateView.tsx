@@ -60,7 +60,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     setDiscordNotice(null);
     setDiscordLoading(true);
     try {
-      const res = await fetch('/api/auth/discord/url', { credentials: 'include' });
+      const res = await fetch('/api/auth/discord/url', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
       const data = (await res.json()) as {
         configured?: boolean;
         url?: string;
@@ -90,7 +93,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         popupRef.current = null;
         setDiscordLoading(false);
         try {
-          const stRes = await fetch('/api/auth/discord/status', { credentials: 'include' });
+          const stRes = await fetch('/api/auth/discord/status', {
+            credentials: 'include',
+            cache: 'no-store',
+          });
           if (stRes.ok) {
             const st = (await stRes.json()) as DiscordOAuthStatus;
             if (st.connected) {
@@ -101,6 +107,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           if (window.location.hostname.startsWith('ais-dev-')) {
             setDiscordNotice(
               'تسجيل الدخول عبر ديسكورد يتطلب فتح الرابط المنشور (Publish)، بينما تسجيل الدخول عبر جوجل يعمل مباشرة من هنا.'
+            );
+          } else {
+            setDiscordNotice(
+              'أُغلقت نافذة ديسكورد قبل اكتمال الجلسة. إذا كنت فاتحاً الموقع داخل نافذة مخفية أو تحظر الكوكيز، جرّب فتح الرابط مباشرة في متصفح عادي.'
             );
           }
         } catch {
@@ -239,8 +249,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 className="text-[11px] text-zinc-400 hover:text-white underline underline-offset-4 transition-colors"
               >
                 {showSetupInfo
-                  ? 'إخفاء رابط Redirect URI لـ Discord'
-                  : 'يظهر خطأ redirect_uri؟ اعرض الرابط المطلوب لـ Discord'}
+                  ? 'إخفاء رابط Redirect URI'
+                  : 'عرض رابط Redirect URI الخاص بديسكورد'}
               </button>
             </div>
 

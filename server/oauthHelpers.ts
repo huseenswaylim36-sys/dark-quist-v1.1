@@ -35,40 +35,54 @@ const oauthSessions = (globalStore.__discordOAuthSessions ??= new Map());
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const OAUTH_SESSION_COOKIE_NAME = 'oauth_session';
 
+function extractTrustedOriginFromRequest(req?: {
+  headers?: Record<string, string | string[] | undefined>;
+  protocol?: string;
+}): string | null {
+  if (!req?.headers) return null;
+  const fwdHost = String(req.headers['x-forwarded-host'] || req.headers['host'] || '')
+    .split(',')[0]
+    .trim();
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const hostCandidate =
+    fwdHost &&
+    !fwdHost.startsWith('localhost') &&
+    !fwdHost.startsWith('127.0.0.1') &&
+    !fwdHost.startsWith('0.0.0.0')
+      ? `${proto === 'http' ? 'http' : 'https'}://${fwdHost}`
+      : '';
+
+  const candidates = [hostCandidate, req.headers['origin'], req.headers['referer']];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname.endsWith('.ai.studio') || parsed.hostname.endsWith('.run.app'))
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed candidate
+    }
+  }
+  return null;
+}
+
 export function getAppUrl(req?: {
   headers?: Record<string, string | string[] | undefined>;
   protocol?: string;
 }): string {
+  const reqOrigin = extractTrustedOriginFromRequest(req);
+  if (reqOrigin) {
+    return reqOrigin;
+  }
   const raw = process.env['APP_URL'];
   if (raw && raw.trim()) {
     return raw.trim().replace(/\/+$/, '');
-  }
-  if (req?.headers) {
-    const fwdHost = String(req.headers['x-forwarded-host'] || req.headers['host'] || '')
-      .split(',')[0]
-      .trim();
-    if (
-      fwdHost &&
-      !fwdHost.startsWith('localhost') &&
-      !fwdHost.startsWith('127.0.0.1') &&
-      !fwdHost.startsWith('0.0.0.0')
-    ) {
-      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
-        .split(',')[0]
-        .trim();
-      return `${proto === 'http' ? 'http' : 'https'}://${fwdHost}`;
-    }
-    const headerOrigin = req.headers['origin'] || req.headers['referer'];
-    if (typeof headerOrigin === 'string' && headerOrigin.startsWith('https://')) {
-      try {
-        const parsed = new URL(headerOrigin);
-        if (parsed.hostname.endsWith('.run.app') || parsed.hostname.endsWith('.ai.studio')) {
-          return parsed.origin;
-        }
-      } catch {
-        // Ignore malformed header
-      }
-    }
   }
   return 'http://localhost:3000';
 }
@@ -83,10 +97,10 @@ export function isAllowedRequestOrigin(
 ): boolean {
   if (!originHeader) return false;
   if (originHeader === getExpectedOrigin()) return true;
-  // Also allow exact host origin when running locally without APP_URL override
-  if (hostHeader && !process.env['APP_URL']) {
+  if (hostHeader) {
     try {
-      return new URL(originHeader).host === hostHeader;
+      const parsed = new URL(originHeader);
+      if (parsed.host === hostHeader) return true;
     } catch {
       return false;
     }

@@ -83,7 +83,10 @@ export default function App() {
 
   const fetchDiscordStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/discord/status', { credentials: 'include' });
+      const res = await fetch('/api/auth/discord/status', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = (await res.json()) as DiscordOAuthStatus;
         setDiscordStatus(data);

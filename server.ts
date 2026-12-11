@@ -1971,6 +1971,7 @@ async function startServer() {
   }
 
   app.get('/api/auth/discord/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const clientId = process.env['DISCORD_CLIENT_ID'] || '';
     const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
     const sid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
@@ -1985,6 +1986,7 @@ async function startServer() {
   });
 
   app.get('/api/auth/discord/url', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const clientId = process.env['DISCORD_CLIENT_ID'] || '';
     const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
     const activeRedirectUri = getRedirectUri('/auth/callback', req);
