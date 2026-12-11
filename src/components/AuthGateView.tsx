@@ -95,7 +95,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             const st = (await stRes.json()) as DiscordOAuthStatus;
             if (st.connected) {
               await onDiscordConnected();
+              return;
             }
+          }
+          if (window.location.hostname.startsWith('ais-dev-')) {
+            setDiscordNotice(
+              'تسجيل الدخول عبر ديسكورد يتطلب فتح الرابط المنشور (Publish)، بينما تسجيل الدخول عبر جوجل يعمل مباشرة من هنا.'
+            );
           }
         } catch {
           // Ignore transient status check errors
@@ -127,14 +133,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           <div className="relative">
             <img
               src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
-              alt="Damn It"
+              alt="Damnit"
               className="h-36 w-36 rounded-2xl object-cover border border-white/25 bg-black"
             />
           </div>
 
           <div className="space-y-2">
             <h1 className="font-display text-3xl font-bold tracking-tight text-white" dir="ltr">
-              Damn It
+              Damnit
             </h1>
             <p className="text-xs text-zinc-400 leading-relaxed max-w-xs mx-auto">
               بوابة الدخول الآمنة قبل أي تحكم — سجّل دخولك أولاً لحفظ تقدمك وحساباتك تلقائياً دون فقدان أي بيانات.
@@ -158,7 +164,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           <div className="space-y-6">
             <div>
               <span className="text-[11px] uppercase tracking-widest text-zinc-400 font-mono">
-                DAMN IT · ACCESS GATE
+                DAMNIT · ACCESS GATE
               </span>
               <h2 className="mt-1.5 font-display text-2xl font-bold text-white">
                 تسجيل الدخول للمتابعة
@@ -276,7 +282,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
             <span>الخطوة التالية بعد الدخول: لصق توكن ديسكورد وتفعيل لوحة التحكم</span>
             <span className="font-mono text-zinc-400" dir="ltr">
-              Damn It · B/W Edition
+              Damnit · B/W Edition
             </span>
           </div>
         </section>

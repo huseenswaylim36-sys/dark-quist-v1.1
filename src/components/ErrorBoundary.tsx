@@ -28,11 +28,11 @@ export class ErrorBoundary extends React.Component<
           <div className="max-w-md w-full rounded-xl border border-white/15 bg-[#0A0A0A] p-6 text-center space-y-4">
             <img
               src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
-              alt="Damn It"
+              alt="Damnit"
               className="h-14 w-14 rounded-xl object-cover border border-white/20 mx-auto"
             />
             <h1 className="font-display text-lg font-bold text-white">
-              تعذر تحميل لوحة Damn It
+              تعذر تحميل لوحة Damnit
             </h1>
             <p className="text-xs text-zinc-400 break-words">{this.state.message}</p>
             <button

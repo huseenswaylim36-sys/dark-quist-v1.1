@@ -646,7 +646,7 @@ export default function App() {
       <div className="min-h-screen bg-black text-white flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-xl bg-[#0A0A0A] border border-white/15 p-6 text-center space-y-4">
           <h1 className="font-display text-lg font-bold text-white">
-            تعذر تشغيل Damn It
+            تعذر تشغيل Damnit
           </h1>
           <p className="text-xs text-zinc-400">{initError}</p>
           <button
@@ -700,7 +700,7 @@ export default function App() {
     discordStatus.user?.globalName ||
     firebaseUser?.displayName ||
     firebaseUser?.email ||
-    'مستخدم Damn It';
+    'مستخدم Damnit';
   const authUserAvatar =
     discordStatus.user?.avatarUrl || firebaseUser?.photoURL || null;
 
@@ -737,7 +737,7 @@ export default function App() {
             </button>
             <div className="min-w-0">
               <p className="hidden sm:block text-xs text-zinc-400 truncate">
-                <span dir="ltr">Damn It</span> / {pageTitleMap[activeTab]}
+                <span dir="ltr">Damnit</span> / {pageTitleMap[activeTab]}
               </p>
               <h1 className="font-display text-base sm:text-lg font-bold text-white truncate">
                 {pageTitleMap[activeTab]}

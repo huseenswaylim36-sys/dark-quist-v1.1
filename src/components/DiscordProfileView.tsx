@@ -144,7 +144,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
 
   useEffect(() => {
     const nextName =
-      profile?.globalName || selectedAccount?.globalName || selectedAccount?.username || 'Damn It';
+      profile?.globalName || selectedAccount?.globalName || selectedAccount?.username || 'Damnit';
     setBaseName(nextName);
     setDecoratedName(nextName);
     setBioInput(profile?.bio || '');

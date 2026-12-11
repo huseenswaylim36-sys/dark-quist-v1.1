@@ -125,7 +125,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           <div className="flex items-center gap-3">
             <img
               src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
-              alt="Damn It"
+              alt="Damnit"
               className="h-10 w-10 rounded-xl object-cover border border-white/25 bg-black shrink-0"
             />
             <div>
@@ -133,7 +133,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 className="font-display text-lg font-bold tracking-tight text-white block leading-tight"
                 dir="ltr"
               >
-                Damn It
+                Damnit
               </span>
               <span className="text-[11px] text-zinc-400">
                 {cloudSyncStatus === 'syncing'

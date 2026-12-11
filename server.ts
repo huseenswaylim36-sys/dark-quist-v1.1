@@ -1959,13 +1959,15 @@ async function startServer() {
     path: '/auth/callback',
   };
 
-  function getConfiguredCallbackUrls(): string[] {
-    const devBase = process.env['APP_URL']
-      ? getRedirectUri('/auth/callback')
-      : 'https://ais-dev-463ryg5k5btumo4lp7gkg4-721686350437.europe-west2.run.app/auth/callback';
-    const preBase =
-      'https://ais-pre-463ryg5k5btumo4lp7gkg4-721686350437.europe-west2.run.app/auth/callback';
-    return Array.from(new Set([devBase, preBase]));
+  function getConfiguredCallbackUrls(req?: Request): string[] {
+    const current = getRedirectUri('/auth/callback', req);
+    const devUrl = current.includes('://ais-pre-')
+      ? current.replace('://ais-pre-', '://ais-dev-')
+      : current;
+    const preUrl = current.includes('://ais-dev-')
+      ? current.replace('://ais-dev-', '://ais-pre-')
+      : current;
+    return Array.from(new Set([devUrl, preUrl]));
   }
 
   app.get('/api/auth/discord/status', (req, res) => {
@@ -1977,17 +1979,17 @@ async function startServer() {
       connected: Boolean(oauthSession),
       configured: Boolean(clientId && clientSecret),
       user: oauthSession?.user ?? null,
-      callbackUrls: getConfiguredCallbackUrls(),
+      callbackUrls: getConfiguredCallbackUrls(req),
     });
   });
 
-  app.get('/api/auth/discord/url', (_req, res) => {
+  app.get('/api/auth/discord/url', (req, res) => {
     const clientId = process.env['DISCORD_CLIENT_ID'] || '';
     const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
     if (!clientId || !clientSecret) {
       res.json({
         configured: false,
-        callbackUrls: getConfiguredCallbackUrls(),
+        callbackUrls: getConfiguredCallbackUrls(req),
         error:
           'DISCORD_CLIENT_ID و DISCORD_CLIENT_SECRET غير مضافين بعد في Settings > Secrets.',
       });
@@ -2002,7 +2004,7 @@ async function startServer() {
 
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: getRedirectUri('/auth/callback'),
+      redirect_uri: getRedirectUri('/auth/callback', req),
       response_type: 'code',
       scope: 'identify',
       state,
@@ -2042,7 +2044,7 @@ async function startServer() {
           client_id: process.env['DISCORD_CLIENT_ID'] || '',
           client_secret: process.env['DISCORD_CLIENT_SECRET'] || '',
           code,
-          redirect_uri: getRedirectUri('/auth/callback'),
+          redirect_uri: getRedirectUri('/auth/callback', req),
         }),
       });
 

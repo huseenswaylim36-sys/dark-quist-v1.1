@@ -34,9 +34,31 @@ const oauthSessions = (globalStore.__discordOAuthSessions ??= new Map());
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const OAUTH_SESSION_COOKIE_NAME = 'oauth_session';
 
-export function getAppUrl(): string {
-  const raw = process.env['APP_URL'] || 'http://localhost:3000';
-  return raw.replace(/\/+$/, '');
+export function getAppUrl(req?: {
+  headers?: Record<string, string | string[] | undefined>;
+  protocol?: string;
+}): string {
+  const raw = process.env['APP_URL'];
+  if (raw && raw.trim()) {
+    return raw.trim().replace(/\/+$/, '');
+  }
+  if (req?.headers) {
+    const fwdHost = String(req.headers['x-forwarded-host'] || req.headers['host'] || '')
+      .split(',')[0]
+      .trim();
+    if (
+      fwdHost &&
+      !fwdHost.startsWith('localhost') &&
+      !fwdHost.startsWith('127.0.0.1') &&
+      !fwdHost.startsWith('0.0.0.0')
+    ) {
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      return `${proto === 'http' ? 'http' : 'https'}://${fwdHost}`;
+    }
+  }
+  return 'http://localhost:3000';
 }
 
 export function getExpectedOrigin(): string {
@@ -60,8 +82,11 @@ export function isAllowedRequestOrigin(
   return false;
 }
 
-export function getRedirectUri(callbackPath = '/auth/callback'): string {
-  return `${getAppUrl()}${callbackPath}`;
+export function getRedirectUri(
+  callbackPath = '/auth/callback',
+  req?: { headers?: Record<string, string | string[] | undefined>; protocol?: string }
+): string {
+  return `${getAppUrl(req)}${callbackPath}`;
 }
 
 function sha256Hex(value: string): string {
@@ -157,7 +182,7 @@ export function renderOAuthCallbackHtml(
 <html lang="ar" dir="rtl">
   <head>
     <meta charset="utf-8" />
-    <title>Damn It — Discord OAuth</title>
+    <title>Damnit — Discord OAuth</title>
     <style>
       body {
         margin: 0;
