@@ -30,12 +30,28 @@ export const DEFAULT_APP_ID_BY_ACTIVITY_TYPE: Record<ActivityType, string> = {
   5: '432980957394370572',
 };
 
-export const EXCLUDED_PLAY_QUEST_TYPES: ReadonlySet<QuestType> = new Set([
+export const DESKTOP_PLAY_QUEST_TYPES: ReadonlySet<QuestType> = new Set([
   'PLAY_ON_DESKTOP',
-  'PLAY_ACTIVITY',
-  'ACHIEVEMENT_IN_ACTIVITY',
   'ACHIEVEMENT_IN_GAME',
 ]);
+
+export const EMBEDDED_ACTIVITY_QUEST_TYPES: ReadonlySet<QuestType> = new Set([
+  'PLAY_ACTIVITY',
+  'ACHIEVEMENT_IN_ACTIVITY',
+]);
+
+export const EXCLUDED_PLAY_QUEST_TYPES: ReadonlySet<QuestType> = new Set([
+  'PLAY_ON_DESKTOP',
+  'ACHIEVEMENT_IN_GAME',
+]);
+
+export function isEmbeddedActivityQuestType(type: QuestType): boolean {
+  return EMBEDDED_ACTIVITY_QUEST_TYPES.has(type);
+}
+
+export function isDesktopPlayQuestType(type: QuestType): boolean {
+  return DESKTOP_PLAY_QUEST_TYPES.has(type);
+}
 
 export function isPlayQuestType(type: QuestType): boolean {
   return EXCLUDED_PLAY_QUEST_TYPES.has(type);
@@ -176,7 +192,7 @@ export function formatDuration(totalSeconds: number): string {
 export function getQuestTypeLabel(type: QuestType): string {
   switch (type) {
     case 'PLAY_ON_DESKTOP':
-      return 'لعب على الكمبيوتر';
+      return 'لعب على الكمبيوتر (15 د)';
     case 'WATCH_VIDEO':
       return 'مشاهدة فيديو';
     case 'WATCH_VIDEO_ON_MOBILE':
@@ -184,9 +200,9 @@ export function getQuestTypeLabel(type: QuestType): string {
     case 'STREAM_ON_DESKTOP':
       return 'بث في روم صوتي';
     case 'PLAY_ACTIVITY':
-      return 'نشاط ديسكورد';
+      return 'لعبة / نشاط داخل ديسكورد';
     case 'ACHIEVEMENT_IN_ACTIVITY':
-      return 'إنجاز داخل النشاط';
+      return 'إنجاز داخل نشاط ديسكورد';
     case 'ACHIEVEMENT_IN_GAME':
       return 'إنجاز داخل اللعبة';
   }
@@ -251,12 +267,12 @@ export interface RawDiscordQuest {
 }
 
 const KNOWN_TASK_PRIORITY: QuestType[] = [
-  'WATCH_VIDEO',
-  'WATCH_VIDEO_ON_MOBILE',
-  'PLAY_ON_DESKTOP',
-  'STREAM_ON_DESKTOP',
   'PLAY_ACTIVITY',
   'ACHIEVEMENT_IN_ACTIVITY',
+  'WATCH_VIDEO',
+  'WATCH_VIDEO_ON_MOBILE',
+  'STREAM_ON_DESKTOP',
+  'PLAY_ON_DESKTOP',
   'ACHIEVEMENT_IN_GAME',
 ];
 
@@ -490,13 +506,26 @@ export function parseDiscordQuestsResponse(
   return parseDiscordQuestsWithStats(rawPayload, previousRunningIds, nowMs, options).quests;
 }
 
+export function isQuestAutoSolveEligible(
+  type: QuestType,
+  includeDesktopPlay = false
+): boolean {
+  if (isDesktopPlayQuestType(type)) {
+    return includeDesktopPlay;
+  }
+  return true;
+}
+
 export function startAllIncompleteQuests(
   quests: DiscordQuest[],
-  safeMode = true
+  safeMode = true,
+  includeDesktopPlay = false
 ): DiscordQuest[] {
   let startedAny = false;
   return quests.map((quest) => {
-    if (quest.status !== 'available' || isPlayQuestType(quest.type)) return quest;
+    if (quest.status !== 'available' || !isQuestAutoSolveEligible(quest.type, includeDesktopPlay)) {
+      return quest;
+    }
     if (safeMode && startedAny) {
       return quest;
     }
@@ -558,9 +587,16 @@ export function createDefaultActivityItem(
     startTime: win.startTime,
     endTime: win.endTime,
     episodeNumber: '',
+    seasonNumber: '',
+    showId: null,
     durationMinutes: null,
-    timerMode: 'countup_open',
+    durationSeconds: null,
+    timerMode: type === 2 || type === 3 ? 'countdown' : 'countup_open',
     autoStopOnTimerEnd: true,
+    autoAdvanceQueue: type === 2 || type === 3,
+    currentQueueIndex: 0,
+    episodesQueue: [],
+    tracksQueue: [],
     ...overrides,
   };
 }
@@ -988,6 +1024,152 @@ export function isTimeInWindow(
   return currentMinutes >= start || currentMinutes < end;
 }
 
+export function getEffectiveDurationSeconds(item: ActivityItem): number | null {
+  if (typeof item.durationSeconds === 'number' && Number.isFinite(item.durationSeconds) && item.durationSeconds > 0) {
+    return Math.round(item.durationSeconds);
+  }
+  if (typeof item.durationMinutes === 'number' && Number.isFinite(item.durationMinutes) && item.durationMinutes > 0) {
+    return Math.round(item.durationMinutes * 60);
+  }
+  if (item.activityType === 2 && Array.isArray(item.tracksQueue) && item.tracksQueue.length > 0) {
+    const idx = Math.max(0, Math.min(item.tracksQueue.length - 1, item.currentQueueIndex ?? 0));
+    const trackDur = item.tracksQueue[idx]?.durationSeconds;
+    if (typeof trackDur === 'number' && Number.isFinite(trackDur) && trackDur > 0) {
+      return Math.round(trackDur);
+    }
+  }
+  if (item.activityType === 3 && Array.isArray(item.episodesQueue) && item.episodesQueue.length > 0) {
+    const idx = Math.max(0, Math.min(item.episodesQueue.length - 1, item.currentQueueIndex ?? 0));
+    const epDur = item.episodesQueue[idx]?.durationSeconds;
+    if (typeof epDur === 'number' && Number.isFinite(epDur) && epDur > 0) {
+      return Math.round(epDur);
+    }
+  }
+  return null;
+}
+
+export function extractEpisodeNumberInt(raw: string | undefined | null): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const matches = raw.match(/\d+/g);
+  if (!matches || matches.length === 0) return null;
+  const last = Number(matches[matches.length - 1]);
+  return Number.isFinite(last) && last > 0 ? last : null;
+}
+
+export function formatNextEpisodeLabel(
+  currentLabel: string | undefined,
+  seasonNumber: string | undefined,
+  nextEpisodeNum: number
+): string {
+  const season = (seasonNumber || '').trim();
+  const base = (currentLabel || '').trim();
+  if (base && /\d+/.test(base)) {
+    return base.replace(/(\d+)(?!.*\d)/, String(nextEpisodeNum));
+  }
+  if (season) {
+    return `الموسم ${season} · الحلقة ${nextEpisodeNum}`;
+  }
+  return `الحلقة ${nextEpisodeNum}`;
+}
+
+export function advanceActivityQueueIfNeeded(
+  item: ActivityItem,
+  nowMs: number = Date.now(),
+  fallbackStartMs: number = nowMs
+): { updated: boolean; item: ActivityItem; logMessage?: string } {
+  if (!item.enabled || !item.autoAdvanceQueue) {
+    return { updated: false, item };
+  }
+  const effectiveDurationSec = getEffectiveDurationSeconds(item);
+  if (!effectiveDurationSec || effectiveDurationSec <= 0) {
+    return { updated: false, item };
+  }
+  const rawStartMs = item.startedAt ? Date.parse(item.startedAt) : fallbackStartMs;
+  if (!Number.isFinite(rawStartMs)) {
+    return { updated: false, item };
+  }
+  const durationMs = effectiveDurationSec * 1000;
+  if (nowMs < rawStartMs + durationMs) {
+    return { updated: false, item };
+  }
+
+  // Listening (2): advance through real track queue of same category/artist
+  if (item.activityType === 2 && Array.isArray(item.tracksQueue) && item.tracksQueue.length > 0) {
+    const curIdx = Math.max(0, item.currentQueueIndex ?? 0);
+    const nextIdx = (curIdx + 1) % item.tracksQueue.length;
+    const nextTrack = item.tracksQueue[nextIdx];
+    if (!nextTrack) {
+      return { updated: false, item };
+    }
+    const nextDurSec = Math.max(15, Math.round(nextTrack.durationSeconds || effectiveDurationSec));
+    const nextItem: ActivityItem = {
+      ...item,
+      name: nextTrack.title.slice(0, 128),
+      details: nextTrack.artist.slice(0, 128),
+      stateText: (nextTrack.album || nextTrack.genre || item.stateText).slice(0, 128),
+      imageUrl: nextTrack.coverUrl || item.imageUrl,
+      imageText: `${nextTrack.title} - ${nextTrack.artist}`.slice(0, 128),
+      button1Url: nextTrack.trackViewUrl || item.button1Url,
+      durationSeconds: nextDurSec,
+      durationMinutes: Math.max(1, Math.round(nextDurSec / 60)),
+      startedAt: new Date(nowMs).toISOString(),
+      currentQueueIndex: nextIdx,
+    };
+    return {
+      updated: true,
+      item: nextItem,
+      logMessage: `انتقل الاستماع تلقائياً للأغنية التالية: ${nextTrack.title} — ${nextTrack.artist}`,
+    };
+  }
+
+  // Watching (3): advance through real episodesQueue OR increment episode number
+  if (item.activityType === 3) {
+    if (Array.isArray(item.episodesQueue) && item.episodesQueue.length > 0) {
+      const curIdx = Math.max(0, item.currentQueueIndex ?? 0);
+      const nextIdx = curIdx + 1;
+      if (nextIdx < item.episodesQueue.length) {
+        const nextEp = item.episodesQueue[nextIdx];
+        const nextDurSec = Math.max(60, Math.round(nextEp.durationSeconds || effectiveDurationSec));
+        const epText = `الحلقة ${nextEp.episode}`;
+        const nextItem: ActivityItem = {
+          ...item,
+          episodeNumber: epText,
+          seasonNumber: String(nextEp.season),
+          details: nextEp.title ? `الموسم ${nextEp.season} · ${nextEp.title}`.slice(0, 128) : `الموسم ${nextEp.season}`,
+          button1Url: nextEp.url || item.button1Url,
+          durationSeconds: nextDurSec,
+          durationMinutes: Math.max(1, Math.round(nextDurSec / 60)),
+          startedAt: new Date(nowMs).toISOString(),
+          currentQueueIndex: nextIdx,
+        };
+        return {
+          updated: true,
+          item: nextItem,
+          logMessage: `انتقلت المشاهدة تلقائياً إلى ${epText}${nextEp.title ? ` (${nextEp.title})` : ''} من ${item.name}`,
+        };
+      }
+    }
+
+    const currentEp = extractEpisodeNumberInt(item.episodeNumber);
+    if (currentEp !== null) {
+      const nextEp = currentEp + 1;
+      const nextLabel = formatNextEpisodeLabel(item.episodeNumber, item.seasonNumber, nextEp);
+      const nextItem: ActivityItem = {
+        ...item,
+        episodeNumber: nextLabel,
+        startedAt: new Date(nowMs).toISOString(),
+      };
+      return {
+        updated: true,
+        item: nextItem,
+        logMessage: `انتقلت المشاهدة تلقائياً إلى ${nextLabel} من ${item.name}`,
+      };
+    }
+  }
+
+  return { updated: false, item };
+}
+
 export function isActivityTimerExpired(
   item: ActivityItem,
   nowMs: number,
@@ -996,11 +1178,21 @@ export function isActivityTimerExpired(
   const mode = item.timerMode ?? 'countup_open';
   if (mode === 'countup_open') return false;
   if (item.autoStopOnTimerEnd === false) return false;
-  if (!item.durationMinutes || item.durationMinutes <= 0) return false;
+  if (item.autoAdvanceQueue && (item.activityType === 2 || item.activityType === 3)) {
+    const hasQueueOrEp =
+      (item.activityType === 2 && (item.tracksQueue?.length ?? 0) > 1) ||
+      (item.activityType === 3 &&
+        ((item.episodesQueue?.length ?? 0) > (item.currentQueueIndex ?? 0) + 1 ||
+          extractEpisodeNumberInt(item.episodeNumber) !== null));
+    if (hasQueueOrEp) return false;
+  }
+
+  const effectiveSec = getEffectiveDurationSeconds(item);
+  if (!effectiveSec || effectiveSec <= 0) return false;
 
   const rawStartMs = item.startedAt ? Date.parse(item.startedAt) : fallbackStartMs;
   if (!Number.isFinite(rawStartMs)) return false;
-  return nowMs >= rawStartMs + Math.round(item.durationMinutes * 60 * 1000);
+  return nowMs >= rawStartMs + effectiveSec * 1000;
 }
 
 export function resolveActiveScheduledActivities(
@@ -1051,8 +1243,9 @@ export function computeActivityTimestamps(
     return { start: baseStart };
   }
 
-  if (item.durationMinutes && item.durationMinutes > 0) {
-    const durationMs = Math.round(item.durationMinutes * 60 * 1000);
+  const effectiveSec = getEffectiveDurationSeconds(item);
+  if (effectiveSec && effectiveSec > 0) {
+    const durationMs = effectiveSec * 1000;
     const startMin = parseTimeToMinutes(item.startTime);
     if (item.scheduleEnabled && startMin !== null && !item.startedAt) {
       const { minutes: curMin, seconds: curSec } = getTimePartsInTimezone(nowMs, timezone);
@@ -1383,6 +1576,7 @@ export function createInitialEngineState(): AppEngineState {
       streamQuality: '720p30',
       watchStreamAccountIds: [],
     },
+    accountVoiceConfigs: {},
     voiceSession: {
       connected: false,
       accountInRoom: false,
@@ -1412,6 +1606,7 @@ export function createInitialEngineState(): AppEngineState {
     },
     safeQuestMode: true,
     autoSolveNewQuests: true,
+    includeDesktopPlayInAutoSolve: false,
     lastAutoQuestScanAt: null,
     nextAutoQuestScanAt: null,
     logs: [

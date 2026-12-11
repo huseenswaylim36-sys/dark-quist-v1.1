@@ -55,6 +55,26 @@ export interface DetectableGame {
 
 export type ActivityTimerMode = 'countup_open' | 'countup_limit' | 'countdown';
 
+export interface QueueTrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre?: string;
+  coverUrl: string;
+  trackViewUrl?: string;
+  durationSeconds: number;
+}
+
+export interface QueueEpisodeItem {
+  id: string;
+  season: number;
+  episode: number;
+  title: string;
+  durationSeconds: number;
+  url?: string;
+}
+
 export interface ActivityItem {
   id: string;
   enabled: boolean;
@@ -75,9 +95,16 @@ export interface ActivityItem {
   startTime: string; // HH:MM (24h)
   endTime: string;   // HH:MM (24h)
   episodeNumber: string;
+  seasonNumber?: string;
+  showId?: string | null;
   durationMinutes: number | null;
+  durationSeconds?: number | null;
   timerMode: ActivityTimerMode;
   autoStopOnTimerEnd: boolean;
+  autoAdvanceQueue?: boolean;
+  currentQueueIndex?: number;
+  episodesQueue?: QueueEpisodeItem[];
+  tracksQueue?: QueueTrackItem[];
 }
 
 export interface ActivityImageCheckResult {
@@ -152,6 +179,8 @@ export interface MusicTrackResult {
   title: string;
   artist: string;
   album: string;
+  genre?: string;
+  durationSeconds?: number;
   coverUrl: string;
   trackViewUrl?: string;
 }
@@ -162,6 +191,8 @@ export interface MediaShowResult {
   subtitle: string;
   imageUrl: string;
   url: string;
+  durationMinutes?: number | null;
+  episodeCount?: number | null;
 }
 
 export type ProfileSearchCategory =
@@ -185,6 +216,19 @@ export interface ProfileIdeaResult {
   isVideoProfile?: boolean;
 }
 
+export interface AccountVoiceConfig {
+  accountId: string;
+  enabled: boolean;
+  guildId: string;
+  guildName: string;
+  channelId: string;
+  channelName: string;
+  selfMute: boolean;
+  selfDeaf: boolean;
+  autoReconnect: boolean;
+  goLiveEnabled: boolean;
+}
+
 export interface ManagedAccountSummary {
   id: string;
   username: string;
@@ -201,7 +245,13 @@ export interface ManagedAccountSummary {
   profileBackups?: ProfileBackupSummary[];
   voiceConnected: boolean;
   voiceGuildId: string | null;
+  voiceGuildName?: string | null;
   voiceChannelId: string | null;
+  voiceChannelName?: string | null;
+  voiceSelfMute?: boolean;
+  voiceSelfDeaf?: boolean;
+  voiceGoLiveEnabled?: boolean;
+  voiceStreamDurationSeconds?: number;
   isStreaming: boolean;
 }
 
@@ -252,10 +302,12 @@ export interface AppEngineState {
   selectedAccountId: string | null;
   bot: BotConnectionSummary;
   voiceConfig: VoiceAnchorConfig;
+  accountVoiceConfigs: Record<string, AccountVoiceConfig>;
   voiceSession: VoiceSessionState;
   presence: PresenceConfig;
   safeQuestMode: boolean;
   autoSolveNewQuests: boolean;
+  includeDesktopPlayInAutoSolve?: boolean;
   lastAutoQuestScanAt: string | null;
   nextAutoQuestScanAt: string | null;
   logs: AutomationLogEntry[];

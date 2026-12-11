@@ -24,10 +24,12 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  advanceActivityQueueIfNeeded,
   computeActivityTimestamps,
   createDefaultActivityItem,
   formatDuration,
   getDefaultActivityButtonLabel,
+  getEffectiveDurationSeconds,
   getTimePartsInTimezone,
   isActivityTimerExpired,
   resolveActiveScheduledActivities,
@@ -47,6 +49,8 @@ import type {
   PresenceScheduleMode,
   ProfileIdeaResult,
   ProfileSearchCategory,
+  QueueEpisodeItem,
+  QueueTrackItem,
 } from '../lib/types';
 
 interface PresenceStudioViewProps {
@@ -55,7 +59,17 @@ interface PresenceStudioViewProps {
   presence: PresenceConfig;
   onSearchGames: (query: string) => Promise<DetectableGame[]>;
   onSearchMusic: (query: string) => Promise<MusicTrackResult[]>;
+  onFetchRelatedMusic: (
+    artist: string,
+    genre?: string,
+    excludeId?: string
+  ) => Promise<MusicTrackResult[]>;
   onSearchShows: (query: string) => Promise<MediaShowResult[]>;
+  onFetchShowEpisodes: (
+    showId: string,
+    durationMinutes?: number | null,
+    episodeCount?: number | null
+  ) => Promise<QueueEpisodeItem[]>;
   onSearchProfiles: (query: string, category?: ProfileSearchCategory) => Promise<ProfileIdeaResult[]>;
   onUploadMedia: (dataUri: string) => Promise<string>;
   onCheckImages: (activities: ActivityItem[]) => Promise<ActivityImageCheckResult[]>;
@@ -241,7 +255,9 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   presence,
   onSearchGames,
   onSearchMusic,
+  onFetchRelatedMusic,
   onSearchShows,
+  onFetchShowEpisodes,
   onSearchProfiles,
   onUploadMedia,
   onCheckImages,
@@ -280,6 +296,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const [showQuery, setShowQuery] = useState('');
   const [showResults, setShowResults] = useState<MediaShowResult[]>([]);
   const [showSearching, setShowSearching] = useState(false);
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
 
   const [artQuery, setArtQuery] = useState('');
   const [artCategory, setArtCategory] = useState<ProfileSearchCategory>('gaming');
@@ -408,6 +425,103 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
       setShowResults(shows);
     } finally {
       setShowSearching(false);
+    }
+  };
+
+  const toQueueTrack = (t: MusicTrackResult): QueueTrackItem => ({
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    genre: t.genre,
+    coverUrl: t.coverUrl,
+    trackViewUrl: t.trackViewUrl,
+    durationSeconds: Math.max(15, Math.round(t.durationSeconds || 180)),
+  });
+
+  const handleSelectMusicTrack = async (track: MusicTrackResult) => {
+    const durSec = Math.max(15, Math.round(track.durationSeconds || 180));
+    const initialList: QueueTrackItem[] = [
+      toQueueTrack(track),
+      ...musicResults.filter((m) => m.id !== track.id).slice(0, 14).map(toQueueTrack),
+    ];
+    updateSlot(2, {
+      enabled: true,
+      name: track.title,
+      details: track.artist,
+      stateText: track.album || track.genre || track.artist,
+      imageUrl: track.coverUrl,
+      imageText: track.album || track.title,
+      button1Label: track.trackViewUrl ? 'استمع للأغنية' : '',
+      button1Url: track.trackViewUrl || '',
+      durationSeconds: durSec,
+      durationMinutes: Math.max(1, Math.round(durSec / 60)),
+      timerMode: 'countdown',
+      autoAdvanceQueue: true,
+      currentQueueIndex: 0,
+      tracksQueue: initialList,
+      startedAt: new Date().toISOString(),
+    });
+
+    try {
+      const related = await onFetchRelatedMusic(track.artist, track.genre, track.id);
+      if (related.length > 0) {
+        const seen = new Set(initialList.map((t) => t.id));
+        const merged = [
+          ...initialList,
+          ...related.filter((r) => !seen.has(r.id)).map(toQueueTrack),
+        ].slice(0, 20);
+        updateSlot(2, { tracksQueue: merged });
+      }
+    } catch {
+      // Initial queue already set
+    }
+  };
+
+  const handleSelectMediaShow = async (show: MediaShowResult) => {
+    const baseDurMin = Math.max(1, Math.round(show.durationMinutes || 24));
+    const baseDurSec = baseDurMin * 60;
+    updateSlot(3, {
+      enabled: true,
+      showId: show.id,
+      name: show.title,
+      details: show.subtitle,
+      imageUrl: show.imageUrl,
+      imageText: show.title,
+      button1Label: show.url ? 'شاهد الآن' : '',
+      button1Url: show.url || '',
+      seasonNumber: '1',
+      episodeNumber: 'الحلقة 1',
+      durationMinutes: baseDurMin,
+      durationSeconds: baseDurSec,
+      timerMode: 'countdown',
+      autoAdvanceQueue: true,
+      currentQueueIndex: 0,
+      episodesQueue: [],
+      startedAt: new Date().toISOString(),
+    });
+
+    setLoadingEpisodes(true);
+    try {
+      const eps = await onFetchShowEpisodes(show.id, show.durationMinutes, show.episodeCount);
+      if (eps.length > 0) {
+        const firstEp = eps[0];
+        const firstDur = Math.max(60, Math.round(firstEp.durationSeconds || baseDurSec));
+        updateSlot(3, {
+          episodesQueue: eps,
+          currentQueueIndex: 0,
+          seasonNumber: String(firstEp.season),
+          episodeNumber: `الحلقة ${firstEp.episode}`,
+          details: firstEp.title
+            ? `الموسم ${firstEp.season} · ${firstEp.title}`.slice(0, 128)
+            : `الموسم ${firstEp.season}`,
+          durationSeconds: firstDur,
+          durationMinutes: Math.max(1, Math.round(firstDur / 60)),
+          button1Url: firstEp.url || show.url || '',
+        });
+      }
+    } finally {
+      setLoadingEpisodes(false);
     }
   };
 
@@ -1099,25 +1213,102 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               </div>
             )}
 
-            {/* Optional Watching Episode + Optional Scheduled Clock Window */}
+            {/* Watching Episode/Season + Queue Auto-Advance + Scheduled Clock Window */}
             <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-white/12">
               {selectedMeta.type === 3 && (
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor="act-3-episode"
-                    className="text-xs text-zinc-300 whitespace-nowrap"
-                  >
-                    رقم الحلقة:
+                <>
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="act-3-season"
+                      className="text-xs text-zinc-300 whitespace-nowrap"
+                    >
+                      الموسم:
+                    </label>
+                    <input
+                      id="act-3-season"
+                      type="text"
+                      value={selectedSlot.seasonNumber ?? ''}
+                      onChange={(e) => updateSlot(3, { seasonNumber: e.target.value })}
+                      placeholder="1"
+                      className="w-16 rounded-lg bg-[#0A0A0A] border border-white/10 px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none text-center font-mono-tabular"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="act-3-episode"
+                      className="text-xs text-zinc-300 whitespace-nowrap"
+                    >
+                      رقم الحلقة:
+                    </label>
+                    <input
+                      id="act-3-episode"
+                      type="text"
+                      value={selectedSlot.episodeNumber}
+                      onChange={(e) => updateSlot(3, { episodeNumber: e.target.value })}
+                      placeholder="مثال: الحلقة 12"
+                      className="w-32 rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                    />
+                  </div>
+                  {Array.isArray(selectedSlot.episodesQueue) && selectedSlot.episodesQueue.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="act-3-episode-pick"
+                        className="text-xs text-zinc-300 whitespace-nowrap"
+                      >
+                        اختيار حلقة ({selectedSlot.episodesQueue.length}):
+                      </label>
+                      <select
+                        id="act-3-episode-pick"
+                        value={selectedSlot.currentQueueIndex ?? 0}
+                        onChange={(e) => {
+                          const idx = Math.max(0, Number(e.target.value) || 0);
+                          const ep = selectedSlot.episodesQueue?.[idx];
+                          if (!ep) return;
+                          const durSec = Math.max(60, Math.round(ep.durationSeconds || 1440));
+                          updateSlot(3, {
+                            currentQueueIndex: idx,
+                            seasonNumber: String(ep.season),
+                            episodeNumber: `الحلقة ${ep.episode}`,
+                            details: ep.title
+                              ? `الموسم ${ep.season} · ${ep.title}`.slice(0, 128)
+                              : `الموسم ${ep.season}`,
+                            durationSeconds: durSec,
+                            durationMinutes: Math.max(1, Math.round(durSec / 60)),
+                            button1Url: ep.url || selectedSlot.button1Url,
+                            startedAt: new Date().toISOString(),
+                          });
+                        }}
+                        className="max-w-56 rounded-lg bg-[#0A0A0A] border border-white/10 px-2.5 py-1.5 text-xs text-white focus:border-white focus:outline-none"
+                      >
+                        {selectedSlot.episodesQueue.map((ep, idx) => (
+                          <option key={ep.id} value={idx}>
+                            م{ep.season} ح{ep.episode} · {ep.title} ({Math.round(ep.durationSeconds / 60)} د)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <label className="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedSlot.autoAdvanceQueue)}
+                      onChange={(e) => updateSlot(3, { autoAdvanceQueue: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-emerald-400 rounded"
+                    />
+                    <span>انتقال تلقائي للحلقة التالية بعد نهاية مدتها</span>
                   </label>
+                </>
+              )}
+              {selectedMeta.type === 2 && (
+                <label className="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer">
                   <input
-                    id="act-3-episode"
-                    type="text"
-                    value={selectedSlot.episodeNumber}
-                    onChange={(e) => updateSlot(3, { episodeNumber: e.target.value })}
-                    placeholder="مثال: الحلقة 12"
-                    className="w-36 rounded-lg bg-[#0A0A0A] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                    type="checkbox"
+                    checked={Boolean(selectedSlot.autoAdvanceQueue)}
+                    onChange={(e) => updateSlot(2, { autoAdvanceQueue: e.target.checked })}
+                    className="h-3.5 w-3.5 accent-emerald-400 rounded"
                   />
-                </div>
+                  <span>انتقال تلقائي للأغنية التالية بنفس الفئة ({selectedSlot.tracksQueue?.length ?? 0})</span>
+                </label>
               )}
 
               <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
@@ -1171,7 +1362,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   بحث في ألعاب ديسكورد الرسمية
                 </label>
                 <div className="relative">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+                  <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                   <input
                     id="play-game-search"
                     type="search"
@@ -1222,7 +1413,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
-                  <Music className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+                  <Music className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                   <input
                     aria-label="بحث عن أغنية من الإنترنت"
                     type="search"
@@ -1254,19 +1445,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     <button
                       key={track.id}
                       type="button"
-                      onClick={() =>
-                        updateSlot(2, {
-                          enabled: true,
-                          name: track.title,
-                          details: track.artist,
-                          stateText: track.album || track.artist,
-                          imageUrl: track.coverUrl,
-                          imageText: track.album || track.title,
-                          button1Label: track.trackViewUrl ? 'استمع للأغنية' : '',
-                          button1Url: track.trackViewUrl || '',
-                          startedAt: selectedSlot.startedAt || new Date().toISOString(),
-                        })
-                      }
+                      onClick={() => void handleSelectMusicTrack(track)}
                       className="flex items-center gap-3 rounded-lg bg-black border border-white/12 p-2 text-right hover:border-white/60 transition-colors"
                     >
                       <img
@@ -1280,11 +1459,64 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           {track.title}
                         </p>
                         <p className="text-xs text-zinc-400 truncate">
-                          {track.artist}
+                          {track.artist} · {formatDuration(track.durationSeconds || 180)}
+                          {track.genre ? ` · ${track.genre}` : ''}
                         </p>
                       </div>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {Array.isArray(selectedSlot.tracksQueue) && selectedSlot.tracksQueue.length > 1 && (
+                <div className="rounded-lg bg-black border border-white/10 p-3 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                    <span className="font-semibold">
+                      قائمة التشغيل التلقائية ({selectedSlot.tracksQueue.length} أغنية)
+                    </span>
+                    <span className="text-zinc-500">تتبدل تلقائياً عند انتهاء مدة كل أغنية</span>
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {selectedSlot.tracksQueue.map((tr, idx) => {
+                      const isCurrent = (selectedSlot.currentQueueIndex ?? 0) === idx;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() =>
+                            updateSlot(2, {
+                              currentQueueIndex: idx,
+                              name: tr.title,
+                              details: tr.artist,
+                              stateText: tr.album || tr.genre || tr.artist,
+                              imageUrl: tr.coverUrl,
+                              imageText: tr.album || tr.title,
+                              button1Url: tr.trackViewUrl || selectedSlot.button1Url,
+                              durationSeconds: tr.durationSeconds,
+                              durationMinutes: Math.max(1, Math.round(tr.durationSeconds / 60)),
+                              startedAt: new Date().toISOString(),
+                            })
+                          }
+                          className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] shrink-0 transition-colors ${
+                            isCurrent
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                              : 'bg-[#0A0A0A] border-white/10 text-zinc-300 hover:border-white/30'
+                          }`}
+                        >
+                          <img
+                            src={tr.coverUrl}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="h-5 w-5 rounded object-cover"
+                          />
+                          <span className="max-w-28 truncate">{tr.title}</span>
+                          <span className="font-mono-tabular text-zinc-400">
+                            {formatDuration(tr.durationSeconds)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -1294,7 +1526,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
-                  <Tv className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+                  <Tv className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                   <input
                     aria-label="بحث عن فيلم أو مسلسل أو أنمي"
                     type="search"
@@ -1320,24 +1552,17 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 </button>
               </div>
 
+              {loadingEpisodes && (
+                <p className="text-[11px] text-zinc-400">جاري جلب الحلقات ومدة كل حلقة...</p>
+              )}
+
               {showResults.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-52 overflow-y-auto p-1">
                   {showResults.map((show) => (
                     <button
                       key={show.id}
                       type="button"
-                      onClick={() =>
-                        updateSlot(3, {
-                          enabled: true,
-                          name: show.title,
-                          details: show.subtitle,
-                          imageUrl: show.imageUrl,
-                          imageText: show.title,
-                          button1Label: show.url ? 'شاهد الآن' : '',
-                          button1Url: show.url || '',
-                          startedAt: selectedSlot.startedAt || new Date().toISOString(),
-                        })
-                      }
+                      onClick={() => void handleSelectMediaShow(show)}
                       className="flex items-center gap-3 rounded-lg bg-black border border-white/12 p-2 text-right hover:border-white/60 transition-colors"
                     >
                       {show.imageUrl ? (
@@ -1358,6 +1583,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                         </p>
                         <p className="text-xs text-zinc-400 truncate">
                           {show.subtitle}
+                          {show.durationMinutes ? ` · ${show.durationMinutes} د` : ''}
+                          {show.episodeCount ? ` · ${show.episodeCount} حلقة` : ''}
                         </p>
                       </div>
                     </button>
@@ -1785,7 +2012,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   </p>
                 </div>
               ) : (
-                previewActivities.map((act) => {
+                previewActivities.map((rawAct) => {
+                  const act = advanceActivityQueueIfNeeded(rawAct, nowMs).item;
                   const meta =
                     SECTION_META.find((m) => m.type === act.activityType) ??
                     SECTION_META[0];
@@ -1805,10 +2033,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   const ts = computeActivityTimestamps(act, nowMs, timezone);
                   const mode = act.timerMode ?? 'countup_open';
                   const elapsedSecs = Math.max(0, Math.floor((nowMs - ts.start) / 1000));
-                  const limitSecs =
-                    act.durationMinutes && act.durationMinutes > 0
-                      ? Math.round(act.durationMinutes * 60)
-                      : 0;
+                  const limitSecs = getEffectiveDurationSeconds(act) ?? 0;
                   const boundedPct =
                     limitSecs > 0
                       ? Math.min(100, Math.round((elapsedSecs / limitSecs) * 100))

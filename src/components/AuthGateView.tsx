@@ -104,15 +104,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               return;
             }
           }
-          if (window.location.hostname.startsWith('ais-dev-')) {
-            setDiscordNotice(
-              'تسجيل الدخول عبر ديسكورد يتطلب فتح الرابط المنشور (Publish)، بينما تسجيل الدخول عبر جوجل يعمل مباشرة من هنا.'
-            );
-          } else {
-            setDiscordNotice(
-              'أُغلقت نافذة ديسكورد قبل اكتمال الجلسة. إذا كنت فاتحاً الموقع داخل نافذة مخفية أو تحظر الكوكيز، جرّب فتح الرابط مباشرة في متصفح عادي.'
-            );
-          }
+          setShowSetupInfo(true);
+          setDiscordNotice(
+            'أُغلقت نافذة ديسكورد قبل اكتمال الجلسة. إذا ظهر لك خطأ invalid_oauth2_redirect_uri فأضف الرابط الظاهر بالأسفل داخل Discord Developer Portal → OAuth2 → Redirects.'
+          );
         } catch {
           // Ignore transient status check errors
         }

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  advanceActivityQueueIfNeeded,
   buildGatewayActivitiesPayload,
   computeActivityTimestamps,
   computeGamingAndStreamingSummary,
@@ -14,8 +18,12 @@ import {
   formatDuration,
   getDefaultActivityButtonLabel,
   getDiscordAchievementCatalog,
+  getEffectiveDurationSeconds,
   isActivityTimerExpired,
+  isDesktopPlayQuestType,
+  isEmbeddedActivityQuestType,
   isPlayQuestType,
+  isQuestAutoSolveEligible,
   parseDiscordQuestsResponse,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -27,6 +35,14 @@ import {
 import { generateDecoratedNames, PROFILE_PRESET_IDEAS } from './nameDecorator';
 import { buildZipBytes } from './zipBuilder';
 import { generateJavaHostFiles } from './javaHostGenerator';
+import {
+  buildProfileBackupScopeKey,
+  loadOwnerPreferences,
+  loadProfileBackupsForOwnerAccount,
+  removeLegacyGlobalPreferencesFile,
+  saveOwnerPreferences,
+  saveProfileBackupsForOwnerAccount,
+} from '../../server/workspaceStore';
 
 test('initial state starts empty, safeQuestMode & autoSolveNewQuests enabled, simultaneous presence mode default, and 5 presence slots ready', () => {
   const initial = createInitialEngineState();
@@ -128,7 +144,7 @@ test('parseDiscordQuestsResponse preserves ACHIEVEMENT_IN_GAME and fallback prog
   assert.equal(parsed[0].progressSeconds, 240);
 });
 
-test('excludePlayQuests completely hides PLAY_ON_DESKTOP, PLAY_ACTIVITY, and ACHIEVEMENT quests while keeping WATCH_VIDEO and STREAM_ON_DESKTOP', () => {
+test('excludePlayQuests hides desktop play quests (PLAY_ON_DESKTOP) while keeping PLAY_ACTIVITY, ACHIEVEMENT_IN_ACTIVITY, WATCH_VIDEO, and STREAM_ON_DESKTOP', () => {
   const fixedNow = Date.parse('2026-12-10T12:00:00Z');
   const filtered = parseDiscordQuestsResponse(
     [
@@ -179,11 +195,13 @@ test('excludePlayQuests completely hides PLAY_ON_DESKTOP, PLAY_ACTIVITY, and ACH
     { excludePlayQuests: true }
   );
 
-  assert.equal(filtered.length, 2);
-  assert.equal(filtered[0].id, '1310482910482910003');
-  assert.equal(filtered[0].type, 'WATCH_VIDEO');
-  assert.equal(filtered[1].type, 'STREAM_ON_DESKTOP');
+  assert.equal(filtered.length, 3);
+  assert.equal(filtered[0].id, '1310482910482910002');
+  assert.equal(filtered[0].type, 'ACHIEVEMENT_IN_ACTIVITY');
+  assert.equal(filtered[1].type, 'WATCH_VIDEO');
+  assert.equal(filtered[2].type, 'STREAM_ON_DESKTOP');
   assert.equal(isPlayQuestType('PLAY_ON_DESKTOP'), true);
+  assert.equal(isPlayQuestType('PLAY_ACTIVITY'), false);
   assert.equal(isPlayQuestType('WATCH_VIDEO'), false);
 });
 
@@ -493,4 +511,246 @@ test('resolveActiveScheduledActivities shows strictly one activity per time wind
     Date.parse('2026-12-10T10:00:00Z')
   );
   assert.equal(slotOutside.length, 0);
+});
+
+test('embedded Discord activity quests (PLAY_ACTIVITY & ACHIEVEMENT_IN_ACTIVITY) take priority over PLAY_ON_DESKTOP and auto-solve by default', () => {
+  const fixedNow = Date.parse('2026-12-10T12:00:00Z');
+  const quests = parseDiscordQuestsResponse(
+    [
+      {
+        id: '1310482910482920001',
+        config: {
+          messages: { quest_name: 'Discord Activity Game', game_title: 'Putt Party' },
+          expires_at: '2026-12-25T00:00:00Z',
+          task_config_v2: {
+            tasks: {
+              PLAY_ON_DESKTOP: { target: 900 },
+              PLAY_ACTIVITY: { target: 300 },
+            },
+          },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482920002',
+        config: {
+          messages: { quest_name: 'Activity Achievement', game_title: 'Poker Night' },
+          expires_at: '2026-12-25T00:00:00Z',
+          task_config_v2: {
+            tasks: {
+              ACHIEVEMENT_IN_ACTIVITY: { target: 180 },
+            },
+          },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482920003',
+        config: {
+          messages: { quest_name: 'Desktop Only 15m', game_title: 'Desktop Game' },
+          expires_at: '2026-12-25T00:00:00Z',
+          task_config_v2: {
+            tasks: {
+              PLAY_ON_DESKTOP: { target: 900 },
+            },
+          },
+        },
+        user_status: null,
+      },
+    ],
+    new Set(),
+    fixedNow
+  );
+
+  assert.equal(quests.length, 3);
+  assert.equal(quests[0].type, 'PLAY_ACTIVITY');
+  assert.equal(quests[1].type, 'ACHIEVEMENT_IN_ACTIVITY');
+  assert.equal(quests[2].type, 'PLAY_ON_DESKTOP');
+
+  assert.equal(isEmbeddedActivityQuestType('PLAY_ACTIVITY'), true);
+  assert.equal(isEmbeddedActivityQuestType('ACHIEVEMENT_IN_ACTIVITY'), true);
+  assert.equal(isDesktopPlayQuestType('PLAY_ACTIVITY'), false);
+  assert.equal(isDesktopPlayQuestType('PLAY_ON_DESKTOP'), true);
+
+  assert.equal(isQuestAutoSolveEligible('PLAY_ACTIVITY', false), true);
+  assert.equal(isQuestAutoSolveEligible('ACHIEVEMENT_IN_ACTIVITY', false), true);
+  assert.equal(isQuestAutoSolveEligible('PLAY_ON_DESKTOP', false), false);
+  assert.equal(isQuestAutoSolveEligible('PLAY_ON_DESKTOP', true), true);
+
+  // safeMode = false starts embedded activities & skips desktop play when includeDesktopPlay = false
+  const startedDefault = startAllIncompleteQuests(quests, false, false);
+  assert.equal(startedDefault[0].status, 'running');
+  assert.equal(startedDefault[1].status, 'running');
+  assert.equal(startedDefault[2].status, 'available');
+
+  // When includeDesktopPlay = true, all 3 start when safeMode = false
+  const startedWithDesktop = startAllIncompleteQuests(quests, false, true);
+  assert.equal(startedWithDesktop[2].status, 'running');
+});
+
+test('getEffectiveDurationSeconds, advanceActivityQueueIfNeeded, and isActivityTimerExpired handle Listening & Watching queues seamlessly', () => {
+  const startIso = '2026-12-10T15:00:00.000Z';
+  const startMs = Date.parse(startIso);
+
+  const listening = createDefaultActivityItem(2, {
+    enabled: true,
+    name: 'Track One',
+    details: 'Artist A',
+    stateText: 'Pop',
+    imageUrl: 'https://example.com/t1.jpg',
+    durationSeconds: 185,
+    autoAdvanceQueue: true,
+    currentQueueIndex: 0,
+    startedAt: startIso,
+    tracksQueue: [
+      {
+        id: 't1',
+        title: 'Track One',
+        artist: 'Artist A',
+        album: 'Album 1',
+        genre: 'Pop',
+        coverUrl: 'https://example.com/t1.jpg',
+        durationSeconds: 185,
+      },
+      {
+        id: 't2',
+        title: 'Track Two',
+        artist: 'Artist A',
+        album: 'Album 1',
+        genre: 'Pop',
+        coverUrl: 'https://example.com/t2.jpg',
+        durationSeconds: 210,
+      },
+    ],
+  });
+
+  assert.equal(getEffectiveDurationSeconds(listening), 185);
+  assert.equal(isActivityTimerExpired(listening, startMs + 200_000), false);
+  assert.equal(advanceActivityQueueIfNeeded(listening, startMs + 100_000).updated, false);
+
+  const advMusic = advanceActivityQueueIfNeeded(listening, startMs + 186_000);
+  assert.equal(advMusic.updated, true);
+  assert.equal(advMusic.item.name, 'Track Two');
+  assert.equal(advMusic.item.currentQueueIndex, 1);
+  assert.equal(advMusic.item.durationSeconds, 210);
+
+  // Watching with episode queue AND numeric fallback
+  const watching = createDefaultActivityItem(3, {
+    enabled: true,
+    name: 'Solo Leveling',
+    seasonNumber: '1',
+    episodeNumber: 'الحلقة 1',
+    details: 'الموسم 1 · Episode 1',
+    durationSeconds: 1440,
+    autoAdvanceQueue: true,
+    currentQueueIndex: 0,
+    startedAt: startIso,
+    episodesQueue: [
+      { id: 'ep1', season: 1, episode: 1, title: 'Episode 1', durationSeconds: 1440 },
+      { id: 'ep2', season: 1, episode: 2, title: 'Episode 2', durationSeconds: 1500 },
+    ],
+  });
+
+  const advWatch = advanceActivityQueueIfNeeded(watching, startMs + 1441_000);
+  assert.equal(advWatch.updated, true);
+  assert.equal(advWatch.item.episodeNumber, 'الحلقة 2');
+  assert.equal(advWatch.item.durationSeconds, 1500);
+  assert.equal(advWatch.item.currentQueueIndex, 1);
+
+  // At end of real episodesQueue, numeric increment fallback advances from الحلقة 2 -> الحلقة 3
+  const advFallback = advanceActivityQueueIfNeeded(advWatch.item, startMs + 1441_000 + 1501_000);
+  assert.equal(advFallback.updated, true);
+  assert.equal(advFallback.item.episodeNumber, 'الحلقة 3');
+});
+
+test('workspaceStore strictly isolates preferences and profile backups per ownerKey and cleans up legacy global file', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damnit-ws-test-'));
+  try {
+    const legacyFile = path.join(tempDir, 'preferences.json');
+    fs.writeFileSync(legacyFile, JSON.stringify({ leaking: true }), 'utf8');
+    assert.equal(fs.existsSync(legacyFile), true);
+    removeLegacyGlobalPreferencesFile(tempDir);
+    assert.equal(fs.existsSync(legacyFile), false);
+
+    const stateA = createInitialEngineState();
+    stateA.includeDesktopPlayInAutoSolve = true;
+    stateA.accountVoiceConfigs = {
+      'acc-1': {
+        accountId: 'acc-1',
+        enabled: true,
+        guildId: '11111111111111111',
+        guildName: 'Guild A',
+        channelId: '22222222222222222',
+        channelName: 'Voice A',
+        selfMute: true,
+        selfDeaf: false,
+        autoReconnect: true,
+        goLiveEnabled: true,
+      },
+    };
+
+    const stateB = createInitialEngineState();
+    stateB.includeDesktopPlayInAutoSolve = false;
+    stateB.accountVoiceConfigs = {
+      'acc-1': {
+        accountId: 'acc-1',
+        enabled: true,
+        guildId: '33333333333333333',
+        guildName: 'Guild B',
+        channelId: '44444444444444444',
+        channelName: 'Voice B',
+        selfMute: false,
+        selfDeaf: true,
+        autoReconnect: true,
+        goLiveEnabled: false,
+      },
+    };
+
+    assert.equal(saveOwnerPreferences('fb:userAlpha', stateA, tempDir), true);
+    assert.equal(saveOwnerPreferences('fb:userBeta', stateB, tempDir), true);
+
+    const loadedA = loadOwnerPreferences('fb:userAlpha', tempDir);
+    const loadedB = loadOwnerPreferences('fb:userBeta', tempDir);
+    const loadedOther = loadOwnerPreferences('dc:999888777', tempDir);
+
+    assert.equal(loadedA.includeDesktopPlayInAutoSolve, true);
+    assert.equal(loadedA.accountVoiceConfigs?.['acc-1']?.channelName, 'Voice A');
+    assert.equal(loadedB.includeDesktopPlayInAutoSolve, false);
+    assert.equal(loadedB.accountVoiceConfigs?.['acc-1']?.channelName, 'Voice B');
+    assert.deepEqual(loadedOther, {});
+
+    // Even if both owners inspect the same Discord accountId, backup storage keys stay strictly separated
+    assert.notEqual(
+      buildProfileBackupScopeKey('fb:userAlpha', '123456789012345678'),
+      buildProfileBackupScopeKey('fb:userBeta', '123456789012345678')
+    );
+
+    saveProfileBackupsForOwnerAccount(
+      'fb:userAlpha',
+      '123456789012345678',
+      [
+        {
+          id: 'bk-a',
+          accountId: '123456789012345678',
+          label: 'Alpha Backup',
+          globalName: 'Alpha',
+          bio: 'Alpha bio',
+          accentColor: '#112233',
+          avatarUrl: null,
+          bannerUrl: null,
+          canRestoreAvatar: true,
+          canRestoreBanner: false,
+          savedAt: '2026-12-10T00:00:00.000Z',
+          avatarDataUri: 'data:image/png;base64,AA==',
+          bannerDataUri: null,
+        },
+      ],
+      tempDir
+    );
+
+    assert.equal(loadProfileBackupsForOwnerAccount('fb:userAlpha', '123456789012345678', tempDir).length, 1);
+    assert.equal(loadProfileBackupsForOwnerAccount('fb:userBeta', '123456789012345678', tempDir).length, 0);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });

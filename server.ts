@@ -21,8 +21,19 @@ import {
   type DiscordOAuthUser,
 } from './server/oauthHelpers.ts';
 import {
+  loadOwnerPreferences,
+  normalizeOwnerKey,
+  removeLegacyGlobalPreferencesFile,
+  saveOwnerPreferences,
+  loadProfileBackupsForOwnerAccount,
+  saveProfileBackupsForOwnerAccount,
+  verifyFirebaseIdToken,
+  type ProfileBackupRecord,
+} from './server/workspaceStore.ts';
+import {
   DEFAULT_APP_ID_BY_ACTIVITY_TYPE,
   FALLBACK_DISCORD_RPC_APP_IDS,
+  advanceActivityQueueIfNeeded,
   allocateUniqueActivityAppId,
   buildGatewayActivitiesPayload,
   createDefaultActivityItem,
@@ -30,7 +41,8 @@ import {
   decodeDiscordPublicFlagsBadges,
   filterDetectableGames,
   getActivityTypeLabel,
-  isPlayQuestType,
+  getEffectiveDurationSeconds,
+  isQuestAutoSolveEligible,
   parseDiscordQuestsWithStats,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -41,6 +53,7 @@ import {
   type RawDiscordQuest,
 } from './src/lib/questEngine.ts';
 import type {
+  AccountVoiceConfig,
   ActivityImageCheckResult,
   ActivityItem,
   ActivityTimerMode,
@@ -62,6 +75,8 @@ import type {
   ProfileBackupSummary,
   ProfileIdeaResult,
   ProfileSearchCategory,
+  QueueEpisodeItem,
+  QueueTrackItem,
   VoiceAnchorConfig,
 } from './src/lib/types.ts';
 
@@ -72,9 +87,16 @@ const DISCORD_API_V9 = 'https://discord.com/api/v9';
 const DISCORD_API_V10 = 'https://discord.com/api/v10';
 const DISCORD_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 const SESSION_COOKIE_NAME = 'nujuz_sid';
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const PREFS_FILE = path.join(DATA_DIR, 'preferences.json');
-const BACKUPS_FILE = path.join(DATA_DIR, 'profile-backups.json');
+
+const FIREBASE_PROJECT_ID = (() => {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    return parsed.projectId || 'gen-lang-client-0402859988';
+  } catch {
+    return 'gen-lang-client-0402859988';
+  }
+})();
 
 const DISCORD_DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9175 Chrome/131.0.6778.205 Electron/33.2.1 Safari/537.36';
@@ -144,71 +166,32 @@ async function buildDiscordUserHeaders(token: string): Promise<Record<string, st
   };
 }
 
-interface ProfileBackupRecord extends ProfileBackupSummary {
-  avatarDataUri: string | null;
-  bannerDataUri: string | null;
-}
-
-function loadProfileBackupsStore(): Record<string, ProfileBackupRecord[]> {
-  try {
-    if (!fs.existsSync(BACKUPS_FILE)) return {};
-    const raw = fs.readFileSync(BACKUPS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, ProfileBackupRecord[]>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveProfileBackupsStore(store: Record<string, ProfileBackupRecord[]>) {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(BACKUPS_FILE, JSON.stringify(store, null, 2), 'utf8');
-  } catch {
-    // Ignore filesystem errors gracefully
-  }
-}
-
 function toBackupSummaries(records: ProfileBackupRecord[]): ProfileBackupSummary[] {
   return records.map(({ avatarDataUri: _a, bannerDataUri: _b, ...rest }) => rest);
 }
 
-interface PersistedPreferences {
-  voiceConfig?: VoiceAnchorConfig;
-  presence?: PresenceConfig;
-  safeQuestMode?: boolean;
-  autoSolveNewQuests?: boolean;
-}
-
-function loadPersistedPreferences(): PersistedPreferences {
-  try {
-    if (!fs.existsSync(PREFS_FILE)) return {};
-    const raw = fs.readFileSync(PREFS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as PersistedPreferences;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function savePersistedPreferences(state: AppEngineState) {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    // Strictly non-secret UI/automation preferences only (NO tokens ever written to disk)
-    const payload: PersistedPreferences = {
-      voiceConfig: state.voiceConfig,
-      presence: state.presence,
-      safeQuestMode: state.safeQuestMode,
-      autoSolveNewQuests: state.autoSolveNewQuests,
+function sanitizeAccountVoiceConfigsMap(
+  raw: unknown
+): Record<string, AccountVoiceConfig> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, AccountVoiceConfig> = {};
+  for (const [accId, val] of Object.entries(raw as Record<string, unknown>).slice(0, 25)) {
+    if (!validateSnowflake(accId) || !val || typeof val !== 'object') continue;
+    const v = val as Partial<AccountVoiceConfig>;
+    result[accId] = {
+      accountId: accId,
+      enabled: Boolean(v.enabled),
+      guildId: typeof v.guildId === 'string' && validateSnowflake(v.guildId) ? v.guildId.trim() : '',
+      guildName: typeof v.guildName === 'string' && v.guildName.trim() ? v.guildName.trim().slice(0, 100) : 'لم يتم الاختيار',
+      channelId: typeof v.channelId === 'string' && validateSnowflake(v.channelId) ? v.channelId.trim() : '',
+      channelName: typeof v.channelName === 'string' && v.channelName.trim() ? v.channelName.trim().slice(0, 100) : 'لم يتم الاختيار',
+      selfMute: typeof v.selfMute === 'boolean' ? v.selfMute : true,
+      selfDeaf: typeof v.selfDeaf === 'boolean' ? v.selfDeaf : true,
+      autoReconnect: typeof v.autoReconnect === 'boolean' ? v.autoReconnect : true,
+      goLiveEnabled: Boolean(v.goLiveEnabled),
     };
-    fs.writeFileSync(PREFS_FILE, JSON.stringify(payload, null, 2), 'utf8');
-  } catch {
-    // Ignore filesystem errors gracefully
   }
+  return result;
 }
 
 interface GatewayHandle {
@@ -244,6 +227,7 @@ interface AccountRuntime {
 
 interface ServerSession {
   id: string;
+  ownerKey: string | null;
   createdAt: number;
   lastSeenAt: number;
   state: AppEngineState;
@@ -254,10 +238,62 @@ interface ServerSession {
 }
 
 const sessions = new Map<string, ServerSession>();
+const ownerSessions = new Map<string, ServerSession>();
 const externalAssetCache = new Map<string, { assetPath: string; appId: string }>();
 const uploadedMediaMap = new Map<string, { mime: string; data: Buffer; createdAt: number }>();
 let cachedDetectableGames: DetectableGame[] = [];
 let cachedGamesAt = 0;
+
+function persistSessionPreferences(session: ServerSession) {
+  if (!session.ownerKey) return;
+  saveOwnerPreferences(session.ownerKey, session.state);
+}
+
+function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: string) {
+  const prefs = loadOwnerPreferences(ownerKey);
+  if (prefs.voiceConfig) {
+    session.state.voiceConfig = {
+      ...session.state.voiceConfig,
+      ...prefs.voiceConfig,
+      watchStreamAccountIds: Array.isArray(prefs.voiceConfig.watchStreamAccountIds)
+        ? prefs.voiceConfig.watchStreamAccountIds
+        : [],
+    };
+  }
+  if (prefs.accountVoiceConfigs) {
+    session.state.accountVoiceConfigs = sanitizeAccountVoiceConfigsMap(prefs.accountVoiceConfigs);
+  }
+  if (prefs.presence) {
+    const rawActs = Array.isArray(prefs.presence.activities) ? prefs.presence.activities : [];
+    const defaultTypes: ActivityType[] = [0, 2, 3, 1, 5];
+    const hydratedActivities = defaultTypes.map((t) => {
+      const match = rawActs.find((a) => a && a.activityType === t);
+      return match ? createDefaultActivityItem(t, match) : createDefaultActivityItem(t);
+    });
+    session.state.presence = {
+      active: Boolean(prefs.presence.active),
+      onlineStatus: prefs.presence.onlineStatus || 'online',
+      applyToAllAccounts: Boolean(prefs.presence.applyToAllAccounts),
+      scheduleMode:
+        prefs.presence.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
+      timezone:
+        typeof prefs.presence.timezone === 'string' && prefs.presence.timezone.trim()
+          ? prefs.presence.timezone.trim()
+          : 'Asia/Riyadh',
+      activities: hydratedActivities,
+      startedAt: prefs.presence.startedAt ?? null,
+    };
+  }
+  if (typeof prefs.safeQuestMode === 'boolean') {
+    session.state.safeQuestMode = prefs.safeQuestMode;
+  }
+  if (typeof prefs.autoSolveNewQuests === 'boolean') {
+    session.state.autoSolveNewQuests = prefs.autoSolveNewQuests;
+  }
+  if (typeof prefs.includeDesktopPlayInAutoSolve === 'boolean') {
+    session.state.includeDesktopPlayInAutoSolve = prefs.includeDesktopPlayInAutoSolve;
+  }
+}
 
 function addLog(
   session: ServerSession,
@@ -296,49 +332,14 @@ function getSelectedAccount(session: ServerSession): AccountRuntime | null {
   return first ?? null;
 }
 
-function createSession(): ServerSession {
+function createSession(ownerKey: string | null = null): ServerSession {
+  const normalizedOwner = normalizeOwnerKey(ownerKey);
   const id = crypto.randomBytes(24).toString('hex');
   const initialState = createInitialEngineState();
-  const prefs = loadPersistedPreferences();
-  if (prefs.voiceConfig) {
-    initialState.voiceConfig = {
-      ...initialState.voiceConfig,
-      ...prefs.voiceConfig,
-      watchStreamAccountIds: Array.isArray(prefs.voiceConfig.watchStreamAccountIds)
-        ? prefs.voiceConfig.watchStreamAccountIds
-        : [],
-    };
-  }
-  if (prefs.presence) {
-    const rawActs = Array.isArray(prefs.presence.activities) ? prefs.presence.activities : [];
-    const defaultTypes: ActivityType[] = [0, 2, 3, 1, 5];
-    const hydratedActivities = defaultTypes.map((t) => {
-      const match = rawActs.find((a) => a && a.activityType === t);
-      return match ? createDefaultActivityItem(t, match) : createDefaultActivityItem(t);
-    });
-    initialState.presence = {
-      active: Boolean(prefs.presence.active),
-      onlineStatus: prefs.presence.onlineStatus || 'online',
-      applyToAllAccounts: Boolean(prefs.presence.applyToAllAccounts),
-      scheduleMode:
-        prefs.presence.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
-      timezone:
-        typeof prefs.presence.timezone === 'string' && prefs.presence.timezone.trim()
-          ? prefs.presence.timezone.trim()
-          : 'Asia/Riyadh',
-      activities: hydratedActivities,
-      startedAt: prefs.presence.startedAt ?? null,
-    };
-  }
-  if (typeof prefs.safeQuestMode === 'boolean') {
-    initialState.safeQuestMode = prefs.safeQuestMode;
-  }
-  if (typeof prefs.autoSolveNewQuests === 'boolean') {
-    initialState.autoSolveNewQuests = prefs.autoSolveNewQuests;
-  }
 
   const session: ServerSession = {
     id,
+    ownerKey: normalizedOwner,
     createdAt: Date.now(),
     lastSeenAt: Date.now(),
     state: initialState,
@@ -347,6 +348,11 @@ function createSession(): ServerSession {
     botUserId: null,
     botGw: createGatewayHandle(),
   };
+
+  if (normalizedOwner) {
+    hydrateSessionPreferencesFromDisk(session, normalizedOwner);
+    ownerSessions.set(normalizedOwner, session);
+  }
   sessions.set(id, session);
   return session;
 }
@@ -432,7 +438,7 @@ function computePresenceSignature(
   const sig = activeItems
     .map(
       (a) =>
-        `${a.activityType}:${a.name}:${a.details}:${a.stateText}:${a.imageUrl}:${a.button1Url}:${a.button2Url}:${a.episodeNumber}:${a.timerMode}:${a.durationMinutes ?? ''}:${a.startTime}-${a.endTime}`
+        `${a.activityType}:${a.name}:${a.details}:${a.stateText}:${a.imageUrl}:${a.button1Url}:${a.button2Url}:${a.episodeNumber}:${a.timerMode}:${getEffectiveDurationSeconds(a) ?? ''}:${a.startedAt ?? ''}:${a.startTime}-${a.endTime}`
     )
     .join('|');
   return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${sig}`;
@@ -495,90 +501,153 @@ function syncVoiceAndStreamGateway(session: ServerSession) {
     watcherEnabled,
     watchStreamAccountIds,
   } = session.state.voiceConfig;
-  const connected = session.state.voiceSession.connected;
-
-  if (!validateSnowflake(guildId)) return;
-
-  const targetChannel = connected && validateSnowflake(channelId) ? channelId : null;
+  const globalConnected = session.state.voiceSession.connected;
+  const globalChannel =
+    globalConnected && validateSnowflake(guildId) && validateSnowflake(channelId) ? channelId : null;
   const broadcaster = getSelectedAccount(session);
 
-  if (broadcaster && broadcaster.summary.gatewayStatus === 'ready') {
-    sendGatewayPayload(broadcaster.gw, 4, {
-      guild_id: guildId,
-      channel_id: targetChannel,
-      self_mute: selfMute,
-      self_deaf: selfDeaf,
-    });
-
-    if (targetChannel) {
-      broadcaster.summary.voiceConnected = true;
-      broadcaster.summary.voiceGuildId = guildId;
-      broadcaster.summary.voiceChannelId = targetChannel;
-      if (goLiveEnabled) {
-        broadcaster.summary.isStreaming = true;
-        sendGatewayPayload(broadcaster.gw, 18, {
-          type: 'guild',
-          guild_id: guildId,
-          channel_id: targetChannel,
-          preferred_region: null,
+  // 1) Handle independent per-account simultaneous voice channels first
+  const independentAccountIds = new Set<string>();
+  for (const account of session.accounts.values()) {
+    const cfg = session.state.accountVoiceConfigs[account.id];
+    if (cfg && cfg.enabled && validateSnowflake(cfg.guildId) && validateSnowflake(cfg.channelId)) {
+      independentAccountIds.add(account.id);
+      if (account.summary.gatewayStatus === 'ready') {
+        sendGatewayPayload(account.gw, 4, {
+          guild_id: cfg.guildId,
+          channel_id: cfg.channelId,
+          self_mute: cfg.selfMute,
+          self_deaf: cfg.selfDeaf,
         });
-        sendGatewayPayload(broadcaster.gw, 22, {
-          stream_key: `guild:${guildId}:${targetChannel}:${broadcaster.id}`,
-          paused: false,
-        });
-      } else {
-        broadcaster.summary.isStreaming = false;
-      }
-    } else {
-      broadcaster.summary.voiceConnected = false;
-      broadcaster.summary.voiceGuildId = null;
-      broadcaster.summary.voiceChannelId = null;
-      broadcaster.summary.isStreaming = false;
-      if (validateSnowflake(channelId)) {
-        sendGatewayPayload(broadcaster.gw, 19, {
-          stream_key: `guild:${guildId}:${channelId}:${broadcaster.id}`,
-        });
+        account.summary.voiceConnected = true;
+        account.summary.voiceGuildId = cfg.guildId;
+        account.summary.voiceGuildName = cfg.guildName;
+        account.summary.voiceChannelId = cfg.channelId;
+        account.summary.voiceChannelName = cfg.channelName;
+        account.summary.voiceSelfMute = cfg.selfMute;
+        account.summary.voiceSelfDeaf = cfg.selfDeaf;
+        account.summary.voiceGoLiveEnabled = cfg.goLiveEnabled;
+        if (cfg.goLiveEnabled) {
+          account.summary.isStreaming = true;
+          sendGatewayPayload(account.gw, 18, {
+            type: 'guild',
+            guild_id: cfg.guildId,
+            channel_id: cfg.channelId,
+            preferred_region: null,
+          });
+          sendGatewayPayload(account.gw, 22, {
+            stream_key: `guild:${cfg.guildId}:${cfg.channelId}:${account.id}`,
+            paused: false,
+          });
+        } else {
+          account.summary.isStreaming = false;
+          sendGatewayPayload(account.gw, 19, {
+            stream_key: `guild:${cfg.guildId}:${cfg.channelId}:${account.id}`,
+          });
+        }
       }
     }
   }
 
-  // Secondary accounts configured to watch the stream
-  for (const account of session.accounts.values()) {
-    if (broadcaster && account.id === broadcaster.id) continue;
-    if (account.summary.gatewayStatus !== 'ready') continue;
+  // 2) Fallback global Voice Anchor broadcaster & watchers for accounts NOT in independent rooms
+  if (validateSnowflake(guildId)) {
+    if (broadcaster && !independentAccountIds.has(broadcaster.id) && broadcaster.summary.gatewayStatus === 'ready') {
+      sendGatewayPayload(broadcaster.gw, 4, {
+        guild_id: guildId,
+        channel_id: globalChannel,
+        self_mute: selfMute,
+        self_deaf: selfDeaf,
+      });
 
-    const shouldWatch =
-      Boolean(targetChannel) &&
-      watcherEnabled &&
-      watchStreamAccountIds.includes(account.id);
+      if (globalChannel) {
+        broadcaster.summary.voiceConnected = true;
+        broadcaster.summary.voiceGuildId = guildId;
+        broadcaster.summary.voiceGuildName = session.state.voiceConfig.guildName;
+        broadcaster.summary.voiceChannelId = globalChannel;
+        broadcaster.summary.voiceChannelName = session.state.voiceConfig.channelName;
+        broadcaster.summary.voiceSelfMute = selfMute;
+        broadcaster.summary.voiceSelfDeaf = selfDeaf;
+        broadcaster.summary.voiceGoLiveEnabled = goLiveEnabled;
+        if (goLiveEnabled) {
+          broadcaster.summary.isStreaming = true;
+          sendGatewayPayload(broadcaster.gw, 18, {
+            type: 'guild',
+            guild_id: guildId,
+            channel_id: globalChannel,
+            preferred_region: null,
+          });
+          sendGatewayPayload(broadcaster.gw, 22, {
+            stream_key: `guild:${guildId}:${globalChannel}:${broadcaster.id}`,
+            paused: false,
+          });
+        } else {
+          broadcaster.summary.isStreaming = false;
+        }
+      } else {
+        broadcaster.summary.voiceConnected = false;
+        broadcaster.summary.voiceGuildId = null;
+        broadcaster.summary.voiceGuildName = null;
+        broadcaster.summary.voiceChannelId = null;
+        broadcaster.summary.voiceChannelName = null;
+        broadcaster.summary.isStreaming = false;
+        if (validateSnowflake(channelId)) {
+          sendGatewayPayload(broadcaster.gw, 19, {
+            stream_key: `guild:${guildId}:${channelId}:${broadcaster.id}`,
+          });
+        }
+      }
+    }
 
-    sendGatewayPayload(account.gw, 4, {
-      guild_id: guildId,
-      channel_id: shouldWatch ? targetChannel : null,
-      self_mute: true,
-      self_deaf: true,
-    });
+    for (const account of session.accounts.values()) {
+      if (independentAccountIds.has(account.id)) continue;
+      if (broadcaster && account.id === broadcaster.id) continue;
+      if (account.summary.gatewayStatus !== 'ready') continue;
 
-    account.summary.voiceConnected = shouldWatch;
-    account.summary.voiceGuildId = shouldWatch ? guildId : null;
-    account.summary.voiceChannelId = shouldWatch ? targetChannel : null;
-    account.summary.isStreaming = false;
+      const shouldWatch =
+        Boolean(globalChannel) &&
+        watcherEnabled &&
+        watchStreamAccountIds.includes(account.id);
 
-    if (shouldWatch && targetChannel && goLiveEnabled && broadcaster) {
-      sendGatewayPayload(account.gw, 20, {
-        stream_key: `guild:${guildId}:${targetChannel}:${broadcaster.id}`,
+      sendGatewayPayload(account.gw, 4, {
+        guild_id: guildId,
+        channel_id: shouldWatch ? globalChannel : null,
+        self_mute: true,
+        self_deaf: true,
+      });
+
+      account.summary.voiceConnected = shouldWatch;
+      account.summary.voiceGuildId = shouldWatch ? guildId : null;
+      account.summary.voiceGuildName = shouldWatch ? session.state.voiceConfig.guildName : null;
+      account.summary.voiceChannelId = shouldWatch ? globalChannel : null;
+      account.summary.voiceChannelName = shouldWatch ? session.state.voiceConfig.channelName : null;
+      account.summary.isStreaming = false;
+
+      if (shouldWatch && globalChannel && goLiveEnabled && broadcaster) {
+        sendGatewayPayload(account.gw, 20, {
+          stream_key: `guild:${guildId}:${globalChannel}:${broadcaster.id}`,
+        });
+      }
+    }
+
+    if (session.state.bot.gatewayStatus === 'ready') {
+      sendGatewayPayload(session.botGw, 4, {
+        guild_id: guildId,
+        channel_id: watcherEnabled ? globalChannel : null,
+        self_mute: true,
+        self_deaf: true,
       });
     }
-  }
-
-  // Official Bot in Voice
-  if (session.state.bot.gatewayStatus === 'ready') {
-    sendGatewayPayload(session.botGw, 4, {
-      guild_id: guildId,
-      channel_id: watcherEnabled ? targetChannel : null,
-      self_mute: true,
-      self_deaf: true,
-    });
+  } else {
+    // Ensure non-independent accounts disconnect cleanly if global guildId is cleared
+    for (const account of session.accounts.values()) {
+      if (independentAccountIds.has(account.id)) continue;
+      account.summary.voiceConnected = false;
+      account.summary.voiceGuildId = null;
+      account.summary.voiceGuildName = null;
+      account.summary.voiceChannelId = null;
+      account.summary.voiceChannelName = null;
+      account.summary.isStreaming = false;
+    }
   }
 
   syncAccountsArray(session);
@@ -631,7 +700,7 @@ function maybeInitVoiceConfigFromGuilds(session: ServerSession, guilds: DiscordG
     session.state.voiceConfig.channelId = guilds[0].voiceChannels[0].id;
     session.state.voiceConfig.channelName = guilds[0].voiceChannels[0].name;
   }
-  savePersistedPreferences(session.state);
+  persistSessionPreferences(session);
 }
 
 function triggerAccountRateLimit(
@@ -736,7 +805,8 @@ function connectAccountGateway(session: ServerSession, account: AccountRuntime) 
 
         syncAccountsArray(session);
         syncAccountPresence(session, account);
-        if (session.state.voiceSession.connected) {
+        const hasAnyActiveAccountRoom = Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled);
+        if (session.state.voiceSession.connected || hasAnyActiveAccountRoom) {
           syncVoiceAndStreamGateway(session);
         }
         addLog(
@@ -836,7 +906,10 @@ function connectBotGateway(session: ServerSession, token: string) {
 
       if (payload.op === 0 && payload.t === 'READY') {
         session.state.bot.gatewayStatus = 'ready';
-        if (session.state.voiceSession.connected) {
+        if (
+          session.state.voiceSession.connected ||
+          Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled)
+        ) {
           syncVoiceAndStreamGateway(session);
         }
         addLog(
@@ -916,7 +989,7 @@ async function fetchRealQuests(
 
   const data = (await res.json()) as RawDiscordQuest[] | { quests?: RawDiscordQuest[] };
   const { quests: parsed, expiredHiddenCount } = parseDiscordQuestsWithStats(data, runningIds, Date.now(), {
-    excludePlayQuests: true,
+    excludePlayQuests: false,
   });
   account.summary.quests = parsed;
   account.summary.expiredHiddenCount = expiredHiddenCount;
@@ -1000,7 +1073,6 @@ async function sendRealQuestTick(
 ) {
   if (
     quest.status !== 'running' ||
-    isPlayQuestType(quest.type) ||
     !validateSnowflake(quest.id)
   ) {
     return;
@@ -1034,12 +1106,20 @@ async function sendRealQuestTick(
         headers,
         body: JSON.stringify({ timestamp: nextTimestamp }),
       });
-    } else {
+    } else if (quest.type === 'STREAM_ON_DESKTOP') {
+      const accVoice = session.state.accountVoiceConfigs[account.id];
+      const streamGuildId =
+        accVoice?.enabled && validateSnowflake(accVoice.guildId)
+          ? accVoice.guildId
+          : session.state.voiceConfig.guildId;
+      const streamChannelId =
+        accVoice?.enabled && validateSnowflake(accVoice.channelId)
+          ? accVoice.channelId
+          : session.state.voiceConfig.channelId;
+
       const streamKey =
-        quest.type === 'STREAM_ON_DESKTOP' &&
-        validateSnowflake(session.state.voiceConfig.guildId) &&
-        validateSnowflake(session.state.voiceConfig.channelId)
-          ? `guild:${session.state.voiceConfig.guildId}:${session.state.voiceConfig.channelId}:${account.id}`
+        validateSnowflake(streamGuildId) && validateSnowflake(streamChannelId)
+          ? `guild:${streamGuildId}:${streamChannelId}:${account.id}`
           : `call:${account.id}:1`;
 
       resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
@@ -1050,6 +1130,36 @@ async function sendRealQuestTick(
           terminal: false,
         }),
       });
+    } else {
+      // PLAY_ACTIVITY, ACHIEVEMENT_IN_ACTIVITY, PLAY_ON_DESKTOP, ACHIEVEMENT_IN_GAME
+      const primaryPayload: Record<string, unknown> = {
+        stream_key: `call:${account.id}:1`,
+        terminal: false,
+      };
+      if (quest.applicationId && validateSnowflake(quest.applicationId)) {
+        primaryPayload.application_id = quest.applicationId;
+      }
+
+      resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(primaryPayload),
+      });
+
+      if (resp.status === 400) {
+        resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ stream_key: `call:${account.id}:1`, terminal: false }),
+        });
+      }
+      if (resp.status === 400) {
+        resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ terminal: false }),
+        });
+      }
     }
 
     if (resp.status === 429) {
@@ -1093,7 +1203,11 @@ async function sendRealQuestTick(
     };
 
     quest.lastError = null;
-    const reportedVal = Number(payload.progress?.[quest.type]?.value);
+    const directVal = Number(payload.progress?.[quest.type]?.value);
+    const fallbackVal = payload.progress
+      ? Number(Object.values(payload.progress)[0]?.value)
+      : NaN;
+    const reportedVal = Number.isFinite(directVal) ? directVal : fallbackVal;
     if (Number.isFinite(reportedVal)) {
       quest.progressSeconds = Math.min(
         quest.targetSeconds,
@@ -1445,6 +1559,7 @@ function detectImageMimeFromBuffer(buf: Buffer): string | null {
 }
 
 async function createAndStoreProfileBackup(
+  session: ServerSession,
   account: AccountRuntime,
   label: string
 ): Promise<ProfileBackupRecord> {
@@ -1472,11 +1587,9 @@ async function createAndStoreProfileBackup(
     savedAt: new Date().toISOString(),
   };
 
-  const store = loadProfileBackupsStore();
-  const existing = Array.isArray(store[account.id]) ? store[account.id] : [];
+  const existing = loadProfileBackupsForOwnerAccount(session.ownerKey, account.id);
   const nextList = [record, ...existing].slice(0, 5);
-  store[account.id] = nextList;
-  saveProfileBackupsStore(store);
+  saveProfileBackupsForOwnerAccount(session.ownerKey, account.id, nextList);
   account.summary.profileBackups = toBackupSummaries(nextList);
   return record;
 }
@@ -1636,10 +1749,8 @@ async function fetchDiscordProfileAndBadges(
     account.summary.avatarUrl = avatarUrl;
     account.summary.globalName = profile.globalName;
     account.summary.profile = profile;
-    const backupsStore = loadProfileBackupsStore();
-    if (Array.isArray(backupsStore[account.id])) {
-      account.summary.profileBackups = toBackupSummaries(backupsStore[account.id]);
-    }
+    const ownerBackups = loadProfileBackupsForOwnerAccount(session.ownerKey, account.id);
+    account.summary.profileBackups = toBackupSummaries(ownerBackups);
     syncAccountsArray(session);
     return profile;
   } catch {
@@ -1716,7 +1827,8 @@ async function autoScanAndSolveAccountQuests(
     session.state.lastAutoQuestScanAt = new Date().toISOString();
     session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
 
-    const eligibleQuests = quests.filter((q) => !isPlayQuestType(q.type));
+    const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
+    const eligibleQuests = quests.filter((q) => isQuestAutoSolveEligible(q.type, includeDesktop));
     const newQuests = eligibleQuests.filter((q) => !prevIds.has(q.id) && q.status === 'available');
     const availableQuests = eligibleQuests.filter((q) => q.status === 'available');
     const runningQuests = eligibleQuests.filter((q) => q.status === 'running');
@@ -1728,7 +1840,8 @@ async function autoScanAndSolveAccountQuests(
     ) {
       account.summary.quests = startAllIncompleteQuests(
         account.summary.quests,
-        session.state.safeQuestMode
+        session.state.safeQuestMode,
+        includeDesktop
       );
       syncAccountsArray(session);
       syncAccountPresence(session, account);
@@ -1764,7 +1877,7 @@ async function autoScanAndSolveAccountQuests(
   }
 }
 
-// 1-second scheduler for multi-account Safe Quests, 30s Auto-Quest Watcher, Scheduled Presence & Voice Stream Badge
+// 1-second scheduler for multi-account Safe Quests, 30s Auto-Quest Watcher, Auto-Advance Presence Queues & Voice Rooms
 setInterval(() => {
   const now = Date.now();
   for (const [id, session] of sessions.entries()) {
@@ -1774,10 +1887,56 @@ setInterval(() => {
       }
       closeGatewayHandle(session.botGw);
       sessions.delete(id);
+      if (session.ownerKey && ownerSessions.get(session.ownerKey)?.id === id) {
+        ownerSessions.delete(session.ownerKey);
+      }
       continue;
     }
 
+    // Auto-advance Watching Episodes & Listening Tracks when real duration completes
+    if (session.state.presence.active && Array.isArray(session.state.presence.activities)) {
+      const fallbackStart = session.state.presence.startedAt
+        ? Date.parse(session.state.presence.startedAt)
+        : now;
+      const safeFallback = Number.isFinite(fallbackStart) ? fallbackStart : now;
+      let anyQueueAdvanced = false;
+      const updatedItems: ActivityItem[] = [];
+
+      session.state.presence.activities = session.state.presence.activities.map((item) => {
+        const res = advanceActivityQueueIfNeeded(item, now, safeFallback);
+        if (res.updated) {
+          anyQueueAdvanced = true;
+          updatedItems.push(res.item);
+          if (res.logMessage) {
+            addLog(session, 'presence', res.logMessage, 'info');
+          }
+          return res.item;
+        }
+        return item;
+      });
+
+      if (anyQueueAdvanced) {
+        persistSessionPreferences(session);
+        const sel = getSelectedAccount(session);
+        if (sel) {
+          void resolveExternalAssetsForActivities(
+            sel.token,
+            updatedItems,
+            session.botUserId,
+            null
+          ).then(() => {
+            syncAllAccountsPresence(session);
+          }).catch(() => {
+            syncAllAccountsPresence(session);
+          });
+        } else {
+          syncAllAccountsPresence(session);
+        }
+      }
+    }
+
     let earliestNextScan = Number.POSITIVE_INFINITY;
+    const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
 
     for (const account of session.accounts.values()) {
       if (account.rateLimitedUntilMs > 0 && now >= account.rateLimitedUntilMs) {
@@ -1786,6 +1945,12 @@ setInterval(() => {
       }
       if (now < account.rateLimitedUntilMs) {
         continue;
+      }
+
+      // Per-account voice streaming timer tick
+      if (account.summary.voiceConnected && account.summary.isStreaming) {
+        account.summary.voiceStreamDurationSeconds =
+          (account.summary.voiceStreamDurationSeconds ?? 0) + 1;
       }
 
       // 30-second Auto Quest Watcher & Solver
@@ -1834,7 +1999,7 @@ setInterval(() => {
       ) {
         account.nextAutoQueueAt = 0;
         const nextAvail = account.summary.quests.find(
-          (q) => q.status === 'available' && !isPlayQuestType(q.type)
+          (q) => q.status === 'available' && isQuestAutoSolveEligible(q.type, includeDesktop)
         );
         if (nextAvail) {
           nextAvail.status = 'running';
@@ -1928,9 +2093,20 @@ function requireSession(req: AuthedRequest, res: Response, next: NextFunction) {
     res.status(403).json({ error: 'طلب غير موثق المصدر.' });
     return;
   }
-  const session = getSessionFromRequest(req);
-  if (!session) {
-    res.status(401).json({ error: 'انتهت صلاحية الجلسة.' });
+  let session = getSessionFromRequest(req);
+  if (!session || !session.ownerKey) {
+    // Allow automatic binding only if caller holds a valid Discord OAuth cookie
+    const oauthSid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+    const oauthEntry = getOAuthSession(oauthSid);
+    if (oauthEntry?.user?.id) {
+      const dcOwnerKey = normalizeOwnerKey(`dc:${oauthEntry.user.id}`);
+      if (dcOwnerKey) {
+        session = ownerSessions.get(dcOwnerKey) ?? createSession(dcOwnerKey);
+      }
+    }
+  }
+  if (!session || !session.ownerKey) {
+    res.status(401).json({ error: 'يرجى تسجيل الدخول للمتابعة (الجلسة غير موثقة).' });
     return;
   }
   session.lastSeenAt = Date.now();
@@ -1939,6 +2115,7 @@ function requireSession(req: AuthedRequest, res: Response, next: NextFunction) {
 }
 
 async function startServer() {
+  removeLegacyGlobalPreferencesFile();
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
@@ -2132,6 +2309,9 @@ async function startServer() {
         ? new Date(Date.now() + 30_000).toISOString()
         : null;
     }
+    if (typeof body.includeDesktopPlayInAutoSolve === 'boolean') {
+      session.state.includeDesktopPlayInAutoSolve = body.includeDesktopPlayInAutoSolve;
+    }
     if (typeof body.badgeHoursTotal === 'number' && Number.isFinite(body.badgeHoursTotal) && body.badgeHoursTotal >= 0) {
       session.state.voiceSession.badgeHoursTotal = Math.max(
         session.state.voiceSession.badgeHoursTotal,
@@ -2156,6 +2336,12 @@ async function startServer() {
           typeof vc.watcherEnabled === 'boolean' ? vc.watcherEnabled : session.state.voiceConfig.watcherEnabled,
       };
     }
+    if (body.accountVoiceConfigs && typeof body.accountVoiceConfigs === 'object') {
+      session.state.accountVoiceConfigs = {
+        ...session.state.accountVoiceConfigs,
+        ...sanitizeAccountVoiceConfigsMap(body.accountVoiceConfigs),
+      };
+    }
     if (body.presence && typeof body.presence === 'object') {
       const pr = body.presence as Partial<PresenceConfig>;
       const allowedTypes: ActivityType[] = [0, 2, 3, 1, 5];
@@ -2171,8 +2357,88 @@ async function startServer() {
         }),
       };
     }
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     res.json({ state: session.state });
+  });
+
+  app.post('/api/session/bind-auth', async (req, res) => {
+    if (!validateSameOriginOrXhr(req)) {
+      res.status(403).json({ error: 'طلب غير موثق المصدر.' });
+      return;
+    }
+
+    let resolvedOwnerKey: string | null = null;
+    const rawIdToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    if (rawIdToken) {
+      const verified = await verifyFirebaseIdToken(rawIdToken, FIREBASE_PROJECT_ID);
+      if (!verified) {
+        res.status(401).json({ error: 'رمز التحقق من الهوية غير صالح أو منتهي الصلاحية.' });
+        return;
+      }
+      resolvedOwnerKey = normalizeOwnerKey(`fb:${verified.uid}`);
+    } else {
+      const oauthSid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+      const oauthEntry = getOAuthSession(oauthSid);
+      if (oauthEntry?.user?.id) {
+        resolvedOwnerKey = normalizeOwnerKey(`dc:${oauthEntry.user.id}`);
+      }
+    }
+
+    if (!resolvedOwnerKey) {
+      res.status(401).json({ error: 'لم يتم العثور على هوية موثقة لربط الجلسة.' });
+      return;
+    }
+
+    const currentSession = getSessionFromRequest(req);
+    let targetSession = ownerSessions.get(resolvedOwnerKey) ?? null;
+
+    if (!targetSession) {
+      if (
+        currentSession &&
+        currentSession.ownerKey === null &&
+        currentSession.accounts.size === 0 &&
+        !currentSession.botToken
+      ) {
+        currentSession.ownerKey = resolvedOwnerKey;
+        ownerSessions.set(resolvedOwnerKey, currentSession);
+        hydrateSessionPreferencesFromDisk(currentSession, resolvedOwnerKey);
+        targetSession = currentSession;
+      } else {
+        targetSession = createSession(resolvedOwnerKey);
+      }
+    }
+
+    targetSession.lastSeenAt = Date.now();
+    syncAccountsArray(targetSession);
+    setSessionCookie(req, res, targetSession.id);
+    res.json({ sessionToken: targetSession.id, state: targetSession.state, bound: true });
+  });
+
+  app.post('/api/session/logout', (req, res) => {
+    if (!validateSameOriginOrXhr(req)) {
+      res.status(403).json({ error: 'طلب غير موثق المصدر.' });
+      return;
+    }
+    const session = getSessionFromRequest(req);
+    if (session) {
+      for (const acc of session.accounts.values()) {
+        closeGatewayHandle(acc.gw);
+      }
+      session.accounts.clear();
+      closeGatewayHandle(session.botGw);
+      session.botToken = null;
+      session.botUserId = null;
+      sessions.delete(session.id);
+      if (session.ownerKey && ownerSessions.get(session.ownerKey)?.id === session.id) {
+        ownerSessions.delete(session.ownerKey);
+      }
+    }
+
+    const oauthSid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+    deleteOAuthSession(oauthSid);
+    res.clearCookie(OAUTH_SESSION_COOKIE_NAME, BASE_OAUTH_COOKIE_OPTIONS);
+    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    res.json({ ok: true });
   });
 
   app.post('/api/session/init', (req, res) => {
@@ -2180,14 +2446,22 @@ async function startServer() {
       res.status(403).json({ error: 'طلب غير موثق المصدر.' });
       return;
     }
+    const oauthSid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+    const oauthEntry = getOAuthSession(oauthSid);
+    const oauthOwnerKey = oauthEntry?.user?.id ? normalizeOwnerKey(`dc:${oauthEntry.user.id}`) : null;
+
     let session = getSessionFromRequest(req);
-    if (!session) {
-      session = createSession();
+    if (oauthOwnerKey) {
+      session = ownerSessions.get(oauthOwnerKey) ?? createSession(oauthOwnerKey);
+    } else if (!session || session.ownerKey !== null) {
+      // Unauthenticated browser init strictly receives an isolated empty transient state
+      session = createSession(null);
     } else {
       session.lastSeenAt = Date.now();
     }
+
     setSessionCookie(req, res, session.id);
-    res.json({ sessionToken: session.id, state: session.state });
+    res.json({ sessionToken: session.id, state: session.state, authenticated: Boolean(session.ownerKey) });
   });
 
   app.get('/api/state', requireSession, (req: AuthedRequest, res) => {
@@ -2202,13 +2476,13 @@ async function startServer() {
     res.json({ games: filterDetectableGames(games, q, 24) });
   });
 
-  // Public Internet Music Search (iTunes API -> real song covers & metadata)
+  // Public Internet Music Search (iTunes API -> real song covers, genre, & track durationSeconds)
   app.get('/api/search/music', requireSession, async (req: AuthedRequest, res) => {
     const q = (typeof req.query.q === 'string' ? req.query.q : '').trim() || 'Fairuz';
     try {
       const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
         q.slice(0, 80)
-      )}&media=music&entity=song&limit=10`;
+      )}&media=music&entity=song&limit=15`;
       const r = await fetch(url, { signal: AbortSignal.timeout(4500) });
       if (!r.ok) {
         res.json({ tracks: [] });
@@ -2220,6 +2494,8 @@ async function startServer() {
           trackName?: string;
           artistName?: string;
           collectionName?: string;
+          primaryGenreName?: string;
+          trackTimeMillis?: number;
           artworkUrl100?: string;
           trackViewUrl?: string;
         }>;
@@ -2231,10 +2507,63 @@ async function startServer() {
           title: t.trackName!,
           artist: t.artistName!,
           album: t.collectionName || '',
+          genre: t.primaryGenreName || '',
+          durationSeconds:
+            typeof t.trackTimeMillis === 'number' && Number.isFinite(t.trackTimeMillis) && t.trackTimeMillis > 5000
+              ? Math.round(t.trackTimeMillis / 1000)
+              : 180,
           coverUrl: t.artworkUrl100!.replace('100x100bb', '600x600bb'),
           trackViewUrl: t.trackViewUrl,
         }));
       res.json({ tracks });
+    } catch {
+      res.json({ tracks: [] });
+    }
+  });
+
+  // Fetch same-artist / same-genre related tracks to auto-build continuous listening queues
+  app.get('/api/search/music/related', requireSession, async (req: AuthedRequest, res) => {
+    const artist = (typeof req.query.artist === 'string' ? req.query.artist : '').trim();
+    const genre = (typeof req.query.genre === 'string' ? req.query.genre : '').trim();
+    const excludeId = (typeof req.query.excludeId === 'string' ? req.query.excludeId : '').trim();
+    const queryTerm = artist || genre || 'Top Hits';
+    try {
+      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
+        queryTerm.slice(0, 80)
+      )}&media=music&entity=song&limit=15`;
+      const r = await fetch(url, { signal: AbortSignal.timeout(4500) });
+      if (!r.ok) {
+        res.json({ tracks: [] });
+        return;
+      }
+      const data = (await r.json()) as {
+        results?: Array<{
+          trackId?: number;
+          trackName?: string;
+          artistName?: string;
+          collectionName?: string;
+          primaryGenreName?: string;
+          trackTimeMillis?: number;
+          artworkUrl100?: string;
+          trackViewUrl?: string;
+        }>;
+      };
+      const tracks: MusicTrackResult[] = (data.results ?? [])
+        .filter((t) => t.trackName && t.artistName && t.artworkUrl100 && String(t.trackId ?? '') !== excludeId)
+        .map((t, idx) => ({
+          id: String(t.trackId ?? idx),
+          title: t.trackName!,
+          artist: t.artistName!,
+          album: t.collectionName || '',
+          genre: t.primaryGenreName || genre,
+          durationSeconds:
+            typeof t.trackTimeMillis === 'number' && Number.isFinite(t.trackTimeMillis) && t.trackTimeMillis > 5000
+              ? Math.round(t.trackTimeMillis / 1000)
+              : 180,
+          coverUrl: t.artworkUrl100!.replace('100x100bb', '600x600bb'),
+          trackViewUrl: t.trackViewUrl,
+        }));
+      res.json({ tracks: tracks.slice(0, 12) });
     } catch {
       res.json({ tracks: [] });
     }
@@ -2397,6 +2726,8 @@ async function startServer() {
                 id
                 title { romaji english }
                 format
+                episodes
+                duration
                 coverImage { extraLarge large }
                 bannerImage
                 siteUrl
@@ -2419,6 +2750,8 @@ async function startServer() {
           id?: number;
           name?: string;
           genres?: string[];
+          runtime?: number | null;
+          averageRuntime?: number | null;
           url?: string;
           image?: { medium?: string; original?: string } | null;
         };
@@ -2429,12 +2762,14 @@ async function startServer() {
         const img = s.image?.original || s.image?.medium || '';
         if (!img) continue;
         seenTitles.add(s.name.toLowerCase());
+        const rt = Number(s.runtime || s.averageRuntime);
         results.push({
           id: `tv-${s.id ?? results.length}`,
           title: s.name,
           subtitle: (s.genres && s.genres.slice(0, 2).join(' · ')) || 'مسلسل / عرض',
           imageUrl: img,
           url: s.url || '',
+          durationMinutes: Number.isFinite(rt) && rt > 0 ? Math.round(rt) : 42,
         });
       }
     }
@@ -2447,6 +2782,8 @@ async function startServer() {
               id?: number;
               title?: { romaji?: string; english?: string };
               format?: string;
+              episodes?: number | null;
+              duration?: number | null;
               coverImage?: { extraLarge?: string; large?: string };
               bannerImage?: string;
               siteUrl?: string;
@@ -2465,6 +2802,8 @@ async function startServer() {
           subtitle: m.format ? `أنمي / فيلم · ${m.format}` : 'أنمي / فيديو',
           imageUrl: img,
           url: m.siteUrl || '',
+          durationMinutes: typeof m.duration === 'number' && m.duration > 0 ? Math.round(m.duration) : 24,
+          episodeCount: typeof m.episodes === 'number' && m.episodes > 0 ? m.episodes : null,
         });
       }
     }
@@ -2475,6 +2814,7 @@ async function startServer() {
           trackId?: number;
           trackName?: string;
           artistName?: string;
+          trackTimeMillis?: number;
           artworkUrl100?: string;
           trackViewUrl?: string;
         }>;
@@ -2492,6 +2832,126 @@ async function startServer() {
     }
 
     res.json({ shows: results.slice(0, 12) });
+  });
+
+  // Fetch real season/episode numbers and real episode durations for a selected show
+  app.get('/api/search/shows/:showId/episodes', requireSession, async (req: AuthedRequest, res) => {
+    const showId = String(req.params.showId || '').trim();
+    const fallbackMinutes = Math.max(1, Math.min(240, Number(req.query.durationMinutes) || 24));
+    const totalEpisodesHint = Math.max(0, Math.min(2000, Number(req.query.episodeCount) || 0));
+
+    const episodes: QueueEpisodeItem[] = [];
+
+    if (showId.startsWith('tv-')) {
+      const numericId = showId.slice(3).replace(/\D/g, '');
+      if (numericId) {
+        try {
+          const epRes = await fetch(`https://api.tvmaze.com/shows/${numericId}/episodes`, {
+            signal: AbortSignal.timeout(4500),
+          });
+          if (epRes.ok) {
+            const rawEps = (await epRes.json().catch(() => [])) as Array<{
+              id?: number;
+              season?: number;
+              number?: number;
+              name?: string;
+              runtime?: number | null;
+              url?: string;
+            }>;
+            for (const ep of rawEps.slice(0, 150)) {
+              const season = typeof ep.season === 'number' && ep.season > 0 ? ep.season : 1;
+              const num = typeof ep.number === 'number' && ep.number > 0 ? ep.number : episodes.length + 1;
+              const rtMin = typeof ep.runtime === 'number' && ep.runtime > 0 ? ep.runtime : fallbackMinutes;
+              episodes.push({
+                id: `tv-ep-${ep.id ?? `${season}-${num}`}`,
+                season,
+                episode: num,
+                title: (ep.name || `الحلقة ${num}`).slice(0, 100),
+                durationSeconds: Math.max(60, Math.round(rtMin * 60)),
+                url: sanitizeHttpUrl(ep.url || ''),
+              });
+            }
+          }
+        } catch {
+          // fallback below
+        }
+      }
+    } else if (showId.startsWith('ani-')) {
+      const numericId = Number(showId.slice(4).replace(/\D/g, ''));
+      if (Number.isFinite(numericId) && numericId > 0) {
+        try {
+          const aniRes = await fetch('https://graphql.anilist.co', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              query: `query ($id: Int) {
+                Media(id: $id) {
+                  episodes
+                  duration
+                  siteUrl
+                  streamingEpisodes {
+                    title
+                    url
+                  }
+                }
+              }`,
+              variables: { id: numericId },
+            }),
+            signal: AbortSignal.timeout(4500),
+          });
+          if (aniRes.ok) {
+            const payload = (await aniRes.json().catch(() => ({}))) as {
+              data?: {
+                Media?: {
+                  episodes?: number | null;
+                  duration?: number | null;
+                  siteUrl?: string;
+                  streamingEpisodes?: Array<{ title?: string; url?: string }>;
+                };
+              };
+            };
+            const m = payload.data?.Media;
+            const epDurMin = typeof m?.duration === 'number' && m.duration > 0 ? m.duration : fallbackMinutes;
+            const epDurSec = Math.max(60, Math.round(epDurMin * 60));
+            const total =
+              typeof m?.episodes === 'number' && m.episodes > 0
+                ? Math.min(150, m.episodes)
+                : Math.min(150, totalEpisodesHint || 24);
+            const streamEps = Array.isArray(m?.streamingEpisodes) ? m.streamingEpisodes : [];
+            for (let i = 1; i <= total; i += 1) {
+              const streamMeta = streamEps[i - 1];
+              episodes.push({
+                id: `ani-${numericId}-ep-${i}`,
+                season: 1,
+                episode: i,
+                title: (streamMeta?.title || `الحلقة ${i}`).slice(0, 100),
+                durationSeconds: epDurSec,
+                url: sanitizeHttpUrl(streamMeta?.url || m?.siteUrl || ''),
+              });
+            }
+          }
+        } catch {
+          // fallback below
+        }
+      }
+    }
+
+    if (episodes.length === 0) {
+      const count = Math.min(50, Math.max(12, totalEpisodesHint || 24));
+      const epDurSec = Math.max(60, Math.round(fallbackMinutes * 60));
+      for (let i = 1; i <= count; i += 1) {
+        episodes.push({
+          id: `${showId || 'show'}-ep-${i}`,
+          season: 1,
+          episode: i,
+          title: `الحلقة ${i}`,
+          durationSeconds: epDurSec,
+          url: '',
+        });
+      }
+    }
+
+    res.json({ episodes });
   });
 
   // Multi-Source Luxury, Gaming, Anime, Video/GIF, Steam, Wallhaven & Discord Server Profile Search
@@ -3321,13 +3781,14 @@ async function startServer() {
     }
     closeGatewayHandle(acc.gw);
     session.accounts.delete(accountId);
+    delete session.state.accountVoiceConfigs[accountId];
     session.state.voiceConfig.watchStreamAccountIds =
       session.state.voiceConfig.watchStreamAccountIds.filter((id) => id !== accountId);
     if (session.state.selectedAccountId === accountId) {
       session.state.selectedAccountId = null;
     }
     syncAccountsArray(session);
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     addLog(session, 'bot', `تم فصل الحساب (${acc.summary.username}) من الجلسة.`, 'info');
     res.json({ state: session.state });
   });
@@ -3366,13 +3827,38 @@ async function startServer() {
   app.post('/api/quests/safety-mode', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     session.state.safeQuestMode = Boolean(req.body?.safeQuestMode);
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     addLog(
       session,
       'quests',
       session.state.safeQuestMode
         ? 'تم تفعيل وضع الحماية من حظر الكويستات (إنجاز متسلسل وتوقيت بشري آمن).'
         : 'تم التبديل إلى التشغيل المتوازي للمهام.',
+      'info'
+    );
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/quests/include-desktop-play', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    session.state.includeDesktopPlayInAutoSolve = Boolean(req.body?.includeDesktopPlayInAutoSolve);
+    persistSessionPreferences(session);
+
+    if (session.state.autoSolveNewQuests && session.accounts.size > 0) {
+      await Promise.allSettled(
+        Array.from(session.accounts.values()).map((acc) =>
+          autoScanAndSolveAccountQuests(session, acc)
+        )
+      );
+      syncAccountsArray(session);
+    }
+
+    addLog(
+      session,
+      'quests',
+      session.state.includeDesktopPlayInAutoSolve
+        ? 'تم تضمين مهام لعب الكمبيوتر (15 دقيقة) في الحل التلقائي مع ألعاب داخل ديسكورد والفيديو.'
+        : 'التركيز التلقائي الآن على ألعاب وأنشطة داخل ديسكورد والفيديو والبث (ويمكن تشغيل مهام الكمبيوتر يدوياً).',
       'info'
     );
     res.json({ state: session.state });
@@ -3386,7 +3872,7 @@ async function startServer() {
     } else {
       session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
     }
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
 
     if (session.state.autoSolveNewQuests && session.accounts.size > 0) {
       await Promise.allSettled(
@@ -3401,7 +3887,7 @@ async function startServer() {
       session,
       'quests',
       session.state.autoSolveNewQuests
-        ? 'تم تفعيل الحل التلقائي الفوري للمهام (فحص وتشغيل أي كويست جديد كل 30 ثانية مع استبعاد مهام اللعب).'
+        ? 'تم تفعيل الحل التلقائي الفوري للمهام (ألعاب وأنشطة داخل ديسكورد، الفيديو، والبث كل 30 ثانية).'
         : 'تم إيقاف الفحص التلقائي كل 30 ثانية.',
       'info'
     );
@@ -3415,8 +3901,9 @@ async function startServer() {
       res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
     }
+    const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
     const incomplete = account.summary.quests.filter(
-      (q) => q.status === 'available' && !isPlayQuestType(q.type)
+      (q) => q.status === 'available' && isQuestAutoSolveEligible(q.type, includeDesktop)
     );
     if (incomplete.length === 0) {
       res.json({ state: session.state });
@@ -3425,13 +3912,14 @@ async function startServer() {
 
     account.summary.quests = startAllIncompleteQuests(
       account.summary.quests,
-      session.state.safeQuestMode
+      session.state.safeQuestMode,
+      includeDesktop
     );
     syncAccountsArray(session);
     syncAccountPresence(session, account);
 
     for (const q of account.summary.quests) {
-      if (q.status === 'running' && !isPlayQuestType(q.type)) {
+      if (q.status === 'running') {
         account.nextQuestTickAt.set(q.id, 0);
         void sendRealQuestTick(session, account, q);
       }
@@ -3458,8 +3946,8 @@ async function startServer() {
     }
 
     const quest = account.summary.quests.find((q) => q.id === questId);
-    if (!quest || isPlayQuestType(quest.type)) {
-      res.status(404).json({ error: 'المهمة غير موجودة أو مستبعدة (مهام اللعب داخل ديسكورد مستبعدة).' });
+    if (!quest) {
+      res.status(404).json({ error: 'المهمة غير موجودة أو انتهت صلاحيتها.' });
       return;
     }
     if (quest.status === 'completed') {
@@ -3474,18 +3962,25 @@ async function startServer() {
     syncAccountPresence(session, account);
 
     if (nextStatus === 'running') {
-      if (
-        quest.type === 'STREAM_ON_DESKTOP' &&
-        !session.state.voiceSession.connected &&
-        validateSnowflake(session.state.voiceConfig.guildId) &&
-        validateSnowflake(session.state.voiceConfig.channelId)
-      ) {
-        session.state.voiceConfig.goLiveEnabled = true;
-        session.state.voiceSession.connected = true;
-        session.state.voiceSession.accountInRoom = true;
-        session.state.voiceSession.isStreaming = true;
-        savePersistedPreferences(session.state);
-        syncVoiceAndStreamGateway(session);
+      if (quest.type === 'STREAM_ON_DESKTOP' && !account.summary.voiceConnected) {
+        const indCfg = session.state.accountVoiceConfigs[account.id];
+        if (indCfg && validateSnowflake(indCfg.guildId) && validateSnowflake(indCfg.channelId)) {
+          indCfg.enabled = true;
+          indCfg.goLiveEnabled = true;
+          persistSessionPreferences(session);
+          syncVoiceAndStreamGateway(session);
+        } else if (
+          !session.state.voiceSession.connected &&
+          validateSnowflake(session.state.voiceConfig.guildId) &&
+          validateSnowflake(session.state.voiceConfig.channelId)
+        ) {
+          session.state.voiceConfig.goLiveEnabled = true;
+          session.state.voiceSession.connected = true;
+          session.state.voiceSession.accountInRoom = true;
+          session.state.voiceSession.isStreaming = true;
+          persistSessionPreferences(session);
+          syncVoiceAndStreamGateway(session);
+        }
       }
       account.nextQuestTickAt.set(quest.id, 0);
       await sendRealQuestTick(session, account, quest);
@@ -3601,6 +4096,7 @@ async function startServer() {
         await fetchDiscordProfileAndBadges(session, acc);
       }
       await createAndStoreProfileBackup(
+        session,
         acc,
         `نسخة تلقائية قبل التعديل (${new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })})`
       );
@@ -3798,8 +4294,7 @@ async function startServer() {
       return;
     }
     const backupId = typeof req.body?.backupId === 'string' ? req.body.backupId.trim() : '';
-    const store = loadProfileBackupsStore();
-    const list = Array.isArray(store[acc.id]) ? store[acc.id] : [];
+    const list = loadProfileBackupsForOwnerAccount(session.ownerKey, acc.id);
     const target = backupId ? list.find((b) => b.id === backupId) : list[0];
     if (!target) {
       res.status(404).json({ error: 'لا توجد نسخة سابقة محفوظة لهذا الحساب.' });
@@ -4013,11 +4508,61 @@ async function startServer() {
           ? Math.round(rawDuration)
           : null;
 
+      const rawDurationSeconds = Number(raw?.durationSeconds);
+      const durationSeconds =
+        Number.isFinite(rawDurationSeconds) && rawDurationSeconds > 0 && rawDurationSeconds <= 86400
+          ? Math.round(rawDurationSeconds)
+          : durationMinutes
+            ? durationMinutes * 60
+            : null;
+
       const rawTimerMode = raw?.timerMode;
       const timerMode: ActivityTimerMode =
         rawTimerMode === 'countup_limit' || rawTimerMode === 'countdown'
           ? rawTimerMode
           : 'countup_open';
+
+      const sanitizedEpisodesQueue: QueueEpisodeItem[] = Array.isArray(raw?.episodesQueue)
+        ? raw.episodesQueue
+            .filter((ep) => ep && typeof ep === 'object')
+            .slice(0, 150)
+            .map((ep, idx) => ({
+              id: typeof ep.id === 'string' && ep.id ? ep.id.slice(0, 80) : `ep-${idx + 1}`,
+              season: Math.max(1, Math.round(Number(ep.season) || 1)),
+              episode: Math.max(1, Math.round(Number(ep.episode) || idx + 1)),
+              title: typeof ep.title === 'string' ? ep.title.trim().slice(0, 100) : `الحلقة ${idx + 1}`,
+              durationSeconds: Math.max(60, Math.min(86400, Math.round(Number(ep.durationSeconds) || 1440))),
+              url: typeof ep.url === 'string' ? sanitizeHttpUrl(ep.url) : '',
+            }))
+        : [];
+
+      const sanitizedTracksQueue: QueueTrackItem[] = Array.isArray(raw?.tracksQueue)
+        ? raw.tracksQueue
+            .filter((tr) => tr && typeof tr === 'object' && typeof tr.title === 'string' && tr.title.trim())
+            .slice(0, 50)
+            .map((tr, idx) => ({
+              id: typeof tr.id === 'string' && tr.id ? tr.id.slice(0, 80) : `tr-${idx + 1}`,
+              title: tr.title.trim().slice(0, 128),
+              artist: typeof tr.artist === 'string' ? tr.artist.trim().slice(0, 128) : '',
+              album: typeof tr.album === 'string' ? tr.album.trim().slice(0, 128) : '',
+              genre: typeof tr.genre === 'string' ? tr.genre.trim().slice(0, 64) : '',
+              coverUrl: sanitizeHttpUrl(typeof tr.coverUrl === 'string' ? tr.coverUrl : ''),
+              trackViewUrl: sanitizeHttpUrl(typeof tr.trackViewUrl === 'string' ? tr.trackViewUrl : ''),
+              durationSeconds: Math.max(15, Math.min(3600, Math.round(Number(tr.durationSeconds) || 180))),
+            }))
+        : [];
+
+      const maxQueueIdx =
+        t === 2
+          ? Math.max(0, sanitizedTracksQueue.length - 1)
+          : t === 3
+            ? Math.max(0, sanitizedEpisodesQueue.length - 1)
+            : 0;
+      const rawQueueIdx = Number(raw?.currentQueueIndex);
+      const currentQueueIndex =
+        Number.isFinite(rawQueueIdx) && rawQueueIdx >= 0
+          ? Math.min(maxQueueIdx, Math.round(rawQueueIdx))
+          : 0;
 
       return createDefaultActivityItem(t, {
         enabled: Boolean(raw?.enabled),
@@ -4046,9 +4591,21 @@ async function startServer() {
         endTime: sanitizeHHMM(raw?.endTime, defaults.endTime),
         episodeNumber:
           typeof raw?.episodeNumber === 'string' ? raw.episodeNumber.trim().slice(0, 48) : '',
+        seasonNumber:
+          typeof raw?.seasonNumber === 'string' ? raw.seasonNumber.trim().slice(0, 24) : '',
+        showId:
+          typeof raw?.showId === 'string' && raw.showId.trim()
+            ? raw.showId.trim().slice(0, 64)
+            : null,
         durationMinutes,
+        durationSeconds,
         timerMode,
         autoStopOnTimerEnd: typeof raw?.autoStopOnTimerEnd === 'boolean' ? raw.autoStopOnTimerEnd : true,
+        autoAdvanceQueue:
+          typeof raw?.autoAdvanceQueue === 'boolean' ? raw.autoAdvanceQueue : t === 2 || t === 3,
+        currentQueueIndex,
+        episodesQueue: sanitizedEpisodesQueue,
+        tracksQueue: sanitizedTracksQueue,
       });
     });
 
@@ -4064,7 +4621,7 @@ async function startServer() {
         activities: sanitizedActivities,
         startedAt: null,
       };
-      savePersistedPreferences(session.state);
+      persistSessionPreferences(session);
       syncAllAccountsPresence(session);
       addLog(session, 'presence', 'تم إيقاف وتصفير جميع مؤقتات الحالات المخصصة.', 'info');
       res.json({ state: session.state, assetWarnings: [] });
@@ -4094,7 +4651,7 @@ async function startServer() {
       startedAt: new Date().toISOString(),
     };
 
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     syncAllAccountsPresence(session);
 
     const activeNow = resolveActiveScheduledActivities(session.state.presence, Date.now());
@@ -4133,7 +4690,7 @@ async function startServer() {
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
     }
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     syncAllAccountsPresence(session);
     addLog(session, 'presence', 'تم إيقاف الحالات المخصصة وإلغاء جميع المؤقتات فوراً.', 'info');
     res.json({ state: session.state });
@@ -4174,6 +4731,19 @@ async function startServer() {
   app.post('/api/discord/disconnect', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     for (const acc of session.accounts.values()) {
+      if (acc.summary.voiceConnected && acc.summary.voiceGuildId) {
+        if (acc.summary.isStreaming && acc.summary.voiceChannelId) {
+          sendGatewayPayload(acc.gw, 19, {
+            stream_key: `guild:${acc.summary.voiceGuildId}:${acc.summary.voiceChannelId}:${acc.id}`,
+          });
+        }
+        sendGatewayPayload(acc.gw, 4, {
+          guild_id: acc.summary.voiceGuildId,
+          channel_id: null,
+          self_mute: true,
+          self_deaf: true,
+        });
+      }
       closeGatewayHandle(acc.gw);
     }
     session.accounts.clear();
@@ -4181,7 +4751,7 @@ async function startServer() {
     session.botToken = null;
     session.botUserId = null;
     session.state = createInitialEngineState();
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     addLog(session, 'bot', 'تم فصل جميع الحسابات والبوت ومسح مفاتيح الجلسة من الذاكرة.', 'info');
     res.json({ state: session.state });
   });
@@ -4236,7 +4806,7 @@ async function startServer() {
       watchStreamAccountIds: watchIds,
     };
 
-    savePersistedPreferences(session.state);
+    persistSessionPreferences(session);
     if (session.state.voiceSession.connected) {
       syncVoiceAndStreamGateway(session);
     }
@@ -4305,6 +4875,202 @@ async function startServer() {
     };
     syncVoiceAndStreamGateway(session);
     addLog(session, 'voice', 'تمت مغادرة الروم الصوتي وإيقاف البث.', 'warning');
+    res.json({ state: session.state });
+  });
+
+  // Per-account simultaneous voice room controls (each account can enter a different server & channel at the same time)
+  app.post('/api/voice/accounts/:accountId/join', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const accountId = String(req.params.accountId || '').trim();
+    const acc = session.accounts.get(accountId);
+    if (!acc) {
+      res.status(404).json({ error: 'الحساب غير موجود في جلستك الحالية.' });
+      return;
+    }
+
+    const prev = session.state.accountVoiceConfigs[accountId];
+    const body = req.body ?? {};
+    const guildId =
+      typeof body.guildId === 'string' && body.guildId.trim()
+        ? body.guildId.trim()
+        : prev?.guildId || session.state.voiceConfig.guildId;
+    const channelId =
+      typeof body.channelId === 'string' && body.channelId.trim()
+        ? body.channelId.trim()
+        : prev?.channelId || session.state.voiceConfig.channelId;
+
+    if (!validateSnowflake(guildId) || !validateSnowflake(channelId)) {
+      res.status(400).json({ error: 'يرجى تحديد السيرفر والروم الصوتي الصالح لهذا الحساب.' });
+      return;
+    }
+
+    const matchedGuild = acc.summary.guilds.find((g) => g.id === guildId);
+    const matchedCh = matchedGuild?.voiceChannels.find((c) => c.id === channelId);
+    const guildName =
+      typeof body.guildName === 'string' && body.guildName.trim()
+        ? body.guildName.trim().slice(0, 100)
+        : matchedGuild?.name || prev?.guildName || `سيرفر (${guildId.slice(-4)})`;
+    const channelName =
+      typeof body.channelName === 'string' && body.channelName.trim()
+        ? body.channelName.trim().slice(0, 100)
+        : matchedCh?.name || prev?.channelName || `روم (${channelId.slice(-4)})`;
+
+    session.state.accountVoiceConfigs[accountId] = {
+      accountId,
+      enabled: true,
+      guildId,
+      guildName,
+      channelId,
+      channelName,
+      selfMute: typeof body.selfMute === 'boolean' ? body.selfMute : (prev?.selfMute ?? true),
+      selfDeaf: typeof body.selfDeaf === 'boolean' ? body.selfDeaf : (prev?.selfDeaf ?? true),
+      autoReconnect:
+        typeof body.autoReconnect === 'boolean' ? body.autoReconnect : (prev?.autoReconnect ?? true),
+      goLiveEnabled:
+        typeof body.goLiveEnabled === 'boolean' ? body.goLiveEnabled : (prev?.goLiveEnabled ?? false),
+    };
+
+    persistSessionPreferences(session);
+    syncVoiceAndStreamGateway(session);
+    addLog(
+      session,
+      'voice',
+      `دخل حساب (${acc.summary.username}) الروم المستقل «${channelName}» في «${guildName}»${
+        session.state.accountVoiceConfigs[accountId].goLiveEnabled ? ' مع بث Go-Live' : ''
+      }.`,
+      'success'
+    );
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/voice/accounts/:accountId/leave', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const accountId = String(req.params.accountId || '').trim();
+    const acc = session.accounts.get(accountId);
+    if (!acc) {
+      res.status(404).json({ error: 'الحساب غير موجود في جلستك الحالية.' });
+      return;
+    }
+
+    const cfg = session.state.accountVoiceConfigs[accountId];
+    const activeGuild = acc.summary.voiceGuildId || cfg?.guildId;
+    const activeChan = acc.summary.voiceChannelId || cfg?.channelId;
+    if (cfg) {
+      cfg.enabled = false;
+    }
+    if (acc.summary.gatewayStatus === 'ready' && activeGuild && validateSnowflake(activeGuild)) {
+      if (acc.summary.isStreaming && activeChan && validateSnowflake(activeChan)) {
+        sendGatewayPayload(acc.gw, 19, {
+          stream_key: `guild:${activeGuild}:${activeChan}:${acc.id}`,
+        });
+      }
+      sendGatewayPayload(acc.gw, 4, {
+        guild_id: activeGuild,
+        channel_id: null,
+        self_mute: true,
+        self_deaf: true,
+      });
+    }
+    acc.summary.voiceConnected = false;
+    acc.summary.voiceGuildId = null;
+    acc.summary.voiceGuildName = null;
+    acc.summary.voiceChannelId = null;
+    acc.summary.voiceChannelName = null;
+    acc.summary.isStreaming = false;
+
+    persistSessionPreferences(session);
+    syncVoiceAndStreamGateway(session);
+    addLog(session, 'voice', `خرج حساب (${acc.summary.username}) من الروم الصوتي.`, 'warning');
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/voice/accounts/join-all', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    if (session.accounts.size === 0) {
+      res.status(400).json({ error: 'يرجى ربط حساب واحد على الأقل أولاً.' });
+      return;
+    }
+    let joinedCount = 0;
+    for (const acc of session.accounts.values()) {
+      const existing = session.state.accountVoiceConfigs[acc.id];
+      const fallbackGuild = acc.summary.guilds[0];
+      const guildId =
+        existing?.guildId && validateSnowflake(existing.guildId)
+          ? existing.guildId
+          : validateSnowflake(session.state.voiceConfig.guildId)
+            ? session.state.voiceConfig.guildId
+            : fallbackGuild?.id || '';
+      const channelId =
+        existing?.channelId && validateSnowflake(existing.channelId)
+          ? existing.channelId
+          : validateSnowflake(session.state.voiceConfig.channelId)
+            ? session.state.voiceConfig.channelId
+            : fallbackGuild?.voiceChannels[0]?.id || '';
+      if (!validateSnowflake(guildId) || !validateSnowflake(channelId)) continue;
+      const g = acc.summary.guilds.find((x) => x.id === guildId);
+      const c = g?.voiceChannels.find((x) => x.id === channelId);
+      session.state.accountVoiceConfigs[acc.id] = {
+        accountId: acc.id,
+        enabled: true,
+        guildId,
+        guildName: existing?.guildName || g?.name || session.state.voiceConfig.guildName || `سيرفر (${guildId.slice(-4)})`,
+        channelId,
+        channelName: existing?.channelName || c?.name || session.state.voiceConfig.channelName || `روم (${channelId.slice(-4)})`,
+        selfMute: existing?.selfMute ?? session.state.voiceConfig.selfMute,
+        selfDeaf: existing?.selfDeaf ?? session.state.voiceConfig.selfDeaf,
+        autoReconnect: existing?.autoReconnect ?? true,
+        goLiveEnabled: existing?.goLiveEnabled ?? session.state.voiceConfig.goLiveEnabled,
+      };
+      joinedCount += 1;
+    }
+    if (joinedCount === 0) {
+      res.status(400).json({ error: 'يرجى اختيار روم صوتي صالح لحساب واحد على الأقل أولاً.' });
+      return;
+    }
+    persistSessionPreferences(session);
+    syncVoiceAndStreamGateway(session);
+    addLog(session, 'voice', `تم إدخال ${joinedCount} حساب في روماتهم الصوتية بالتوازي.`, 'success');
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/voice/accounts/leave-all', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    for (const acc of session.accounts.values()) {
+      const cfg = session.state.accountVoiceConfigs[acc.id];
+      const activeGuild = acc.summary.voiceGuildId || cfg?.guildId;
+      const activeChan = acc.summary.voiceChannelId || cfg?.channelId;
+      if (cfg) cfg.enabled = false;
+      if (acc.summary.gatewayStatus === 'ready' && activeGuild && validateSnowflake(activeGuild)) {
+        if (acc.summary.isStreaming && activeChan && validateSnowflake(activeChan)) {
+          sendGatewayPayload(acc.gw, 19, {
+            stream_key: `guild:${activeGuild}:${activeChan}:${acc.id}`,
+          });
+        }
+        sendGatewayPayload(acc.gw, 4, {
+          guild_id: activeGuild,
+          channel_id: null,
+          self_mute: true,
+          self_deaf: true,
+        });
+      }
+      acc.summary.voiceConnected = false;
+      acc.summary.voiceGuildId = null;
+      acc.summary.voiceGuildName = null;
+      acc.summary.voiceChannelId = null;
+      acc.summary.voiceChannelName = null;
+      acc.summary.isStreaming = false;
+    }
+    session.state.voiceSession = {
+      ...session.state.voiceSession,
+      connected: false,
+      accountInRoom: false,
+      watcherInRoom: false,
+      isStreaming: false,
+      viewerCount: 0,
+    };
+    persistSessionPreferences(session);
+    syncVoiceAndStreamGateway(session);
+    addLog(session, 'voice', 'تم إخراج جميع الحسابات من كافة الرومات الصوتية.', 'warning');
     res.json({ state: session.state });
   });
 

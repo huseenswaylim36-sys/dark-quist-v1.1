@@ -14,6 +14,7 @@ import {
 import { OperationType, db, handleFirestoreError } from './firebase';
 import type { DiscordOAuthUser } from './types';
 import type {
+  AccountVoiceConfig,
   ActivityItem,
   AppEngineState,
   DiscordOnlineStatus,
@@ -24,6 +25,7 @@ import type {
 export interface CloudWorkspacePayload {
   safeQuestMode: boolean;
   autoSolveNewQuests: boolean;
+  includeDesktopPlayInAutoSolve?: boolean;
   badgeHoursTotal: number;
   completedQuestsCount: number;
   discordId?: string;
@@ -42,6 +44,7 @@ export interface CloudWorkspacePayload {
   voiceAutoReconnect?: boolean;
   voiceGoLiveEnabled?: boolean;
   voiceWatcherEnabled?: boolean;
+  accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
 }
 
 export interface DecryptedSavedAccount {
@@ -124,7 +127,53 @@ export async function decryptAccountTokenForUser(
   }
 }
 
+function sanitizeAccountVoiceConfigsForFirestore(
+  configs: Record<string, AccountVoiceConfig> | undefined
+): Record<string, AccountVoiceConfig> {
+  if (!configs || typeof configs !== 'object') return {};
+  const result: Record<string, AccountVoiceConfig> = {};
+  for (const [accountId, cfg] of Object.entries(configs).slice(0, 20)) {
+    if (!/^[0-9]{10,32}$/.test(accountId) || !cfg || typeof cfg !== 'object') continue;
+    result[accountId] = {
+      accountId,
+      enabled: Boolean(cfg.enabled),
+      guildId: String(cfg.guildId || '').slice(0, 32),
+      guildName: String(cfg.guildName || 'لم يتم الاختيار').slice(0, 100),
+      channelId: String(cfg.channelId || '').slice(0, 32),
+      channelName: String(cfg.channelName || 'لم يتم الاختيار').slice(0, 100),
+      selfMute: Boolean(cfg.selfMute),
+      selfDeaf: Boolean(cfg.selfDeaf),
+      autoReconnect: cfg.autoReconnect !== false,
+      goLiveEnabled: Boolean(cfg.goLiveEnabled),
+    };
+  }
+  return result;
+}
+
 function sanitizeActivityForFirestore(item: ActivityItem): Record<string, unknown> {
+  const safeTracks = Array.isArray(item.tracksQueue)
+    ? item.tracksQueue.slice(0, 15).map((t) => ({
+        id: String(t.id || '').slice(0, 48),
+        title: String(t.title || '').slice(0, 128),
+        artist: String(t.artist || '').slice(0, 128),
+        album: String(t.album || '').slice(0, 128),
+        genre: t.genre ? String(t.genre).slice(0, 64) : '',
+        coverUrl: String(t.coverUrl || '').slice(0, 350),
+        trackViewUrl: t.trackViewUrl ? String(t.trackViewUrl).slice(0, 350) : '',
+        durationSeconds: Math.max(15, Math.min(36000, Math.round(Number(t.durationSeconds) || 180))),
+      }))
+    : [];
+  const safeEpisodes = Array.isArray(item.episodesQueue)
+    ? item.episodesQueue.slice(0, 40).map((ep) => ({
+        id: String(ep.id || '').slice(0, 48),
+        season: Math.max(1, Math.min(200, Math.round(Number(ep.season) || 1))),
+        episode: Math.max(1, Math.min(5000, Math.round(Number(ep.episode) || 1))),
+        title: String(ep.title || '').slice(0, 128),
+        durationSeconds: Math.max(60, Math.min(43200, Math.round(Number(ep.durationSeconds) || 1440))),
+        url: ep.url ? String(ep.url).slice(0, 350) : '',
+      }))
+    : [];
+
   return {
     id: String(item.id || '').slice(0, 64),
     enabled: Boolean(item.enabled),
@@ -145,12 +194,22 @@ function sanitizeActivityForFirestore(item: ActivityItem): Record<string, unknow
     startTime: String(item.startTime || '09:00').slice(0, 10),
     endTime: String(item.endTime || '17:00').slice(0, 10),
     episodeNumber: String(item.episodeNumber || '').slice(0, 48),
+    seasonNumber: String(item.seasonNumber || '').slice(0, 24),
+    showId: item.showId ? String(item.showId).slice(0, 64) : null,
     durationMinutes:
       typeof item.durationMinutes === 'number' && Number.isFinite(item.durationMinutes)
         ? Math.max(1, Math.min(720, Math.round(item.durationMinutes)))
         : null,
+    durationSeconds:
+      typeof item.durationSeconds === 'number' && Number.isFinite(item.durationSeconds)
+        ? Math.max(10, Math.min(43200, Math.round(item.durationSeconds)))
+        : null,
     timerMode: item.timerMode || 'countup_open',
     autoStopOnTimerEnd: item.autoStopOnTimerEnd !== false,
+    autoAdvanceQueue: Boolean(item.autoAdvanceQueue),
+    currentQueueIndex: Math.max(0, Math.round(Number(item.currentQueueIndex) || 0)),
+    episodesQueue: safeEpisodes,
+    tracksQueue: safeTracks,
   };
 }
 
@@ -302,6 +361,10 @@ export async function ensureAndLoadCloudWorkspace(params: {
       typeof existingData.autoSolveNewQuests === 'boolean'
         ? existingData.autoSolveNewQuests
         : fallbackState.autoSolveNewQuests,
+    includeDesktopPlayInAutoSolve:
+      typeof existingData.includeDesktopPlayInAutoSolve === 'boolean'
+        ? existingData.includeDesktopPlayInAutoSolve
+        : Boolean(fallbackState.includeDesktopPlayInAutoSolve),
     badgeHoursTotal:
       typeof existingData.badgeHoursTotal === 'number'
         ? existingData.badgeHoursTotal
@@ -371,6 +434,12 @@ export async function ensureAndLoadCloudWorkspace(params: {
       typeof existingData.voiceWatcherEnabled === 'boolean'
         ? existingData.voiceWatcherEnabled
         : fallbackState.voiceConfig.watcherEnabled,
+    accountVoiceConfigs:
+      existingData.accountVoiceConfigs && typeof existingData.accountVoiceConfigs === 'object'
+        ? sanitizeAccountVoiceConfigsForFirestore(
+            existingData.accountVoiceConfigs as Record<string, AccountVoiceConfig>
+          )
+        : fallbackState.accountVoiceConfigs,
   };
 
   return { workspace, savedAccounts };

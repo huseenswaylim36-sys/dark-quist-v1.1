@@ -17,8 +17,9 @@ import {
   syncWorkspaceProgressToCloud,
 } from './lib/cloudWorkspace';
 import { auth, googleProvider } from './lib/firebase';
-import { isPlayQuestType } from './lib/questEngine';
+import { createInitialEngineState } from './lib/questEngine';
 import type {
+  AccountVoiceConfig,
   ActivityImageCheckResult,
   ActivityItem,
   AppEngineState,
@@ -30,8 +31,42 @@ import type {
   PresenceScheduleMode,
   ProfileIdeaResult,
   ProfileSearchCategory,
+  QueueEpisodeItem,
   VoiceAnchorConfig,
 } from './lib/types';
+
+interface LocalOwnerWorkspaceMirror {
+  accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+  includeDesktopPlayInAutoSolve?: boolean;
+}
+
+function readLocalOwnerMirror(ownerKey: string | null): LocalOwnerWorkspaceMirror {
+  if (!ownerKey) return {};
+  try {
+    const raw = localStorage.getItem(`damnit_ws_${ownerKey}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as LocalOwnerWorkspaceMirror;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalOwnerMirror(
+  ownerKey: string | null,
+  state: AppEngineState
+) {
+  if (!ownerKey) return;
+  try {
+    const payload: LocalOwnerWorkspaceMirror = {
+      accountVoiceConfigs: state.accountVoiceConfigs ?? {},
+      includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
+    };
+    localStorage.setItem(`damnit_ws_${ownerKey}`, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('quests');
@@ -53,13 +88,22 @@ export default function App() {
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'discord-session'>('synced');
 
   const sessionTokenRef = useRef<string | null>(null);
-  const cloudHydratedUidRef = useRef<string | null>(null);
+  const boundOwnerKeyRef = useRef<string | null>(null);
+  const hydratedOwnerKeyRef = useRef<string | null>(null);
   const lastSyncedSignatureRef = useRef<string>('');
   const latestStateRef = useRef<AppEngineState | null>(null);
 
   useEffect(() => {
     latestStateRef.current = engineState;
   }, [engineState]);
+
+  const activeOwnerKey = useMemo(() => {
+    if (firebaseUser) return `fb:${firebaseUser.uid}`;
+    if (discordStatus.connected && discordStatus.user?.id) {
+      return `dc:${discordStatus.user.id}`;
+    }
+    return null;
+  }, [firebaseUser, discordStatus.connected, discordStatus.user?.id]);
 
   const authorizedFetch = useCallback(
     async (url: string, options?: RequestInit): Promise<Response> => {
@@ -124,6 +168,35 @@ export default function App() {
     }
   }, []);
 
+  const bindAuthenticatedSession = useCallback(
+    async (user: User | null, discordConnected: boolean): Promise<boolean> => {
+      try {
+        let payload: { idToken?: string } = {};
+        if (user) {
+          const idToken = await user.getIdToken();
+          payload = { idToken };
+        } else if (!discordConnected) {
+          return false;
+        }
+        const res = await authorizedFetch('/api/session/bind-auth', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) return false;
+        const data = (await res.json()) as {
+          sessionToken: string;
+          state: AppEngineState;
+        };
+        sessionTokenRef.current = data.sessionToken;
+        setEngineState(data.state);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [authorizedFetch]
+  );
+
   useEffect(() => {
     let firebaseLoaded = false;
     let discordLoaded = false;
@@ -134,7 +207,6 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (!user) {
-        cloudHydratedUidRef.current = null;
         lastSyncedSignatureRef.current = '';
       }
       firebaseLoaded = true;
@@ -153,79 +225,144 @@ export default function App() {
 
   const isAuthenticated = Boolean(firebaseUser || discordStatus.connected);
 
-  // Hydrate cloud workspace & auto-restore saved Discord accounts once signed in with Firebase
+  // Bind authenticated owner session & hydrate per-owner cloud/local workspace
   useEffect(() => {
-    if (!authReady || !firebaseUser || !engineState || !sessionTokenRef.current) return;
-    if (cloudHydratedUidRef.current === firebaseUser.uid) return;
-    cloudHydratedUidRef.current = firebaseUser.uid;
+    if (!authReady || !engineState) return;
+    if (!activeOwnerKey) {
+      boundOwnerKeyRef.current = null;
+      hydratedOwnerKeyRef.current = null;
+      return;
+    }
+    if (hydratedOwnerKeyRef.current === activeOwnerKey && boundOwnerKeyRef.current === activeOwnerKey) {
+      return;
+    }
 
     let cancelled = false;
-    const hydrateFromCloud = async () => {
-      setCloudSyncStatus('syncing');
+    const bindAndHydrate = async () => {
+      setCloudSyncStatus(firebaseUser ? 'syncing' : 'discord-session');
       try {
-        const { workspace, savedAccounts } = await ensureAndLoadCloudWorkspace({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email,
-          displayName: firebaseUser.displayName,
-          photoUrl: firebaseUser.photoURL,
-          discordUser: discordStatus.user,
-          fallbackState: engineState,
-        });
-        if (cancelled) return;
-
-        const nextVoice = buildWorkspaceVoicePatch(workspace, engineState.voiceConfig);
-        const hydrateRes = await authorizedFetch('/api/workspace/hydrate', {
-          method: 'POST',
-          body: JSON.stringify({
-            safeQuestMode: workspace.safeQuestMode,
-            autoSolveNewQuests: workspace.autoSolveNewQuests,
-            badgeHoursTotal: workspace.badgeHoursTotal,
-            voiceConfig: nextVoice,
-            presence: {
-              onlineStatus: workspace.presenceOnlineStatus,
-              scheduleMode: workspace.presenceScheduleMode,
-              timezone: workspace.presenceTimezone,
-              activities: workspace.presenceActivities,
-            },
-          }),
-        });
-        if (hydrateRes.ok && !cancelled) {
-          const payload = (await hydrateRes.json()) as { state: AppEngineState };
-          setEngineState(payload.state);
-        }
-
-        // Restore saved Discord accounts not yet connected in RAM
-        const currentIds = new Set(
-          (latestStateRef.current?.accounts ?? []).map((a) => a.id)
+        const bound = await bindAuthenticatedSession(
+          firebaseUser,
+          discordStatus.connected
         );
-        for (const saved of savedAccounts) {
-          if (cancelled) break;
-          if (currentIds.has(saved.discordId)) continue;
-          try {
-            const addRes = await authorizedFetch('/api/accounts/add', {
-              method: 'POST',
-              body: JSON.stringify({ userToken: saved.token }),
-            });
-            if (addRes.ok && !cancelled) {
-              const added = (await addRes.json()) as { state?: AppEngineState };
-              if (added.state) setEngineState(added.state);
+        if (!bound || cancelled) {
+          return;
+        }
+        boundOwnerKeyRef.current = activeOwnerKey;
+        hydratedOwnerKeyRef.current = activeOwnerKey;
+
+        const localMirror = readLocalOwnerMirror(activeOwnerKey);
+
+        if (firebaseUser) {
+          const { workspace, savedAccounts } = await ensureAndLoadCloudWorkspace({
+            uid: firebaseUser.uid,
+            email: firebaseUser.email,
+            displayName: firebaseUser.displayName,
+            photoUrl: firebaseUser.photoURL,
+            discordUser: discordStatus.user,
+            fallbackState: latestStateRef.current ?? engineState,
+          });
+          if (cancelled) return;
+
+          const baseVoice = latestStateRef.current?.voiceConfig ?? engineState.voiceConfig;
+          const nextVoice = buildWorkspaceVoicePatch(workspace, baseVoice);
+          const mergedAccountVoice = {
+            ...(localMirror.accountVoiceConfigs ?? {}),
+            ...(workspace.accountVoiceConfigs ?? {}),
+          };
+          const hydrateRes = await authorizedFetch('/api/workspace/hydrate', {
+            method: 'POST',
+            body: JSON.stringify({
+              safeQuestMode: workspace.safeQuestMode,
+              autoSolveNewQuests: workspace.autoSolveNewQuests,
+              includeDesktopPlayInAutoSolve:
+                typeof localMirror.includeDesktopPlayInAutoSolve === 'boolean'
+                  ? localMirror.includeDesktopPlayInAutoSolve
+                  : Boolean(workspace.includeDesktopPlayInAutoSolve),
+              badgeHoursTotal: workspace.badgeHoursTotal,
+              voiceConfig: nextVoice,
+              accountVoiceConfigs: mergedAccountVoice,
+              presence: {
+                onlineStatus: workspace.presenceOnlineStatus,
+                scheduleMode: workspace.presenceScheduleMode,
+                timezone: workspace.presenceTimezone,
+                activities: workspace.presenceActivities,
+              },
+            }),
+          });
+          if (hydrateRes.ok && !cancelled) {
+            const payload = (await hydrateRes.json()) as { state: AppEngineState };
+            setEngineState(payload.state);
+          }
+
+          // Restore saved Discord accounts strictly owned by this authenticated user
+          const currentIds = new Set(
+            (latestStateRef.current?.accounts ?? []).map((a) => a.id)
+          );
+          for (const saved of savedAccounts) {
+            if (cancelled) break;
+            if (currentIds.has(saved.discordId)) continue;
+            try {
+              const addRes = await authorizedFetch('/api/accounts/add', {
+                method: 'POST',
+                body: JSON.stringify({ userToken: saved.token }),
+              });
+              if (addRes.ok && !cancelled) {
+                const added = (await addRes.json()) as { state?: AppEngineState };
+                if (added.state) setEngineState(added.state);
+              }
+            } catch {
+              // Keep loading remaining saved accounts
             }
-          } catch {
-            // Keep loading remaining saved accounts
+          }
+        } else if (
+          (localMirror.accountVoiceConfigs &&
+            Object.keys(localMirror.accountVoiceConfigs).length > 0) ||
+          typeof localMirror.includeDesktopPlayInAutoSolve === 'boolean'
+        ) {
+          const hydrateRes = await authorizedFetch('/api/workspace/hydrate', {
+            method: 'POST',
+            body: JSON.stringify({
+              accountVoiceConfigs: localMirror.accountVoiceConfigs ?? {},
+              includeDesktopPlayInAutoSolve: Boolean(localMirror.includeDesktopPlayInAutoSolve),
+            }),
+          });
+          if (hydrateRes.ok && !cancelled) {
+            const payload = (await hydrateRes.json()) as { state: AppEngineState };
+            setEngineState(payload.state);
           }
         }
       } catch (err) {
-        console.error('Cloud hydration error:', err);
+        console.error('Owner session bind/hydration error:', err);
       } finally {
-        if (!cancelled) setCloudSyncStatus('synced');
+        if (!cancelled) {
+          setCloudSyncStatus(firebaseUser ? 'synced' : 'discord-session');
+        }
       }
     };
 
-    void hydrateFromCloud();
+    void bindAndHydrate();
     return () => {
       cancelled = true;
     };
-  }, [authReady, firebaseUser, engineState, discordStatus.user, authorizedFetch]);
+  }, [
+    authReady,
+    activeOwnerKey,
+    firebaseUser,
+    discordStatus.connected,
+    discordStatus.user,
+    engineState,
+    bindAuthenticatedSession,
+    authorizedFetch,
+  ]);
+
+  // Keep owner-scoped local mirror updated with non-secret multi-voice & desktop-play preferences
+  useEffect(() => {
+    if (!engineState || !activeOwnerKey || boundOwnerKeyRef.current !== activeOwnerKey) {
+      return;
+    }
+    writeLocalOwnerMirror(activeOwnerKey, engineState);
+  }, [engineState, activeOwnerKey]);
 
   // Link Discord OAuth user metadata into Firebase doc if user links Discord after Google sign-in
   useEffect(() => {
@@ -235,7 +372,11 @@ export default function App() {
 
   // Debounced cloud progress sync whenever meaningful workspace state changes
   useEffect(() => {
-    if (!firebaseUser || !engineState || cloudHydratedUidRef.current !== firebaseUser.uid) {
+    if (
+      !firebaseUser ||
+      !engineState ||
+      hydratedOwnerKeyRef.current !== `fb:${firebaseUser.uid}`
+    ) {
       return;
     }
 
@@ -246,6 +387,7 @@ export default function App() {
     const sig = JSON.stringify({
       safeQuestMode: engineState.safeQuestMode,
       autoSolveNewQuests: engineState.autoSolveNewQuests,
+      includeDesktopPlayInAutoSolve: Boolean(engineState.includeDesktopPlayInAutoSolve),
       badgeHoursTotal: Math.floor(engineState.voiceSession.badgeHoursTotal * 100) / 100,
       completedQuestsCount,
       presence: {
@@ -255,6 +397,7 @@ export default function App() {
         activities: engineState.presence.activities,
       },
       voiceConfig: engineState.voiceConfig,
+      accountVoiceConfigs: engineState.accountVoiceConfigs,
     });
 
     if (!lastSyncedSignatureRef.current) {
@@ -282,17 +425,21 @@ export default function App() {
     );
   }, [engineState]);
 
-  // Poll server state smoothly when authenticated & connected
+  // Poll server state smoothly when authenticated & bound
   useEffect(() => {
-    if (!engineState || !isAuthenticated) return;
+    if (!engineState || !isAuthenticated || !activeOwnerKey) return;
+    if (boundOwnerKeyRef.current !== activeOwnerKey) return;
+
     const anyRunningQuests = engineState.accounts.some((acc) =>
       acc.quests.some((q) => q.status === 'running')
     );
     const anyConnecting = engineState.accounts.some(
       (acc) => acc.gatewayStatus === 'connecting'
     );
-    const activeWork =
-      engineState.voiceSession.connected || anyRunningQuests || anyConnecting;
+    const anyVoiceConnected =
+      engineState.voiceSession.connected ||
+      engineState.accounts.some((a) => a.voiceConnected);
+    const activeWork = anyVoiceConnected || anyRunningQuests || anyConnecting;
 
     const intervalMs = activeWork
       ? 1500
@@ -305,7 +452,7 @@ export default function App() {
       try {
         const res = await authorizedFetch('/api/state');
         if (res.status === 401) {
-          await initSession();
+          await bindAuthenticatedSession(firebaseUser, discordStatus.connected);
           return;
         }
         if (res.ok) {
@@ -318,7 +465,15 @@ export default function App() {
     }, intervalMs);
 
     return () => clearInterval(timer);
-  }, [engineState, isAuthenticated, authorizedFetch, initSession]);
+  }, [
+    engineState,
+    isAuthenticated,
+    activeOwnerKey,
+    firebaseUser,
+    discordStatus.connected,
+    authorizedFetch,
+    bindAuthenticatedSession,
+  ]);
 
   const postMutation = useCallback(
     async <T extends { state?: AppEngineState; error?: string } = { state?: AppEngineState; error?: string }>(
@@ -326,6 +481,9 @@ export default function App() {
       body?: unknown
     ): Promise<T> => {
       setActionBanner(null);
+      if (!boundOwnerKeyRef.current && (firebaseUser || discordStatus.connected)) {
+        await bindAuthenticatedSession(firebaseUser, discordStatus.connected);
+      }
       const res = await authorizedFetch(url, {
         method: 'POST',
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -339,7 +497,7 @@ export default function App() {
       }
       return data;
     },
-    [authorizedFetch]
+    [authorizedFetch, bindAuthenticatedSession, firebaseUser, discordStatus.connected]
   );
 
   const handleSignInGoogle = async () => {
@@ -348,9 +506,18 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'تعذر إتمام تسجيل الدخول عبر جوجل.'
-      );
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (rawMsg.includes('auth/unauthorized-domain')) {
+        setAuthError(
+          `هذا الدومين (${window.location.hostname}) غير مضاف بعد في Firebase Authorized Domains. أعد تفعيل Firebase أو أضف الدومين الحالي لتسجيل الدخول بجوجل.`
+        );
+      } else if (rawMsg.includes('auth/popup-blocked')) {
+        setAuthError('المتصفح منع نافذة تسجيل الدخول المنبثقة (Popup). الرجاء السماح بالنوافذ المنبثقة والمحاولة مجدداً.');
+      } else if (rawMsg.includes('auth/popup-closed-by-user')) {
+        setAuthError('تم إغلاق نافذة جوجل قبل إتمام تسجيل الدخول.');
+      } else {
+        setAuthError(rawMsg || 'تعذر إتمام تسجيل الدخول عبر جوجل.');
+      }
     } finally {
       setGoogleLoading(false);
     }
@@ -362,15 +529,15 @@ export default function App() {
 
   const handleSignOut = async () => {
     try {
+      await authorizedFetch('/api/session/logout', { method: 'POST' }).catch(() => undefined);
       await signOut(auth).catch(() => undefined);
-      await fetch('/api/auth/discord/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-      }).catch(() => undefined);
-      cloudHydratedUidRef.current = null;
+      sessionTokenRef.current = null;
+      boundOwnerKeyRef.current = null;
+      hydratedOwnerKeyRef.current = null;
       lastSyncedSignatureRef.current = '';
       setDiscordStatus((prev) => ({ ...prev, connected: false, user: null }));
+      setEngineState(createInitialEngineState());
+      await initSession();
     } catch {
       // Ignore signout error
     }
@@ -400,6 +567,23 @@ export default function App() {
     [authorizedFetch]
   );
 
+  const handleFetchRelatedMusic = useCallback(
+    async (
+      artist: string,
+      genre?: string,
+      excludeId?: string
+    ): Promise<MusicTrackResult[]> => {
+      const params = new URLSearchParams({ artist });
+      if (genre) params.set('genre', genre);
+      if (excludeId) params.set('excludeId', excludeId);
+      const res = await authorizedFetch(`/api/search/music/related?${params.toString()}`);
+      if (!res.ok) return [];
+      const data = (await res.json()) as { tracks?: MusicTrackResult[] };
+      return data.tracks ?? [];
+    },
+    [authorizedFetch]
+  );
+
   const handleSearchShows = useCallback(
     async (query: string): Promise<MediaShowResult[]> => {
       const res = await authorizedFetch(
@@ -408,6 +592,29 @@ export default function App() {
       if (!res.ok) return [];
       const data = (await res.json()) as { shows?: MediaShowResult[] };
       return data.shows ?? [];
+    },
+    [authorizedFetch]
+  );
+
+  const handleFetchShowEpisodes = useCallback(
+    async (
+      showId: string,
+      durationMinutes?: number | null,
+      episodeCount?: number | null
+    ): Promise<QueueEpisodeItem[]> => {
+      const params = new URLSearchParams();
+      if (durationMinutes && durationMinutes > 0) {
+        params.set('durationMinutes', String(durationMinutes));
+      }
+      if (episodeCount && episodeCount > 0) {
+        params.set('episodeCount', String(episodeCount));
+      }
+      const res = await authorizedFetch(
+        `/api/search/shows/${encodeURIComponent(showId)}/episodes?${params.toString()}`
+      );
+      if (!res.ok) return [];
+      const data = (await res.json()) as { episodes?: QueueEpisodeItem[] };
+      return data.episodes ?? [];
     },
     [authorizedFetch]
   );
@@ -589,6 +796,14 @@ export default function App() {
     await postMutation('/api/quests/safety-mode', { safeQuestMode });
   };
 
+  const handleToggleIncludeDesktopPlay = async (includeDesktopPlayInAutoSolve: boolean) => {
+    try {
+      await postMutation('/api/quests/include-desktop-play', { includeDesktopPlayInAutoSolve });
+    } catch (err) {
+      setActionBanner(err instanceof Error ? err.message : 'تعذر تحديث خيار مهام الكمبيوتر.');
+    }
+  };
+
   const handleToggleAutoSolveQuests = async (autoSolveNewQuests: boolean) => {
     try {
       await postMutation('/api/quests/auto-solve', { autoSolveNewQuests });
@@ -634,6 +849,25 @@ export default function App() {
 
   const handleLeaveVoice = async () => {
     await postMutation('/api/voice/leave');
+  };
+
+  const handleJoinAccountVoice = async (
+    accountId: string,
+    payload: Partial<AccountVoiceConfig>
+  ) => {
+    await postMutation(`/api/voice/accounts/${encodeURIComponent(accountId)}/join`, payload);
+  };
+
+  const handleLeaveAccountVoice = async (accountId: string) => {
+    await postMutation(`/api/voice/accounts/${encodeURIComponent(accountId)}/leave`);
+  };
+
+  const handleJoinAllAccountsVoice = async () => {
+    await postMutation('/api/voice/accounts/join-all');
+  };
+
+  const handleLeaveAllAccountsVoice = async () => {
+    await postMutation('/api/voice/accounts/leave-all');
   };
 
   const handleConnectBot = async (botToken: string) => {
@@ -688,8 +922,11 @@ export default function App() {
     );
   }
 
-  const quests = (selectedAccount?.quests ?? []).filter((q) => !isPlayQuestType(q.type));
+  const quests = selectedAccount?.quests ?? [];
   const runningQuestsCount = quests.filter((q) => q.status === 'running').length;
+  const anyVoiceConnected =
+    engineState.voiceSession.connected ||
+    engineState.accounts.some((acc) => acc.voiceConnected);
 
   const pageTitleMap: Record<ActiveTab, string> = {
     quests: 'مهام ديسكورد',
@@ -716,7 +953,7 @@ export default function App() {
         selectedAccount={selectedAccount}
         bot={engineState.bot}
         presence={engineState.presence}
-        voiceConnected={engineState.voiceSession.connected}
+        voiceConnected={anyVoiceConnected}
         runningQuestsCount={runningQuestsCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -818,6 +1055,7 @@ export default function App() {
               presence={engineState.presence}
               safeQuestMode={engineState.safeQuestMode}
               autoSolveNewQuests={engineState.autoSolveNewQuests}
+              includeDesktopPlayInAutoSolve={Boolean(engineState.includeDesktopPlayInAutoSolve)}
               lastAutoQuestScanAt={engineState.lastAutoQuestScanAt}
               nextAutoQuestScanAt={engineState.nextAutoQuestScanAt}
               onAddAccount={handleAddAccount}
@@ -825,6 +1063,7 @@ export default function App() {
               onRefreshQuests={handleRefreshQuests}
               onToggleSafeMode={handleToggleSafeMode}
               onToggleAutoSolveQuests={handleToggleAutoSolveQuests}
+              onToggleIncludeDesktopPlay={handleToggleIncludeDesktopPlay}
               onToggleQuest={(id) => void handleToggleQuest(id)}
               onGoPresence={() => setActiveTab('presence')}
             />
@@ -837,7 +1076,9 @@ export default function App() {
               presence={engineState.presence}
               onSearchGames={handleSearchGames}
               onSearchMusic={handleSearchMusic}
+              onFetchRelatedMusic={handleFetchRelatedMusic}
               onSearchShows={handleSearchShows}
+              onFetchShowEpisodes={handleFetchShowEpisodes}
               onSearchProfiles={handleSearchProfiles}
               onUploadMedia={handleUploadMedia}
               onCheckImages={handleCheckActivityImages}
@@ -867,10 +1108,15 @@ export default function App() {
               selectedAccount={selectedAccount}
               bot={engineState.bot}
               config={engineState.voiceConfig}
+              accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
               session={engineState.voiceSession}
               onUpdateConfig={handleUpdateVoiceConfig}
               onJoinVoice={handleJoinVoice}
               onLeaveVoice={handleLeaveVoice}
+              onJoinAccountVoice={handleJoinAccountVoice}
+              onLeaveAccountVoice={handleLeaveAccountVoice}
+              onJoinAllAccounts={handleJoinAllAccountsVoice}
+              onLeaveAllAccounts={handleLeaveAllAccountsVoice}
               onGoConnect={() => setActiveTab('connect')}
             />
           )}

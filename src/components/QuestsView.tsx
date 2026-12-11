@@ -17,7 +17,8 @@ import {
   formatDuration,
   getQuestProgressPercent,
   getQuestTypeLabel,
-  isPlayQuestType,
+  isDesktopPlayQuestType,
+  isEmbeddedActivityQuestType,
   resolveActiveScheduledActivities,
   validateDiscordTokenFormat,
 } from '../lib/questEngine';
@@ -33,6 +34,7 @@ interface QuestsViewProps {
   presence: PresenceConfig;
   safeQuestMode: boolean;
   autoSolveNewQuests: boolean;
+  includeDesktopPlayInAutoSolve: boolean;
   lastAutoQuestScanAt: string | null;
   nextAutoQuestScanAt: string | null;
   onAddAccount: (token: string) => Promise<void>;
@@ -40,6 +42,7 @@ interface QuestsViewProps {
   onRefreshQuests: (accountId: string) => Promise<void>;
   onToggleSafeMode: (safe: boolean) => Promise<void>;
   onToggleAutoSolveQuests: (enabled: boolean) => Promise<void>;
+  onToggleIncludeDesktopPlay: (enabled: boolean) => Promise<void>;
   onToggleQuest: (questId: string) => void;
   onGoPresence: () => void;
 }
@@ -52,6 +55,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   presence,
   safeQuestMode,
   autoSolveNewQuests,
+  includeDesktopPlayInAutoSolve,
   lastAutoQuestScanAt,
   nextAutoQuestScanAt,
   onAddAccount,
@@ -59,6 +63,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   onRefreshQuests,
   onToggleSafeMode,
   onToggleAutoSolveQuests,
+  onToggleIncludeDesktopPlay,
   onToggleQuest,
   onGoPresence,
 }) => {
@@ -93,7 +98,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   }, [autoSolveNewQuests, nextAutoQuestScanAt]);
 
   const quests = useMemo(
-    () => (selectedAccount?.quests ?? []).filter((q) => !isPlayQuestType(q.type)),
+    () => selectedAccount?.quests ?? [],
     [selectedAccount?.quests]
   );
 
@@ -423,9 +428,9 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   )}
                 </>
               ) : (
-                <span>اضغط الزر لتفعيل أي كويست مشاهدة أو بث ينزل على حسابك تلقائياً دون تدخل.</span>
+                <span>اضغط الزر لإنجاز ألعاب وأنشطة داخل ديسكورد والفيديو والبث تلقائياً فور ظهورها.</span>
               )}
-              <span className="text-zinc-500">· كويستات اللعب داخل ديسكورد مستبعدة ومخفية نهائياً.</span>
+              <span className="text-zinc-500">· يدعم ألعاب شاشة ديسكورد التفاعلية والفيديو والبث.</span>
             </p>
           </div>
         </div>
@@ -509,7 +514,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
           <div className="relative">
             <Search
-              className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-4 w-4 text-zinc-400"
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400"
               aria-hidden="true"
             />
             <label htmlFor="quest-search" className="sr-only">
@@ -532,6 +537,15 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               تم إخفاء {selectedAccount.expiredHiddenCount} مهمة منتهية
             </span>
           )}
+          <label className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap shrink-0">
+            <input
+              type="checkbox"
+              checked={includeDesktopPlayInAutoSolve}
+              onChange={(e) => void onToggleIncludeDesktopPlay(e.target.checked)}
+              className="h-3.5 w-3.5 accent-white"
+            />
+            <span>تضمين لعب الكمبيوتر (15 د) بالتلقائي</span>
+          </label>
           <label className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 cursor-pointer whitespace-nowrap shrink-0">
             <input
               type="checkbox"
@@ -690,7 +704,17 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
                   <div className="p-5 space-y-4">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                      <span>{getQuestTypeLabel(quest.type)}</span>
+                      <span
+                        className={
+                          isEmbeddedActivityQuestType(quest.type)
+                            ? 'text-emerald-300 font-semibold'
+                            : isDesktopPlayQuestType(quest.type)
+                              ? 'text-zinc-300'
+                              : undefined
+                        }
+                      >
+                        {getQuestTypeLabel(quest.type)}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>المكافأة: {quest.rewardName}</span>
                       <span aria-hidden="true">·</span>
