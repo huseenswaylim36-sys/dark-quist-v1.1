@@ -232,49 +232,66 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </div>
             )}
 
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowSetupInfo((prev) => !prev)}
+                className="text-[11px] text-zinc-400 hover:text-white underline underline-offset-4 transition-colors"
+              >
+                {showSetupInfo
+                  ? 'إخفاء رابط Redirect URI لـ Discord'
+                  : 'يظهر خطأ redirect_uri؟ اعرض الرابط المطلوب لـ Discord'}
+              </button>
+            </div>
+
+            {showSetupInfo && (
+              <div className="rounded-xl border border-white/15 bg-black px-4 py-3 text-xs text-zinc-200 space-y-2">
+                <p className="text-[11px] text-zinc-400">
+                  أضف هذا الرابط في{' '}
+                  <code className="text-white" dir="ltr">
+                    Discord Developer Portal → OAuth2 → Redirects
+                  </code>
+                  :
+                </p>
+                {Array.from(
+                  new Set([
+                    ...(discordStatus.activeRedirectUri
+                      ? [discordStatus.activeRedirectUri]
+                      : []),
+                    `${window.location.origin}/auth/callback`,
+                    ...discordStatus.callbackUrls,
+                  ])
+                ).map((cb) => (
+                  <div
+                    key={cb}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090909] px-2.5 py-1.5"
+                  >
+                    <code className="text-[11px] text-zinc-300 truncate" dir="ltr">
+                      {cb}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(cb)}
+                      className="shrink-0 text-zinc-300 hover:text-white p-1"
+                      aria-label="نسخ رابط التحويل"
+                    >
+                      {copiedUrl === cb ? (
+                        <Check className="h-3.5 w-3.5 text-white" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {discordNotice && (
               <div
                 role="status"
                 className="rounded-xl border border-white/20 bg-black px-4 py-3 text-xs text-zinc-200 space-y-2"
               >
                 <p>{discordNotice}</p>
-                {showSetupInfo && discordStatus.callbackUrls.length > 0 && (
-                  <div className="pt-2 border-t border-white/10 space-y-1.5">
-                    <p className="text-[11px] text-zinc-400">
-                      روابط التحويل (Redirect URIs) لتطبيق Discord OAuth مع{' '}
-                      <code className="text-white" dir="ltr">
-                        DISCORD_CLIENT_ID
-                      </code>{' '}
-                      و{' '}
-                      <code className="text-white" dir="ltr">
-                        DISCORD_CLIENT_SECRET
-                      </code>
-                      :
-                    </p>
-                    {discordStatus.callbackUrls.map((cb) => (
-                      <div
-                        key={cb}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090909] px-2.5 py-1.5"
-                      >
-                        <code className="text-[11px] text-zinc-300 truncate" dir="ltr">
-                          {cb}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(cb)}
-                          className="shrink-0 text-zinc-300 hover:text-white p-1"
-                          aria-label="نسخ رابط التحويل"
-                        >
-                          {copiedUrl === cb ? (
-                            <Check className="h-3.5 w-3.5 text-white" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>

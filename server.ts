@@ -1980,23 +1980,26 @@ async function startServer() {
       configured: Boolean(clientId && clientSecret),
       user: oauthSession?.user ?? null,
       callbackUrls: getConfiguredCallbackUrls(req),
+      activeRedirectUri: getRedirectUri('/auth/callback', req),
     });
   });
 
   app.get('/api/auth/discord/url', (req, res) => {
     const clientId = process.env['DISCORD_CLIENT_ID'] || '';
     const clientSecret = process.env['DISCORD_CLIENT_SECRET'] || '';
+    const activeRedirectUri = getRedirectUri('/auth/callback', req);
     if (!clientId || !clientSecret) {
       res.json({
         configured: false,
         callbackUrls: getConfiguredCallbackUrls(req),
+        activeRedirectUri,
         error:
           'DISCORD_CLIENT_ID و DISCORD_CLIENT_SECRET غير مضافين بعد في Settings > Secrets.',
       });
       return;
     }
 
-    const { state, nonce } = createOAuthState();
+    const { state, nonce } = createOAuthState(activeRedirectUri);
     res.cookie(OAUTH_STATE_COOKIE_NAME, nonce, {
       ...STATE_OAUTH_COOKIE_BASE,
       maxAge: 10 * 60 * 1000,
@@ -2004,7 +2007,7 @@ async function startServer() {
 
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: getRedirectUri('/auth/callback', req),
+      redirect_uri: activeRedirectUri,
       response_type: 'code',
       scope: 'identify',
       state,
@@ -2012,6 +2015,7 @@ async function startServer() {
     });
     res.json({
       configured: true,
+      activeRedirectUri,
       url: `${DISCORD_OAUTH_AUTHORIZE_URL}?${params.toString()}`,
     });
   });
@@ -2024,13 +2028,16 @@ async function startServer() {
 
     res.clearCookie(OAUTH_STATE_COOKIE_NAME, STATE_OAUTH_COOKIE_BASE);
 
-    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+    const stateCheck = consumeOAuthState(state, stateNonce);
+    if (error || !code || !stateCheck.valid) {
       res
         .status(400)
         .type('html')
         .send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
       return;
     }
+
+    const effectiveRedirectUri = stateCheck.redirectUri || getRedirectUri('/auth/callback', req);
 
     try {
       const tokenResp = await fetch(DISCORD_OAUTH_TOKEN_URL, {
@@ -2044,7 +2051,7 @@ async function startServer() {
           client_id: process.env['DISCORD_CLIENT_ID'] || '',
           client_secret: process.env['DISCORD_CLIENT_SECRET'] || '',
           code,
-          redirect_uri: getRedirectUri('/auth/callback', req),
+          redirect_uri: effectiveRedirectUri,
         }),
       });
 

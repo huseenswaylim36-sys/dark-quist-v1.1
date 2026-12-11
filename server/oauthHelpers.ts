@@ -14,6 +14,7 @@ export interface DiscordOAuthUser {
 
 interface PendingStateEntry {
   nonceHash: string;
+  redirectUri?: string;
   expiresAt: number;
 }
 
@@ -57,6 +58,17 @@ export function getAppUrl(req?: {
         .trim();
       return `${proto === 'http' ? 'http' : 'https'}://${fwdHost}`;
     }
+    const headerOrigin = req.headers['origin'] || req.headers['referer'];
+    if (typeof headerOrigin === 'string' && headerOrigin.startsWith('https://')) {
+      try {
+        const parsed = new URL(headerOrigin);
+        if (parsed.hostname.endsWith('.run.app') || parsed.hostname.endsWith('.ai.studio')) {
+          return parsed.origin;
+        }
+      } catch {
+        // Ignore malformed header
+      }
+    }
   }
   return 'http://localhost:3000';
 }
@@ -93,7 +105,7 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function createOAuthState(): { state: string; nonce: string } {
+export function createOAuthState(redirectUri?: string): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -107,6 +119,7 @@ export function createOAuthState(): { state: string; nonce: string } {
   const nonce = crypto.randomBytes(32).toString('hex');
   pendingStates.set(state, {
     nonceHash: sha256Hex(nonce),
+    redirectUri,
     expiresAt: now + STATE_TTL_MS,
   });
   return { state, nonce };
@@ -115,19 +128,19 @@ export function createOAuthState(): { state: string; nonce: string } {
 export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined
-): boolean {
-  if (!incomingState || !cookieNonce) return false;
+): { valid: boolean; redirectUri?: string } {
+  if (!incomingState || !cookieNonce) return { valid: false };
   const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
+  if (!entry) return { valid: false };
   pendingStates.delete(incomingState);
-  if (entry.expiresAt <= Date.now()) return false;
+  if (entry.expiresAt <= Date.now()) return { valid: false };
 
   const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
   const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
+  const valid =
     expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+    crypto.timingSafeEqual(expectedBuf, actualBuf);
+  return { valid, redirectUri: entry.redirectUri };
 }
 
 export function saveOAuthSession(

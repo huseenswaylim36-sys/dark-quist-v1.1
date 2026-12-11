@@ -273,5 +273,6 @@ export interface DiscordOAuthStatus {
   configured: boolean;
   user: DiscordOAuthUser | null;
   callbackUrls: string[];
+  activeRedirectUri?: string;
 }
 
