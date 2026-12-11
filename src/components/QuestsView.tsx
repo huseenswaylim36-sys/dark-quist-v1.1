@@ -17,6 +17,7 @@ import {
   formatDuration,
   getQuestProgressPercent,
   getQuestTypeLabel,
+  isPlayQuestType,
   resolveActiveScheduledActivities,
   validateDiscordTokenFormat,
 } from '../lib/questEngine';
@@ -66,6 +67,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [togglingAuto, setTogglingAuto] = useState(false);
   const [countdownSec, setCountdownSec] = useState<number | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('all');
@@ -90,7 +92,10 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
     return () => clearInterval(timer);
   }, [autoSolveNewQuests, nextAutoQuestScanAt]);
 
-  const quests = selectedAccount?.quests ?? [];
+  const quests = useMemo(
+    () => (selectedAccount?.quests ?? []).filter((q) => !isPlayQuestType(q.type)),
+    [selectedAccount?.quests]
+  );
 
   const counts = useMemo(() => {
     let available = 0;
@@ -385,31 +390,31 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
         </div>
       </section>
 
-      {/* 30-Second Auto-Quest Watcher Banner */}
-      <section className="rounded-xl bg-[#121722] border border-white/8 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      {/* 1-Click Auto-Activate Any New Quest (Play Quests Excluded & Hidden) */}
+      <section className="rounded-xl bg-[#121722] border border-[#5865F2]/30 px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3">
           <span
-            className={`flex h-9 w-9 items-center justify-center rounded-lg border shrink-0 ${
+            className={`flex h-10 w-10 items-center justify-center rounded-lg border shrink-0 ${
               autoSolveNewQuests
-                ? 'bg-[#5865F2]/20 border-[#5865F2]/40 text-[#818CF8]'
-                : 'bg-[#0B0E14] border-white/10 text-slate-400'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-[#5865F2]/15 border-[#5865F2]/35 text-[#818CF8]'
             }`}
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <p className="text-xs font-bold text-white">
-              فحص وحل الكويستات الجديدة تلقائياً كل 30 ثانية
+            <p className="text-xs sm:text-sm font-bold text-white">
+              زر التفعيل التلقائي الفوري لأي كويست ينزل
             </p>
             <p className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-2">
               {autoSolveNewQuests ? (
                 <>
-                  <span className="inline-flex items-center gap-1 text-emerald-400">
+                  <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                     <Clock className="h-3 w-3" aria-hidden="true" />
                     مفعّل ·{' '}
                     {countdownSec !== null
                       ? `الفحص القادم خلال ${countdownSec} ثانية`
-                      : 'جاهز للفحص'}
+                      : 'يفحص كل 30 ثانية ويحل فوراً'}
                   </span>
                   {lastAutoQuestScanAt && (
                     <span className="text-slate-500">
@@ -418,21 +423,59 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   )}
                 </>
               ) : (
-                <span>متوقف — فعّله ليتم اكتشاف أي كويست جديد وحلّه تلقائياً فور نزوله.</span>
+                <span>اضغط الزر لتفعيل أي كويست مشاهدة أو بث ينزل على حسابك تلقائياً دون تدخل.</span>
               )}
+              <span className="text-slate-500">· كويستات اللعب داخل ديسكورد مستبعدة ومخفية نهائياً.</span>
             </p>
           </div>
         </div>
 
-        <label className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0B0E14] px-3.5 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap shrink-0">
-          <input
-            type="checkbox"
-            checked={autoSolveNewQuests}
-            onChange={(e) => void onToggleAutoSolveQuests(e.target.checked)}
-            className="h-4 w-4 accent-[#5865F2] rounded"
-          />
-          <span>{autoSolveNewQuests ? 'الفحص كل 30ث مفعّل' : 'تفعيل الفحص التلقائي'}</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="one-click-auto-quests"
+            disabled={togglingAuto}
+            onClick={async () => {
+              setTogglingAuto(true);
+              try {
+                await onToggleAutoSolveQuests(true);
+              } finally {
+                setTogglingAuto(false);
+              }
+            }}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+              autoSolveNewQuests
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-[#5865F2] hover:bg-[#4752C4] text-white'
+            } disabled:opacity-50`}
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            {togglingAuto
+              ? 'جاري الفحص والتفعيل...'
+              : autoSolveNewQuests
+                ? 'فحص وتفعيل فوري الآن'
+                : 'تفعيل أي كويست ينزل تلقائياً'}
+          </button>
+
+          {autoSolveNewQuests && (
+            <button
+              type="button"
+              disabled={togglingAuto}
+              onClick={async () => {
+                setTogglingAuto(true);
+                try {
+                  await onToggleAutoSolveQuests(false);
+                } finally {
+                  setTogglingAuto(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#0B0E14] px-3 py-2.5 text-xs font-medium text-slate-300 hover:bg-white/5 hover:text-white whitespace-nowrap shrink-0"
+            >
+              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+              إيقاف
+            </button>
+          )}
+        </div>
       </section>
 
       {/* Filter & Safe Anti-Ban Toolbar */}

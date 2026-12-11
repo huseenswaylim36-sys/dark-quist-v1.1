@@ -7,13 +7,16 @@ import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import WebSocket from 'ws';
 import {
+  DEFAULT_APP_ID_BY_ACTIVITY_TYPE,
   FALLBACK_DISCORD_RPC_APP_IDS,
+  allocateUniqueActivityAppId,
   buildGatewayActivitiesPayload,
   createDefaultActivityItem,
   createInitialEngineState,
   decodeDiscordPublicFlagsBadges,
   filterDetectableGames,
   getActivityTypeLabel,
+  isPlayQuestType,
   parseDiscordQuestsWithStats,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -304,7 +307,7 @@ function createSession(): ServerSession {
       onlineStatus: prefs.presence.onlineStatus || 'online',
       applyToAllAccounts: Boolean(prefs.presence.applyToAllAccounts),
       scheduleMode:
-        prefs.presence.scheduleMode === 'simultaneous' ? 'simultaneous' : 'scheduled',
+        prefs.presence.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
       timezone:
         typeof prefs.presence.timezone === 'string' && prefs.presence.timezone.trim()
           ? prefs.presence.timezone.trim()
@@ -400,17 +403,6 @@ function computePresenceSignature(
   account: AccountRuntime,
   nowMs: number = Date.now()
 ): string {
-  const activePlayQuest = account.summary.quests.find(
-    (q) =>
-      q.status === 'running' &&
-      (q.type === 'PLAY_ON_DESKTOP' ||
-        q.type === 'PLAY_ACTIVITY' ||
-        q.type === 'ACHIEVEMENT_IN_ACTIVITY' ||
-        q.type === 'ACHIEVEMENT_IN_GAME')
-  );
-  if (activePlayQuest) {
-    return `quest:${activePlayQuest.id}:${session.state.presence.onlineStatus}`;
-  }
   const hasEnabled = session.state.presence.activities.some(
     (a) => a.enabled && a.name.trim().length > 0
   );
@@ -426,7 +418,7 @@ function computePresenceSignature(
   const sig = activeItems
     .map(
       (a) =>
-        `${a.activityType}:${a.name}:${a.details}:${a.episodeNumber}:${a.timerMode}:${a.durationMinutes ?? ''}:${a.startTime}-${a.endTime}`
+        `${a.activityType}:${a.name}:${a.details}:${a.stateText}:${a.imageUrl}:${a.button1Url}:${a.button2Url}:${a.episodeNumber}:${a.timerMode}:${a.durationMinutes ?? ''}:${a.startTime}-${a.endTime}`
     )
     .join('|');
   return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${sig}`;
@@ -437,15 +429,6 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
 
   const nowMs = Date.now();
   account.lastPresenceSignature = computePresenceSignature(session, account, nowMs);
-
-  const activePlayQuest = account.summary.quests.find(
-    (q) =>
-      q.status === 'running' &&
-      (q.type === 'PLAY_ON_DESKTOP' ||
-        q.type === 'PLAY_ACTIVITY' ||
-        q.type === 'ACHIEVEMENT_IN_ACTIVITY' ||
-        q.type === 'ACHIEVEMENT_IN_GAME')
-  );
 
   const hasEnabledActivities = session.state.presence.activities.some(
     (a) => a.enabled && a.name.trim().length > 0
@@ -459,34 +442,10 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
 
   const status = session.state.presence.onlineStatus || 'online';
 
-  // If a quest is actively running on this account, pair the game presence so Discord validates it safely
-  if (activePlayQuest) {
-    sendGatewayPayload(account.gw, 3, {
-      since: null,
-      status,
-      afk: false,
-      activities: [
-        {
-          name: activePlayQuest.gameTitle,
-          type: 0,
-          ...(activePlayQuest.applicationId
-            ? { application_id: activePlayQuest.applicationId }
-            : {}),
-          timestamps: { start: nowMs },
-        },
-      ],
-    });
-    return;
-  }
-
   if (shouldUseCustomPresence) {
     const activitiesPayload = buildGatewayActivitiesPayload(
       session.state.presence,
-      (appId, imageUrl) => {
-        const direct = externalAssetCache.get(`${appId}::${imageUrl}`);
-        if (direct) return direct;
-        return externalAssetCache.get(`auto::${imageUrl}`) ?? null;
-      },
+      (appId, imageUrl) => externalAssetCache.get(`${appId}::${imageUrl}`) ?? null,
       nowMs
     );
     sendGatewayPayload(account.gw, 3, {
@@ -942,7 +901,9 @@ async function fetchRealQuests(
   }
 
   const data = (await res.json()) as RawDiscordQuest[] | { quests?: RawDiscordQuest[] };
-  const { quests: parsed, expiredHiddenCount } = parseDiscordQuestsWithStats(data, runningIds);
+  const { quests: parsed, expiredHiddenCount } = parseDiscordQuestsWithStats(data, runningIds, Date.now(), {
+    excludePlayQuests: true,
+  });
   account.summary.quests = parsed;
   account.summary.expiredHiddenCount = expiredHiddenCount;
   account.summary.lastQuestsSyncAt = new Date().toISOString();
@@ -1023,7 +984,11 @@ async function sendRealQuestTick(
   account: AccountRuntime,
   quest: DiscordQuest
 ) {
-  if (quest.status !== 'running' || !validateSnowflake(quest.id)) {
+  if (
+    quest.status !== 'running' ||
+    isPlayQuestType(quest.type) ||
+    !validateSnowflake(quest.id)
+  ) {
     return;
   }
   if (Date.now() < account.rateLimitedUntilMs) {
@@ -1181,39 +1146,44 @@ async function resolveSingleExternalAsset(
   token: string,
   rawImgUrl: string,
   preferredAppIds: Array<string | null | undefined>,
-  publicOrigin?: string | null
+  publicOrigin?: string | null,
+  avoidAppIds?: Set<string>
 ): Promise<{ assetPath: string; appId: string } | null> {
   const trimmed = rawImgUrl.trim();
   if (!trimmed) return null;
 
+  const filteredPreferred = preferredAppIds
+    .filter((id): id is string => Boolean(id && validateSnowflake(id)))
+    .map((id) => id.trim());
+  const primaryCacheKeyId =
+    filteredPreferred.find((id) => !avoidAppIds?.has(id)) ??
+    filteredPreferred[0] ??
+    FALLBACK_DISCORD_RPC_APP_IDS[0];
+
   if (trimmed.startsWith('mp:')) {
-    const fallbackId =
-      preferredAppIds.find((id) => id && validateSnowflake(id))?.trim() ??
-      FALLBACK_DISCORD_RPC_APP_IDS[0];
-    return { assetPath: trimmed, appId: fallbackId };
+    return { assetPath: trimmed, appId: primaryCacheKeyId };
   }
 
   const targetUrl = toResolvableExternalUrl(trimmed, publicOrigin);
   if (!targetUrl) return null;
 
-  const candidates = Array.from(
-    new Set(
-      [...preferredAppIds, ...FALLBACK_DISCORD_RPC_APP_IDS]
-        .filter((id): id is string => Boolean(id && validateSnowflake(id)))
-        .map((id) => id.trim())
-    )
+  const allCandidates = Array.from(
+    new Set([...filteredPreferred, ...FALLBACK_DISCORD_RPC_APP_IDS])
   );
+  const candidates = avoidAppIds
+    ? allCandidates.filter((id) => !avoidAppIds.has(id))
+    : allCandidates;
+  const effectiveCandidates = candidates.length > 0 ? candidates : allCandidates;
 
-  for (const appId of candidates) {
-    const cacheKey = `${appId}::${trimmed}`;
-    const cached = externalAssetCache.get(cacheKey);
-    if (cached) return cached;
+  for (const appId of effectiveCandidates) {
+    const cached = externalAssetCache.get(`${appId}::${trimmed}`);
+    if (cached && (!avoidAppIds || !avoidAppIds.has(cached.appId))) {
+      return cached;
+    }
   }
-  const autoCached = externalAssetCache.get(`auto::${trimmed}`);
-  if (autoCached) return autoCached;
 
   const headers = await buildDiscordUserHeaders(token);
-  for (const appId of candidates) {
+  for (const appId of effectiveCandidates) {
     try {
       const res = await fetch(`${DISCORD_API_V9}/applications/${appId}/external-assets`, {
         method: 'POST',
@@ -1230,7 +1200,9 @@ async function resolveSingleExternalAsset(
             appId,
           };
           externalAssetCache.set(`${appId}::${trimmed}`, entry);
-          externalAssetCache.set(`auto::${trimmed}`, entry);
+          if (primaryCacheKeyId !== appId) {
+            externalAssetCache.set(`${primaryCacheKeyId}::${trimmed}`, entry);
+          }
           return entry;
         }
       } else if (res.status === 429) {
@@ -1251,19 +1223,28 @@ async function resolveExternalAssetsForActivities(
 ): Promise<{ resolvedCount: number; failedNames: string[] }> {
   let resolvedCount = 0;
   const failedNames: string[] = [];
+  const usedAppIds = new Set<string>();
 
   for (const item of activities) {
-    if (!item.enabled) continue;
+    if (!item.enabled || !item.name.trim()) continue;
+    const avoidSnapshot = new Set(usedAppIds);
+    const slotAppId = allocateUniqueActivityAppId(
+      item.applicationId,
+      item.activityType,
+      usedAppIds
+    );
     const rawImg = (item.imageUrl || '').trim();
     if (!rawImg) continue;
 
     const resolved = await resolveSingleExternalAsset(
       token,
       rawImg,
-      [item.applicationId, botUserId],
-      publicOrigin
+      [slotAppId, DEFAULT_APP_ID_BY_ACTIVITY_TYPE[item.activityType], botUserId],
+      publicOrigin,
+      avoidSnapshot
     );
     if (resolved) {
+      usedAppIds.add(resolved.appId);
       resolvedCount += 1;
     } else {
       failedNames.push(item.name || getActivityTypeLabel(item.activityType));
@@ -1721,9 +1702,10 @@ async function autoScanAndSolveAccountQuests(
     session.state.lastAutoQuestScanAt = new Date().toISOString();
     session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
 
-    const newQuests = quests.filter((q) => !prevIds.has(q.id) && q.status === 'available');
-    const availableQuests = quests.filter((q) => q.status === 'available');
-    const runningQuests = quests.filter((q) => q.status === 'running');
+    const eligibleQuests = quests.filter((q) => !isPlayQuestType(q.type));
+    const newQuests = eligibleQuests.filter((q) => !prevIds.has(q.id) && q.status === 'available');
+    const availableQuests = eligibleQuests.filter((q) => q.status === 'available');
+    const runningQuests = eligibleQuests.filter((q) => q.status === 'running');
 
     if (
       session.state.autoSolveNewQuests &&
@@ -1837,7 +1819,9 @@ setInterval(() => {
         now >= account.nextAutoQueueAt
       ) {
         account.nextAutoQueueAt = 0;
-        const nextAvail = account.summary.quests.find((q) => q.status === 'available');
+        const nextAvail = account.summary.quests.find(
+          (q) => q.status === 'available' && !isPlayQuestType(q.type)
+        );
         if (nextAvail) {
           nextAvail.status = 'running';
           nextAvail.lastError = null;
@@ -3148,7 +3132,7 @@ async function startServer() {
     res.json({ state: session.state });
   });
 
-  app.post('/api/quests/auto-solve', requireSession, (req: AuthedRequest, res) => {
+  app.post('/api/quests/auto-solve', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     session.state.autoSolveNewQuests = Boolean(req.body?.autoSolveNewQuests);
     if (!session.state.autoSolveNewQuests) {
@@ -3157,11 +3141,21 @@ async function startServer() {
       session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
     }
     savePersistedPreferences(session.state);
+
+    if (session.state.autoSolveNewQuests && session.accounts.size > 0) {
+      await Promise.allSettled(
+        Array.from(session.accounts.values()).map((acc) =>
+          autoScanAndSolveAccountQuests(session, acc)
+        )
+      );
+      syncAccountsArray(session);
+    }
+
     addLog(
       session,
       'quests',
       session.state.autoSolveNewQuests
-        ? 'تم تفعيل الفحص التلقائي للمهام الجديدة كل 30 ثانية وحلّها تلقائياً.'
+        ? 'تم تفعيل الحل التلقائي الفوري للمهام (فحص وتشغيل أي كويست جديد كل 30 ثانية مع استبعاد مهام اللعب).'
         : 'تم إيقاف الفحص التلقائي كل 30 ثانية.',
       'info'
     );
@@ -3175,7 +3169,9 @@ async function startServer() {
       res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
     }
-    const incomplete = account.summary.quests.filter((q) => q.status === 'available');
+    const incomplete = account.summary.quests.filter(
+      (q) => q.status === 'available' && !isPlayQuestType(q.type)
+    );
     if (incomplete.length === 0) {
       res.json({ state: session.state });
       return;
@@ -3189,7 +3185,7 @@ async function startServer() {
     syncAccountPresence(session, account);
 
     for (const q of account.summary.quests) {
-      if (q.status === 'running') {
+      if (q.status === 'running' && !isPlayQuestType(q.type)) {
         account.nextQuestTickAt.set(q.id, 0);
         void sendRealQuestTick(session, account, q);
       }
@@ -3216,8 +3212,8 @@ async function startServer() {
     }
 
     const quest = account.summary.quests.find((q) => q.id === questId);
-    if (!quest) {
-      res.status(404).json({ error: 'المهمة غير موجودة.' });
+    if (!quest || isPlayQuestType(quest.type)) {
+      res.status(404).json({ error: 'المهمة غير موجودة أو مستبعدة (مهام اللعب داخل ديسكورد مستبعدة).' });
       return;
     }
     if (quest.status === 'completed') {
@@ -3693,7 +3689,7 @@ async function startServer() {
         const resolved = await resolveSingleExternalAsset(
           selected.token,
           rawUrl,
-          [raw.applicationId, session.botUserId],
+          [raw.applicationId, DEFAULT_APP_ID_BY_ACTIVITY_TYPE[activityType], session.botUserId],
           publicOrigin
         );
         if (resolved) {
@@ -3741,7 +3737,7 @@ async function startServer() {
       : 'online';
     const applyToAllAccounts = Boolean(req.body?.applyToAllAccounts);
     const scheduleMode: PresenceScheduleMode =
-      req.body?.scheduleMode === 'simultaneous' ? 'simultaneous' : 'scheduled';
+      req.body?.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous';
     const timezone =
       typeof req.body?.timezone === 'string' && req.body.timezone.trim()
         ? req.body.timezone.trim().slice(0, 64)

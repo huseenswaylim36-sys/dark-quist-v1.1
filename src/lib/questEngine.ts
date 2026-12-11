@@ -18,7 +18,62 @@ export const FALLBACK_DISCORD_RPC_APP_IDS = [
   '1124381762939273236',
   '356875221078245376',
   '432980957394370572',
+  '401518684763586560',
+  '363414141800742912',
 ] as const;
+
+export const DEFAULT_APP_ID_BY_ACTIVITY_TYPE: Record<ActivityType, string> = {
+  0: '363445589247131648',
+  1: '700136079562375258',
+  2: '1124381762939273236',
+  3: '356875221078245376',
+  5: '432980957394370572',
+};
+
+export const EXCLUDED_PLAY_QUEST_TYPES: ReadonlySet<QuestType> = new Set([
+  'PLAY_ON_DESKTOP',
+  'PLAY_ACTIVITY',
+  'ACHIEVEMENT_IN_ACTIVITY',
+  'ACHIEVEMENT_IN_GAME',
+]);
+
+export function isPlayQuestType(type: QuestType): boolean {
+  return EXCLUDED_PLAY_QUEST_TYPES.has(type);
+}
+
+export function getDefaultActivityButtonLabel(
+  type: ActivityType,
+  buttonIndex: 1 | 2 = 1
+): string {
+  if (buttonIndex === 2) {
+    switch (type) {
+      case 1:
+        return 'القناة';
+      case 3:
+        return 'تفاصيل العرض';
+      case 2:
+        return 'رابط إضافي';
+      case 5:
+        return 'جدول البطولة';
+      case 0:
+      default:
+        return 'رابط إضافي';
+    }
+  }
+  switch (type) {
+    case 1:
+      return 'شاهد البث';
+    case 3:
+      return 'شاهد الآن';
+    case 2:
+      return 'استمع الآن';
+    case 5:
+      return 'شاهد البطولة';
+    case 0:
+    default:
+      return 'انضم الآن';
+  }
+}
 
 export const STREAMING_BADGE_TIERS = [
   { tier: 1, nameAr: 'بداية البث', hoursRequired: 5 },
@@ -266,8 +321,9 @@ export function resolveDiscordQuestAssetUrl(
 export function parseDiscordQuestsWithStats(
   rawPayload: RawDiscordQuest[] | { quests?: RawDiscordQuest[] },
   previousRunningIds: Set<string> = new Set(),
-  nowMs: number = Date.now()
-): { quests: DiscordQuest[]; expiredHiddenCount: number } {
+  nowMs: number = Date.now(),
+  options: { excludePlayQuests?: boolean } = {}
+): { quests: DiscordQuest[]; expiredHiddenCount: number; excludedPlayCount: number } {
   const rawQuests = Array.isArray(rawPayload)
     ? rawPayload
     : Array.isArray(rawPayload?.quests)
@@ -276,6 +332,7 @@ export function parseDiscordQuestsWithStats(
 
   const parsed: DiscordQuest[] = [];
   let expiredHiddenCount = 0;
+  let excludedPlayCount = 0;
 
   for (const raw of rawQuests) {
     if (!raw || typeof raw.id !== 'string' || !raw.id.trim()) {
@@ -318,6 +375,11 @@ export function parseDiscordQuestsWithStats(
       questType = 'STREAM_ON_DESKTOP';
     } else if (chosenKey.includes('ACTIVITY')) {
       questType = 'PLAY_ACTIVITY';
+    }
+
+    if (options.excludePlayQuests && isPlayQuestType(questType)) {
+      excludedPlayCount += 1;
+      continue;
     }
 
     const targetSeconds = Math.max(1, Number(tasksMap[chosenKey]?.target) || 900);
@@ -416,15 +478,16 @@ export function parseDiscordQuestsWithStats(
     });
   }
 
-  return { quests: parsed, expiredHiddenCount };
+  return { quests: parsed, expiredHiddenCount, excludedPlayCount };
 }
 
 export function parseDiscordQuestsResponse(
   rawPayload: RawDiscordQuest[] | { quests?: RawDiscordQuest[] },
   previousRunningIds: Set<string> = new Set(),
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options: { excludePlayQuests?: boolean } = {}
 ): DiscordQuest[] {
-  return parseDiscordQuestsWithStats(rawPayload, previousRunningIds, nowMs).quests;
+  return parseDiscordQuestsWithStats(rawPayload, previousRunningIds, nowMs, options).quests;
 }
 
 export function startAllIncompleteQuests(
@@ -433,7 +496,7 @@ export function startAllIncompleteQuests(
 ): DiscordQuest[] {
   let startedAny = false;
   return quests.map((quest) => {
-    if (quest.status !== 'available') return quest;
+    if (quest.status !== 'available' || isPlayQuestType(quest.type)) return quest;
     if (safeMode && startedAny) {
       return quest;
     }
@@ -1012,6 +1075,28 @@ export type ExternalAssetResolution =
   | { assetPath: string; appId?: string | null }
   | null;
 
+export function allocateUniqueActivityAppId(
+  preferredAppId: string | null | undefined,
+  activityType: ActivityType,
+  usedAppIds: Set<string>
+): string {
+  const candidates = [
+    preferredAppId && validateSnowflake(preferredAppId) ? preferredAppId.trim() : null,
+    DEFAULT_APP_ID_BY_ACTIVITY_TYPE[activityType],
+    ...FALLBACK_DISCORD_RPC_APP_IDS,
+  ].filter((id): id is string => Boolean(id));
+
+  for (const candidate of candidates) {
+    if (!usedAppIds.has(candidate)) {
+      usedAppIds.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = DEFAULT_APP_ID_BY_ACTIVITY_TYPE[activityType] ?? FALLBACK_DISCORD_RPC_APP_IDS[0];
+  usedAppIds.add(fallback);
+  return fallback;
+}
+
 export function buildGatewayActivitiesPayload(
   presence: PresenceConfig,
   externalAssetResolver?: (appId: string, imageUrl: string) => ExternalAssetResolution,
@@ -1025,16 +1110,22 @@ export function buildGatewayActivitiesPayload(
   const fallbackStart = Number.isFinite(defaultStartMs) ? defaultStartMs : nowMs;
   const activeItems = resolveActiveScheduledActivities(presence, nowMs);
   const result: Array<Record<string, unknown>> = [];
+  const usedAppIds = new Set<string>();
+  const isMultiActivity = activeItems.length > 1;
 
   for (const item of activeItems) {
     if (!item || !item.enabled || !item.name.trim()) continue;
 
-    const timestamps = computeActivityTimestamps(
+    const rawTimestamps = computeActivityTimestamps(
       item,
       nowMs,
       presence.timezone,
       fallbackStart
     );
+    const timestamps: { start: number; end?: number } = {
+      start: Math.floor(rawTimestamps.start),
+      ...(rawTimestamps.end !== undefined ? { end: Math.floor(rawTimestamps.end) } : {}),
+    };
 
     const activity: Record<string, unknown> = {
       name: item.name.trim().slice(0, 128),
@@ -1042,10 +1133,13 @@ export function buildGatewayActivitiesPayload(
       timestamps,
     };
 
-    let effectiveAppId: string | null =
+    const preferredAppId =
       item.applicationId && validateSnowflake(item.applicationId)
         ? item.applicationId.trim()
         : null;
+
+    let effectiveAppId: string | null =
+      preferredAppId && !usedAppIds.has(preferredAppId) ? preferredAppId : null;
 
     if (item.activityType === 1) {
       const cleanUrl = sanitizeHttpUrl(item.streamUrl || '');
@@ -1074,26 +1168,38 @@ export function buildGatewayActivitiesPayload(
       activity.state = item.stateText.trim().slice(0, 128);
     }
 
+    const lookupAppId = allocateUniqueActivityAppId(
+      effectiveAppId,
+      item.activityType,
+      new Set(usedAppIds)
+    );
+
     const rawImg = item.imageUrl.trim();
     if (rawImg) {
       let resolvedAsset: string | null = null;
       if (rawImg.startsWith('mp:')) {
         resolvedAsset = rawImg;
       } else if (externalAssetResolver) {
-        const resolved = externalAssetResolver(effectiveAppId ?? '', rawImg);
+        const resolved = externalAssetResolver(lookupAppId, rawImg);
         if (typeof resolved === 'string') {
           resolvedAsset = resolved;
         } else if (resolved && typeof resolved === 'object' && resolved.assetPath) {
           resolvedAsset = resolved.assetPath;
-          if (!effectiveAppId && resolved.appId && validateSnowflake(resolved.appId)) {
-            effectiveAppId = resolved.appId;
+          if (
+            resolved.appId &&
+            validateSnowflake(resolved.appId) &&
+            !usedAppIds.has(resolved.appId.trim())
+          ) {
+            effectiveAppId = resolved.appId.trim();
           }
         }
       }
       if (resolvedAsset) {
-        if (!effectiveAppId) {
-          effectiveAppId = FALLBACK_DISCORD_RPC_APP_IDS[0];
-        }
+        effectiveAppId = allocateUniqueActivityAppId(
+          effectiveAppId ?? lookupAppId,
+          item.activityType,
+          usedAppIds
+        );
         activity.assets = {
           large_image: resolvedAsset,
           ...(item.imageText.trim()
@@ -1108,23 +1214,41 @@ export function buildGatewayActivitiesPayload(
     const buttonUrls: string[] = [];
     const b1Url = sanitizeHttpUrl(item.button1Url || '');
     const b2Url = sanitizeHttpUrl(item.button2Url || '');
-    if (item.button1Label.trim() && b1Url) {
-      buttons.push(item.button1Label.trim().slice(0, 32));
+    if (b1Url) {
+      const label1 =
+        item.button1Label.trim() || getDefaultActivityButtonLabel(item.activityType, 1);
+      buttons.push(label1.slice(0, 32));
       buttonUrls.push(b1Url);
     }
-    if (item.button2Label.trim() && b2Url) {
-      buttons.push(item.button2Label.trim().slice(0, 32));
+    if (b2Url) {
+      const label2 =
+        item.button2Label.trim() || getDefaultActivityButtonLabel(item.activityType, 2);
+      buttons.push(label2.slice(0, 32));
       buttonUrls.push(b2Url);
     }
     if (buttons.length > 0) {
-      if (!effectiveAppId) {
-        effectiveAppId = FALLBACK_DISCORD_RPC_APP_IDS[0];
+      if (!effectiveAppId || !usedAppIds.has(effectiveAppId)) {
+        effectiveAppId = allocateUniqueActivityAppId(
+          effectiveAppId ?? lookupAppId,
+          item.activityType,
+          usedAppIds
+        );
       }
       activity.buttons = buttons;
       activity.metadata = { button_urls: buttonUrls };
     }
 
+    // Whenever sending multiple concurrent activities, guarantee every activity carries a distinct application_id
+    if (isMultiActivity && (!effectiveAppId || !usedAppIds.has(effectiveAppId))) {
+      effectiveAppId = allocateUniqueActivityAppId(
+        effectiveAppId ?? lookupAppId,
+        item.activityType,
+        usedAppIds
+      );
+    }
+
     if (effectiveAppId) {
+      usedAppIds.add(effectiveAppId);
       activity.application_id = effectiveAppId;
     }
 
@@ -1275,7 +1399,7 @@ export function createInitialEngineState(): AppEngineState {
       active: false,
       onlineStatus: 'online',
       applyToAllAccounts: false,
-      scheduleMode: 'scheduled',
+      scheduleMode: 'simultaneous',
       timezone: 'Asia/Riyadh',
       activities: [
         createDefaultActivityItem(0),

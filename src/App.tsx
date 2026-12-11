@@ -6,6 +6,7 @@ import { PresenceStudioView } from './components/PresenceStudioView';
 import { QuestsView } from './components/QuestsView';
 import { SidebarNav, type ActiveTab } from './components/SidebarNav';
 import { VoiceStreamView } from './components/VoiceStreamView';
+import { isPlayQuestType } from './lib/questEngine';
 import type {
   ActivityImageCheckResult,
   ActivityItem,
@@ -430,9 +431,8 @@ export default function App() {
     );
   }
 
-  const quests = selectedAccount?.quests ?? [];
+  const quests = (selectedAccount?.quests ?? []).filter((q) => !isPlayQuestType(q.type));
   const runningQuestsCount = quests.filter((q) => q.status === 'running').length;
-  const availableQuestsCount = quests.filter((q) => q.status === 'available').length;
 
   const pageTitleMap: Record<ActiveTab, string> = {
     quests: 'مهام ديسكورد',
@@ -483,14 +483,13 @@ export default function App() {
               selectedAccount ? (
                 <button
                   type="button"
-                  onClick={() => void handleStartAllQuests()}
-                  disabled={availableQuestsCount === 0}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#5865F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4752C4] disabled:opacity-45 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  onClick={() => void handleToggleAutoSolveQuests(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#5865F2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4752C4] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  {engineState.safeQuestMode
-                    ? 'بدء الطابور الآمن للمهام'
-                    : 'إنجاز غير المنجزة تلقائياً'}
+                  {engineState.autoSolveNewQuests
+                    ? 'فحص وتفعيل الكويستات فوراً'
+                    : 'تفعيل أي كويست تلقائياً'}
                 </button>
               ) : (
                 <button
@@ -569,6 +568,7 @@ export default function App() {
               onSearchGames={handleSearchGames}
               onSearchMusic={handleSearchMusic}
               onSearchShows={handleSearchShows}
+              onSearchProfiles={handleSearchProfiles}
               onUploadMedia={handleUploadMedia}
               onCheckImages={handleCheckActivityImages}
               onSetPresence={handleSetPresence}

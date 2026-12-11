@@ -12,8 +12,10 @@ import {
   FALLBACK_DISCORD_RPC_APP_IDS,
   filterDetectableGames,
   formatDuration,
+  getDefaultActivityButtonLabel,
   getDiscordAchievementCatalog,
   isActivityTimerExpired,
+  isPlayQuestType,
   parseDiscordQuestsResponse,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -26,12 +28,12 @@ import { generateDecoratedNames, PROFILE_PRESET_IDEAS } from './nameDecorator';
 import { buildZipBytes } from './zipBuilder';
 import { generateJavaHostFiles } from './javaHostGenerator';
 
-test('initial state starts empty, safeQuestMode & autoSolveNewQuests enabled, scheduled presence mode default, and 5 presence slots ready', () => {
+test('initial state starts empty, safeQuestMode & autoSolveNewQuests enabled, simultaneous presence mode default, and 5 presence slots ready', () => {
   const initial = createInitialEngineState();
   assert.equal(initial.accounts.length, 0);
   assert.equal(initial.safeQuestMode, true);
   assert.equal(initial.autoSolveNewQuests, true);
-  assert.equal(initial.presence.scheduleMode, 'scheduled');
+  assert.equal(initial.presence.scheduleMode, 'simultaneous');
   assert.equal(initial.presence.activities.length, 5);
 });
 
@@ -126,26 +128,91 @@ test('parseDiscordQuestsResponse preserves ACHIEVEMENT_IN_GAME and fallback prog
   assert.equal(parsed[0].progressSeconds, 240);
 });
 
-test('startAllIncompleteQuests starts only first quest when safeMode=true', () => {
+test('excludePlayQuests completely hides PLAY_ON_DESKTOP, PLAY_ACTIVITY, and ACHIEVEMENT quests while keeping WATCH_VIDEO and STREAM_ON_DESKTOP', () => {
+  const fixedNow = Date.parse('2026-12-10T12:00:00Z');
+  const filtered = parseDiscordQuestsResponse(
+    [
+      {
+        id: '1310482910482910001',
+        config: {
+          messages: { quest_name: 'Desktop Play Only' },
+          expires_at: '2026-12-20T00:00:00Z',
+          task_config_v2: { tasks: { PLAY_ON_DESKTOP: { target: 900 } } },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482910002',
+        config: {
+          messages: { quest_name: 'Activity Achievement Only' },
+          expires_at: '2026-12-20T00:00:00Z',
+          task_config_v2: { tasks: { ACHIEVEMENT_IN_ACTIVITY: { target: 300 } } },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482910003',
+        config: {
+          messages: { quest_name: 'Hybrid Watch or Play' },
+          expires_at: '2026-12-20T00:00:00Z',
+          task_config_v2: {
+            tasks: {
+              PLAY_ON_DESKTOP: { target: 900 },
+              WATCH_VIDEO: { target: 180 },
+            },
+          },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482910004',
+        config: {
+          messages: { quest_name: 'Voice Stream Quest' },
+          expires_at: '2026-12-20T00:00:00Z',
+          task_config_v2: { tasks: { STREAM_ON_DESKTOP: { target: 900 } } },
+        },
+        user_status: null,
+      },
+    ],
+    new Set(),
+    fixedNow,
+    { excludePlayQuests: true }
+  );
+
+  assert.equal(filtered.length, 2);
+  assert.equal(filtered[0].id, '1310482910482910003');
+  assert.equal(filtered[0].type, 'WATCH_VIDEO');
+  assert.equal(filtered[1].type, 'STREAM_ON_DESKTOP');
+  assert.equal(isPlayQuestType('PLAY_ON_DESKTOP'), true);
+  assert.equal(isPlayQuestType('WATCH_VIDEO'), false);
+});
+
+test('startAllIncompleteQuests starts only first eligible non-play quest when safeMode=true', () => {
   const quests = parseDiscordQuestsResponse([
     {
       id: '1310482910482910001',
-      config: { messages: { quest_name: 'Q1' }, task_config_v2: { tasks: { PLAY_ON_DESKTOP: { target: 900 } } } },
+      config: { messages: { quest_name: 'Q1 Play' }, task_config_v2: { tasks: { PLAY_ON_DESKTOP: { target: 900 } } } },
       user_status: null,
     },
     {
       id: '1310482910482910002',
-      config: { messages: { quest_name: 'Q2' }, task_config_v2: { tasks: { WATCH_VIDEO: { target: 60 } } } },
+      config: { messages: { quest_name: 'Q2 Video' }, task_config_v2: { tasks: { WATCH_VIDEO: { target: 60 } } } },
+      user_status: null,
+    },
+    {
+      id: '1310482910482910003',
+      config: { messages: { quest_name: 'Q3 Stream' }, task_config_v2: { tasks: { STREAM_ON_DESKTOP: { target: 60 } } } },
       user_status: null,
     },
   ]);
 
   const safeStarted = startAllIncompleteQuests(quests, true);
-  assert.equal(safeStarted[0].status, 'running');
-  assert.equal(safeStarted[1].status, 'available');
+  assert.equal(safeStarted[0].status, 'available');
+  assert.equal(safeStarted[1].status, 'running');
+  assert.equal(safeStarted[2].status, 'available');
 });
 
-test('buildGatewayActivitiesPayload resolves images and buttons across Playing, Listening, Watching, Streaming, and Competing in simultaneous mode', () => {
+test('buildGatewayActivitiesPayload assigns unique application_ids, supports URL-only link buttons, and resolves images across simultaneous non-music activities', () => {
   const base = createInitialEngineState().presence;
   const stacked = buildGatewayActivitiesPayload(
     {
@@ -156,7 +223,6 @@ test('buildGatewayActivitiesPayload resolves images and buttons across Playing, 
         createDefaultActivityItem(0, {
           enabled: true,
           name: 'VALORANT',
-          applicationId: '700136079562375258',
           imageUrl: 'https://example.com/val.jpg',
           button1Label: 'Join Lobby',
           button1Url: 'https://discord.gg/test',
@@ -175,7 +241,7 @@ test('buildGatewayActivitiesPayload resolves images and buttons across Playing, 
           name: 'Attack on Titan',
           details: 'Episode 12',
           imageUrl: 'https://example.com/aot.jpg',
-          button1Label: 'Watch Now',
+          button1Label: '',
           button1Url: 'https://example.com/aot',
         }),
         createDefaultActivityItem(1, {
@@ -183,42 +249,48 @@ test('buildGatewayActivitiesPayload resolves images and buttons across Playing, 
           name: 'Live Stream',
           streamUrl: 'https://twitch.tv/nujuz',
           imageUrl: 'https://example.com/live.jpg',
+          button1Label: '',
+          button1Url: 'https://twitch.tv/nujuz',
         }),
         createDefaultActivityItem(5, {
           enabled: true,
           name: 'Champions Cup',
           imageUrl: 'https://example.com/cup.jpg',
+          button1Url: 'https://example.com/cup',
         }),
       ],
     },
-    (_appId, url) => ({
+    (appId, url) => ({
       assetPath: `mp:external/${url.split('/').pop()}`,
-      appId: FALLBACK_DISCORD_RPC_APP_IDS[0],
+      appId: appId || FALLBACK_DISCORD_RPC_APP_IDS[0],
     })
   );
 
   assert.equal(stacked.length, 5);
+  const appIds = stacked.map((a) => String(a.application_id));
+  assert.equal(new Set(appIds).size, 5, 'Every simultaneous activity must have a unique application_id');
+
   assert.equal(stacked[0].type, 0);
   assert.deepEqual(stacked[0].buttons, ['Join Lobby']);
   assert.deepEqual(stacked[0].assets, { large_image: 'mp:external/val.jpg' });
 
-  // Listening (type 2), Watching (type 3), Streaming (type 1), Competing (type 5) ALL carry assets & fallback application_id
   assert.equal(stacked[1].type, 2);
   assert.deepEqual(stacked[1].assets, { large_image: 'mp:external/song.jpg' });
   assert.deepEqual(stacked[1].buttons, ['Listen']);
-  assert.equal(stacked[1].application_id, FALLBACK_DISCORD_RPC_APP_IDS[0]);
 
+  // Watching, Streaming, and Competing all preserve assets AND auto-labeled clickable buttons when URL is supplied
   assert.equal(stacked[2].type, 3);
   assert.deepEqual(stacked[2].assets, { large_image: 'mp:external/aot.jpg' });
-  assert.deepEqual(stacked[2].buttons, ['Watch Now']);
-  assert.equal(stacked[2].application_id, FALLBACK_DISCORD_RPC_APP_IDS[0]);
+  assert.deepEqual(stacked[2].buttons, [getDefaultActivityButtonLabel(3, 1)]);
 
   assert.equal(stacked[3].type, 1);
   assert.equal(stacked[3].url, 'https://twitch.tv/nujuz');
   assert.deepEqual(stacked[3].assets, { large_image: 'mp:external/live.jpg' });
+  assert.deepEqual(stacked[3].buttons, [getDefaultActivityButtonLabel(1, 1)]);
 
   assert.equal(stacked[4].type, 5);
   assert.deepEqual(stacked[4].assets, { large_image: 'mp:external/cup.jpg' });
+  assert.deepEqual(stacked[4].buttons, [getDefaultActivityButtonLabel(5, 1)]);
 });
 
 test('decodeDiscordPublicFlagsBadges, deriveAdditionalDiscordBadges, and getDiscordAchievementCatalog cover all badges & achievements', () => {

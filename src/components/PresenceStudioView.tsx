@@ -9,6 +9,7 @@ import {
   Headphones,
   Image as ImageIcon,
   Layers,
+  Link2,
   MonitorPlay,
   Music,
   Play,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Sparkles,
   Timer,
   Trophy,
   Tv,
@@ -25,6 +27,7 @@ import {
   computeActivityTimestamps,
   createDefaultActivityItem,
   formatDuration,
+  getDefaultActivityButtonLabel,
   getTimePartsInTimezone,
   isActivityTimerExpired,
   resolveActiveScheduledActivities,
@@ -42,6 +45,8 @@ import type {
   MusicTrackResult,
   PresenceConfig,
   PresenceScheduleMode,
+  ProfileIdeaResult,
+  ProfileSearchCategory,
 } from '../lib/types';
 
 interface PresenceStudioViewProps {
@@ -51,6 +56,7 @@ interface PresenceStudioViewProps {
   onSearchGames: (query: string) => Promise<DetectableGame[]>;
   onSearchMusic: (query: string) => Promise<MusicTrackResult[]>;
   onSearchShows: (query: string) => Promise<MediaShowResult[]>;
+  onSearchProfiles: (query: string, category?: ProfileSearchCategory) => Promise<ProfileIdeaResult[]>;
   onUploadMedia: (dataUri: string) => Promise<string>;
   onCheckImages: (activities: ActivityItem[]) => Promise<ActivityImageCheckResult[]>;
   onSetPresence: (payload: {
@@ -236,6 +242,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   onSearchGames,
   onSearchMusic,
   onSearchShows,
+  onSearchProfiles,
   onUploadMedia,
   onCheckImages,
   onSetPresence,
@@ -273,6 +280,11 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const [showQuery, setShowQuery] = useState('');
   const [showResults, setShowResults] = useState<MediaShowResult[]>([]);
   const [showSearching, setShowSearching] = useState(false);
+
+  const [artQuery, setArtQuery] = useState('');
+  const [artCategory, setArtCategory] = useState<ProfileSearchCategory>('gaming');
+  const [artResults, setArtResults] = useState<ProfileIdeaResult[]>([]);
+  const [artSearching, setArtSearching] = useState(false);
 
   const [uploadingType, setUploadingType] = useState<ActivityType | null>(null);
   const [checkingImages, setCheckingImages] = useState(false);
@@ -396,6 +408,26 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
       setShowResults(shows);
     } finally {
       setShowSearching(false);
+    }
+  };
+
+  const handleArtSearch = async (catOverride?: ProfileSearchCategory) => {
+    const targetCat = catOverride ?? artCategory;
+    if (catOverride) setArtCategory(catOverride);
+    setArtSearching(true);
+    try {
+      const defaultQuery =
+        targetCat === 'luxury'
+          ? 'luxury dark neon'
+          : targetCat === 'anime'
+            ? 'anime aesthetic'
+            : targetCat === 'discord'
+              ? 'esports neon'
+              : 'gaming cyberpunk';
+      const items = await onSearchProfiles(artQuery.trim() || defaultQuery, targetCat);
+      setArtResults(items.filter((i) => Boolean(i.avatarUrl) && i.category !== 'music').slice(0, 12));
+    } finally {
+      setArtSearching(false);
     }
   };
 
@@ -1503,75 +1535,196 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 </span>
               </div>
             )}
+
+            {/* Quick Image Search Gallery for Non-Music Activities */}
+            {selectedMeta.type !== 2 && (
+              <div className="pt-2.5 border-t border-white/8 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                    بحث سريع عن صورة جاهزة لهذه الحالة (بدون أغاني):
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'gaming', label: 'ألعاب' },
+                        { id: 'luxury', label: 'فخمة' },
+                        { id: 'anime', label: 'أنمي' },
+                        { id: 'discord', label: 'ديسكورد' },
+                      ] as Array<{ id: ProfileSearchCategory; label: string }>
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => void handleArtSearch(cat.id)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          artCategory === cat.id && artResults.length > 0
+                            ? 'bg-[#5865F2] text-white'
+                            : 'bg-[#121722] border border-white/10 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    aria-label="بحث عن صورة للنشاط"
+                    type="search"
+                    value={artQuery}
+                    onChange={(e) => setArtQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleArtSearch();
+                      }
+                    }}
+                    placeholder="اكتب اسم لعبة، أنمي، ستريم أو ستايل للبحث عن صورتها..."
+                    className="flex-1 rounded-lg bg-[#121722] border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={artSearching}
+                    onClick={() => void handleArtSearch()}
+                    className="rounded-lg bg-white/8 border border-white/12 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
+                  >
+                    {artSearching ? 'جاري الجلب...' : 'جلب صور'}
+                  </button>
+                </div>
+
+                {artResults.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-36 overflow-y-auto pt-1">
+                    {artResults.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          updateSlot(selectedMeta.type, {
+                            imageUrl: item.avatarUrl,
+                            imageText: item.title.slice(0, 64),
+                            enabled: selectedSlot.name.trim() ? true : selectedSlot.enabled,
+                          })
+                        }
+                        title={item.title}
+                        className={`group relative rounded-lg overflow-hidden border transition-all h-16 bg-[#121722] ${
+                          selectedSlot.imageUrl === item.avatarUrl
+                            ? 'border-[#5865F2] ring-2 ring-[#5865F2]/50'
+                            : 'border-white/10 hover:border-white/30'
+                        }`}
+                      >
+                        <img
+                          src={item.avatarUrl}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Clickable Discord Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label
-                htmlFor={`act-${selectedMeta.type}-b1-label`}
-                className="block text-xs text-slate-400 mb-1"
-              >
-                نص الزر الأول
-              </label>
-              <input
-                id={`act-${selectedMeta.type}-b1-label`}
-                type="text"
-                value={selectedSlot.button1Label}
-                onChange={(e) => updateSlot(selectedMeta.type, { button1Label: e.target.value })}
-                placeholder="مثال: انضم الآن"
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-              />
+          {/* Clickable Discord Buttons (All Activity Types) */}
+          <div className="rounded-lg bg-[#0B0E14] border border-white/8 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Link2 className="h-3.5 w-3.5 text-[#818CF8]" aria-hidden="true" />
+                أزرار الروابط القابلة للضغط (متاحة في جميع الحالات)
+              </span>
+              <span className="text-[11px] text-slate-400">
+                ضع أي رابط وسيظهر كزر قابل للضغط حتى لو تركت نص الزر فارغاً
+              </span>
             </div>
-            <div>
-              <label
-                htmlFor={`act-${selectedMeta.type}-b1-url`}
-                className="block text-xs text-slate-400 mb-1"
-              >
-                رابط الزر الأول
-              </label>
-              <input
-                id={`act-${selectedMeta.type}-b1-url`}
-                type="url"
-                dir="ltr"
-                value={selectedSlot.button1Url}
-                onChange={(e) => updateSlot(selectedMeta.type, { button1Url: e.target.value })}
-                placeholder="https://..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
-              />
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400 ml-1">تسمية سريعة للزر الأول:</span>
+              {['انضم الآن', 'شاهد البث', 'شاهد الآن', 'رابط البطولة', 'حسابي / سيرفري'].map((lbl) => (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => updateSlot(selectedMeta.type, { button1Label: lbl })}
+                  className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
+                    selectedSlot.button1Label === lbl
+                      ? 'bg-[#5865F2] text-white'
+                      : 'bg-[#121722] border border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
             </div>
-            <div>
-              <label
-                htmlFor={`act-${selectedMeta.type}-b2-label`}
-                className="block text-xs text-slate-400 mb-1"
-              >
-                نص الزر الثاني (اختياري)
-              </label>
-              <input
-                id={`act-${selectedMeta.type}-b2-label`}
-                type="text"
-                value={selectedSlot.button2Label}
-                onChange={(e) => updateSlot(selectedMeta.type, { button2Label: e.target.value })}
-                placeholder="مثال: القناة"
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor={`act-${selectedMeta.type}-b2-url`}
-                className="block text-xs text-slate-400 mb-1"
-              >
-                رابط الزر الثاني
-              </label>
-              <input
-                id={`act-${selectedMeta.type}-b2-url`}
-                type="url"
-                dir="ltr"
-                value={selectedSlot.button2Url}
-                onChange={(e) => updateSlot(selectedMeta.type, { button2Url: e.target.value })}
-                placeholder="https://..."
-                className="w-full rounded-lg bg-[#0B0E14] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
-              />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label
+                  htmlFor={`act-${selectedMeta.type}-b1-label`}
+                  className="block text-xs text-slate-400 mb-1"
+                >
+                  نص الزر الأول
+                </label>
+                <input
+                  id={`act-${selectedMeta.type}-b1-label`}
+                  type="text"
+                  value={selectedSlot.button1Label}
+                  onChange={(e) => updateSlot(selectedMeta.type, { button1Label: e.target.value })}
+                  placeholder={getDefaultActivityButtonLabel(selectedMeta.type, 1)}
+                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={`act-${selectedMeta.type}-b1-url`}
+                  className="block text-xs text-slate-400 mb-1"
+                >
+                  رابط الزر الأول (URL)
+                </label>
+                <input
+                  id={`act-${selectedMeta.type}-b1-url`}
+                  type="url"
+                  dir="ltr"
+                  value={selectedSlot.button1Url}
+                  onChange={(e) => updateSlot(selectedMeta.type, { button1Url: e.target.value })}
+                  placeholder="https://..."
+                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={`act-${selectedMeta.type}-b2-label`}
+                  className="block text-xs text-slate-400 mb-1"
+                >
+                  نص الزر الثاني (اختياري)
+                </label>
+                <input
+                  id={`act-${selectedMeta.type}-b2-label`}
+                  type="text"
+                  value={selectedSlot.button2Label}
+                  onChange={(e) => updateSlot(selectedMeta.type, { button2Label: e.target.value })}
+                  placeholder={getDefaultActivityButtonLabel(selectedMeta.type, 2)}
+                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={`act-${selectedMeta.type}-b2-url`}
+                  className="block text-xs text-slate-400 mb-1"
+                >
+                  رابط الزر الثاني (URL)
+                </label>
+                <input
+                  id={`act-${selectedMeta.type}-b2-url`}
+                  type="url"
+                  dir="ltr"
+                  value={selectedSlot.button2Url}
+                  onChange={(e) => updateSlot(selectedMeta.type, { button2Url: e.target.value })}
+                  placeholder="https://..."
+                  className="w-full rounded-lg bg-[#121722] border border-white/10 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#5865F2] focus:outline-none text-left"
+                />
+              </div>
             </div>
           </div>
         </section>
@@ -1754,27 +1907,33 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                         </div>
                       )}
 
-                      {(act.button1Label || act.button2Label) && (
+                      {(b1Url || b2Url) && (
                         <div className="space-y-1.5 pt-1">
-                          {act.button1Label && b1Url && (
+                          {b1Url && (
                             <a
                               href={b1Url}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition-colors"
                             >
-                              <span className="truncate">{act.button1Label}</span>
+                              <span className="truncate">
+                                {act.button1Label.trim() ||
+                                  getDefaultActivityButtonLabel(act.activityType, 1)}
+                              </span>
                               <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                             </a>
                           )}
-                          {act.button2Label && b2Url && (
+                          {b2Url && (
                             <a
                               href={b2Url}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-white/10 hover:bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition-colors"
                             >
-                              <span className="truncate">{act.button2Label}</span>
+                              <span className="truncate">
+                                {act.button2Label.trim() ||
+                                  getDefaultActivityButtonLabel(act.activityType, 2)}
+                              </span>
                               <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                             </a>
                           )}
