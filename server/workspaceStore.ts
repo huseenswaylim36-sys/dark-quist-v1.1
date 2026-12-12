@@ -14,13 +14,32 @@ export interface ProfileBackupRecord extends ProfileBackupSummary {
   bannerDataUri: string | null;
 }
 
+export interface EncryptedAccountVaultEntry {
+  discordId: string;
+  encryptedToken: string;
+  addedAt: string;
+}
+
 export interface PersistedPreferences {
+  ownerKey?: string;
+  selectedAccountId?: string | null;
   voiceConfig?: VoiceAnchorConfig;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+  voiceConnectedActive?: boolean;
+  badgeHoursTotal?: number;
   presence?: PresenceConfig;
   safeQuestMode?: boolean;
   autoSolveNewQuests?: boolean;
   includeDesktopPlayInAutoSolve?: boolean;
+  encryptedAccounts?: EncryptedAccountVaultEntry[];
+  encryptedBotToken?: string | null;
+  lastSavedAt?: string;
+}
+
+export interface DecryptedVaultAccountRecord {
+  discordId: string;
+  token: string;
+  addedAt: string;
 }
 
 const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -29,6 +48,7 @@ const FIREBASE_CERTS_URL =
 
 let cachedCerts: Record<string, string> = {};
 let cachedCertsExpiresAt = 0;
+const vaultKeyCache = new Map<string, Buffer>();
 
 export function normalizeOwnerKey(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== 'string') return null;
@@ -54,6 +74,79 @@ export function getWorkspaceFilePath(ownerKey: string, dataDir = DEFAULT_DATA_DI
   return path.join(workspacesDir, `${hashOwnerKey(ownerKey)}.json`);
 }
 
+function getVaultMasterKey(dataDir = DEFAULT_DATA_DIR): Buffer {
+  const envKey = process.env['VAULT_MASTER_KEY'];
+  if (envKey && envKey.trim().length >= 16) {
+    return crypto.createHash('sha256').update(envKey.trim(), 'utf8').digest();
+  }
+  const resolvedDir = path.resolve(dataDir);
+  const cached = vaultKeyCache.get(resolvedDir);
+  if (cached) return cached;
+
+  const keyPath = path.join(resolvedDir, '.vault.key');
+  try {
+    if (!fs.existsSync(resolvedDir)) {
+      fs.mkdirSync(resolvedDir, { recursive: true });
+    }
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, 'utf8').trim();
+      if (existing.length >= 32) {
+        const buf = crypto.createHash('sha256').update(existing, 'utf8').digest();
+        vaultKeyCache.set(resolvedDir, buf);
+        return buf;
+      }
+    }
+    const generated = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(keyPath, generated, { encoding: 'utf8', mode: 0o600 });
+    const buf = crypto.createHash('sha256').update(generated, 'utf8').digest();
+    vaultKeyCache.set(resolvedDir, buf);
+    return buf;
+  } catch {
+    // Fallback deterministic in-process secret only if disk is strictly read-only
+    const fallback = crypto.createHash('sha256').update(`damnit-ephemeral-${resolvedDir}`, 'utf8').digest();
+    vaultKeyCache.set(resolvedDir, fallback);
+    return fallback;
+  }
+}
+
+export function encryptVaultSecret(
+  plaintext: string,
+  aadContext = 'damnit-vault',
+  dataDir = DEFAULT_DATA_DIR
+): string {
+  const key = getVaultMasterKey(dataDir);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(aadContext, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v2.${iv.toString('base64')}.${tag.toString('base64')}.${encrypted.toString('base64')}`;
+}
+
+export function decryptVaultSecret(
+  payload: string | null | undefined,
+  aadContext = 'damnit-vault',
+  dataDir = DEFAULT_DATA_DIR
+): string | null {
+  if (!payload || typeof payload !== 'string') return null;
+  const parts = payload.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v2') return null;
+  try {
+    const key = getVaultMasterKey(dataDir);
+    const iv = Buffer.from(parts[1], 'base64');
+    const tag = Buffer.from(parts[2], 'base64');
+    const ciphertext = Buffer.from(parts[3], 'base64');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(aadContext, 'utf8'));
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 export function removeLegacyGlobalPreferencesFile(dataDir = DEFAULT_DATA_DIR): void {
   const legacyFile = path.join(dataDir, 'preferences.json');
   try {
@@ -65,14 +158,12 @@ export function removeLegacyGlobalPreferencesFile(dataDir = DEFAULT_DATA_DIR): v
   }
 }
 
-export function loadOwnerPreferences(
-  ownerKey: string | null | undefined,
+function readRawWorkspaceFile(
+  ownerKey: string,
   dataDir = DEFAULT_DATA_DIR
 ): PersistedPreferences {
-  const normalized = normalizeOwnerKey(ownerKey);
-  if (!normalized) return {};
   try {
-    const filePath = getWorkspaceFilePath(normalized, dataDir);
+    const filePath = getWorkspaceFilePath(ownerKey, dataDir);
     if (!fs.existsSync(filePath)) return {};
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw) as PersistedPreferences;
@@ -82,6 +173,33 @@ export function loadOwnerPreferences(
   }
 }
 
+function writeRawWorkspaceFile(
+  ownerKey: string,
+  payload: PersistedPreferences,
+  dataDir = DEFAULT_DATA_DIR
+): boolean {
+  try {
+    const filePath = getWorkspaceFilePath(ownerKey, dataDir);
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadOwnerPreferences(
+  ownerKey: string | null | undefined,
+  dataDir = DEFAULT_DATA_DIR
+): PersistedPreferences {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) return {};
+  return readRawWorkspaceFile(normalized, dataDir);
+}
+
 export function saveOwnerPreferences(
   ownerKey: string | null | undefined,
   state: AppEngineState,
@@ -89,22 +207,246 @@ export function saveOwnerPreferences(
 ): boolean {
   const normalized = normalizeOwnerKey(ownerKey);
   if (!normalized) return false;
-  try {
-    const filePath = getWorkspaceFilePath(normalized, dataDir);
-    const dir = path.dirname(filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  const payload: PersistedPreferences = {
+    ...existing,
+    ownerKey: normalized,
+    selectedAccountId: state.selectedAccountId,
+    voiceConfig: state.voiceConfig,
+    accountVoiceConfigs: state.accountVoiceConfigs,
+    voiceConnectedActive: Boolean(state.voiceSession?.connected),
+    badgeHoursTotal: Number((state.voiceSession?.badgeHoursTotal ?? 0).toFixed(4)),
+    presence: state.presence,
+    safeQuestMode: state.safeQuestMode,
+    autoSolveNewQuests: state.autoSolveNewQuests,
+    includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
+    lastSavedAt: new Date().toISOString(),
+  };
+  return writeRawWorkspaceFile(normalized, payload, dataDir);
+}
+
+export function saveOwnerAccountToken(
+  ownerKey: string | null | undefined,
+  discordId: string,
+  rawToken: string,
+  dataDir = DEFAULT_DATA_DIR
+): boolean {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized || !discordId || !rawToken) return false;
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  const encryptedToken = encryptVaultSecret(rawToken, `acc:${normalized}:${discordId}`, dataDir);
+  const prevAccounts = Array.isArray(existing.encryptedAccounts) ? existing.encryptedAccounts : [];
+  const filtered = prevAccounts.filter((item) => item.discordId !== discordId);
+  const nextAccounts: EncryptedAccountVaultEntry[] = [
+    ...filtered,
+    {
+      discordId,
+      encryptedToken,
+      addedAt: new Date().toISOString(),
+    },
+  ].slice(0, 25);
+
+  return writeRawWorkspaceFile(
+    normalized,
+    {
+      ...existing,
+      ownerKey: normalized,
+      encryptedAccounts: nextAccounts,
+      lastSavedAt: new Date().toISOString(),
+    },
+    dataDir
+  );
+}
+
+export function removeOwnerAccountToken(
+  ownerKey: string | null | undefined,
+  discordId: string,
+  dataDir = DEFAULT_DATA_DIR
+): boolean {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) return false;
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  const prevAccounts = Array.isArray(existing.encryptedAccounts) ? existing.encryptedAccounts : [];
+  const nextAccounts = prevAccounts.filter((item) => item.discordId !== discordId);
+  return writeRawWorkspaceFile(
+    normalized,
+    {
+      ...existing,
+      ownerKey: normalized,
+      encryptedAccounts: nextAccounts,
+      lastSavedAt: new Date().toISOString(),
+    },
+    dataDir
+  );
+}
+
+export function loadOwnerAccountTokens(
+  ownerKey: string | null | undefined,
+  dataDir = DEFAULT_DATA_DIR
+): DecryptedVaultAccountRecord[] {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) return [];
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  const entries = Array.isArray(existing.encryptedAccounts) ? existing.encryptedAccounts : [];
+  const result: DecryptedVaultAccountRecord[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry.discordId !== 'string' || typeof entry.encryptedToken !== 'string') {
+      continue;
     }
-    // Strictly non-secret workspace preferences only (NO Discord tokens written to workspace files)
-    const payload: PersistedPreferences = {
-      voiceConfig: state.voiceConfig,
-      accountVoiceConfigs: state.accountVoiceConfigs,
-      presence: state.presence,
-      safeQuestMode: state.safeQuestMode,
-      autoSolveNewQuests: state.autoSolveNewQuests,
-      includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
-    };
-    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+    const token = decryptVaultSecret(
+      entry.encryptedToken,
+      `acc:${normalized}:${entry.discordId}`,
+      dataDir
+    );
+    if (token) {
+      result.push({
+        discordId: entry.discordId,
+        token,
+        addedAt: entry.addedAt || new Date().toISOString(),
+      });
+    }
+  }
+  return result;
+}
+
+export function saveOwnerBotToken(
+  ownerKey: string | null | undefined,
+  rawBotToken: string | null,
+  dataDir = DEFAULT_DATA_DIR
+): boolean {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) return false;
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  const encryptedBotToken = rawBotToken
+    ? encryptVaultSecret(rawBotToken, `bot:${normalized}`, dataDir)
+    : null;
+  return writeRawWorkspaceFile(
+    normalized,
+    {
+      ...existing,
+      ownerKey: normalized,
+      encryptedBotToken,
+      lastSavedAt: new Date().toISOString(),
+    },
+    dataDir
+  );
+}
+
+export function loadOwnerBotToken(
+  ownerKey: string | null | undefined,
+  dataDir = DEFAULT_DATA_DIR
+): string | null {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) return null;
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  if (!existing.encryptedBotToken) return null;
+  return decryptVaultSecret(existing.encryptedBotToken, `bot:${normalized}`, dataDir);
+}
+
+export function clearOwnerVaultTokens(
+  ownerKey: string | null | undefined,
+  dataDir = DEFAULT_DATA_DIR
+): boolean {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) return false;
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  return writeRawWorkspaceFile(
+    normalized,
+    {
+      ...existing,
+      ownerKey: normalized,
+      encryptedAccounts: [],
+      encryptedBotToken: null,
+      lastSavedAt: new Date().toISOString(),
+    },
+    dataDir
+  );
+}
+
+export function listSavedOwnerWorkspaces(
+  dataDir = DEFAULT_DATA_DIR
+): Array<{ ownerKey: string; savedAccountsCount: number; hasBotToken: boolean; lastSavedAt: string | null }> {
+  const workspacesDir = path.join(dataDir, 'workspaces');
+  try {
+    if (!fs.existsSync(workspacesDir)) return [];
+    const files = fs.readdirSync(workspacesDir);
+    const result: Array<{
+      ownerKey: string;
+      savedAccountsCount: number;
+      hasBotToken: boolean;
+      lastSavedAt: string | null;
+    }> = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const raw = fs.readFileSync(path.join(workspacesDir, file), 'utf8');
+        const parsed = JSON.parse(raw) as PersistedPreferences;
+        const normalized = normalizeOwnerKey(parsed.ownerKey);
+        if (!normalized) continue;
+        const accCount = Array.isArray(parsed.encryptedAccounts) ? parsed.encryptedAccounts.length : 0;
+        const hasBot = Boolean(parsed.encryptedBotToken);
+        if (accCount > 0 || hasBot) {
+          result.push({
+            ownerKey: normalized,
+            savedAccountsCount: accCount,
+            hasBotToken: hasBot,
+            lastSavedAt: parsed.lastSavedAt ?? null,
+          });
+        }
+      } catch {
+        // Ignore malformed workspace file
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export function getOwnerVaultMeta(
+  ownerKey: string | null | undefined,
+  dataDir = DEFAULT_DATA_DIR
+): { savedAccountsCount: number; savedBotToken: boolean; lastSavedAt: string | null } {
+  const normalized = normalizeOwnerKey(ownerKey);
+  if (!normalized) {
+    return { savedAccountsCount: 0, savedBotToken: false, lastSavedAt: null };
+  }
+  const existing = readRawWorkspaceFile(normalized, dataDir);
+  return {
+    savedAccountsCount: Array.isArray(existing.encryptedAccounts)
+      ? existing.encryptedAccounts.length
+      : 0,
+    savedBotToken: Boolean(existing.encryptedBotToken),
+    lastSavedAt: existing.lastSavedAt ?? null,
+  };
+}
+
+export function loadEncryptedOAuthSessions<T>(dataDir = DEFAULT_DATA_DIR): Record<string, T> {
+  const filePath = path.join(dataDir, 'oauth-sessions.enc.json');
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const envelope = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { payload?: string };
+    if (!envelope?.payload) return {};
+    const json = decryptVaultSecret(envelope.payload, 'oauth-sessions-v1', dataDir);
+    if (!json) return {};
+    const parsed = JSON.parse(json) as Record<string, T>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveEncryptedOAuthSessions<T>(
+  entries: Record<string, T>,
+  dataDir = DEFAULT_DATA_DIR
+): boolean {
+  const filePath = path.join(dataDir, 'oauth-sessions.enc.json');
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const payload = encryptVaultSecret(JSON.stringify(entries), 'oauth-sessions-v1', dataDir);
+    fs.writeFileSync(filePath, JSON.stringify({ payload }, null, 2), { encoding: 'utf8', mode: 0o600 });
     return true;
   } catch {
     return false;

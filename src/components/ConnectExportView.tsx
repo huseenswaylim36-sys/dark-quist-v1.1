@@ -1,11 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   Check,
   Code2,
   Copy,
   Download,
   KeyRound,
+  Lock,
   Plug,
+  RefreshCw,
+  Save,
   ShieldCheck,
   Trash2,
   Unplug,
@@ -21,9 +25,11 @@ import { buildZipBlob } from '../lib/zipBuilder';
 import type {
   AutomationLogEntry,
   BotConnectionSummary,
+  DiscordOnlineStatus,
   ManagedAccountSummary,
   PresenceConfig,
   VoiceAnchorConfig,
+  WorkspaceSecuritySummary,
 } from '../lib/types';
 
 interface ConnectExportViewProps {
@@ -33,11 +39,15 @@ interface ConnectExportViewProps {
   voiceConfig: VoiceAnchorConfig;
   presence: PresenceConfig;
   logs: AutomationLogEntry[];
+  security?: WorkspaceSecuritySummary;
   onAddAccount: (userToken: string) => Promise<void>;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRemoveAccount: (accountId: string) => Promise<void>;
   onConnectBot: (botToken: string) => Promise<void>;
   onDisconnectAll: () => Promise<void>;
+  onReconnectAll?: () => Promise<void>;
+  onQuickStatus?: (onlineStatus: DiscordOnlineStatus) => Promise<void>;
+  onSaveWorkspaceNow?: () => Promise<void>;
 }
 
 export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
@@ -47,11 +57,15 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   voiceConfig,
   presence,
   logs,
+  security,
   onAddAccount,
   onSelectAccount,
   onRemoveAccount,
   onConnectBot,
   onDisconnectAll,
+  onReconnectAll,
+  onQuickStatus,
+  onSaveWorkspaceNow,
 }) => {
   const [userToken, setUserToken] = useState('');
   const [botToken, setBotToken] = useState('');
@@ -61,6 +75,9 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
   const [loadingUser, setLoadingUser] = useState(false);
   const [loadingBot, setLoadingBot] = useState(false);
+  const [savingVault, setSavingVault] = useState(false);
+  const [reconnectingAll, setReconnectingAll] = useState(false);
+  const [vaultBanner, setVaultBanner] = useState<string | null>(null);
 
   const [scriptTab, setScriptTab] = useState<'java' | 'bot' | 'quests'>('java');
   const [javaFileIdx, setJavaFileIdx] = useState(0);
@@ -162,29 +179,124 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
   const anyConnected = accounts.length > 0 || bot.connected;
 
+  const handleSaveVault = async () => {
+    if (!onSaveWorkspaceNow) return;
+    setSavingVault(true);
+    setVaultBanner(null);
+    try {
+      await onSaveWorkspaceNow();
+      setVaultBanner('تم تأكيد حفظ جميع التوكنات والإعدادات داخل الخزنة المشفرة للأبد.');
+    } catch (err) {
+      setVaultBanner(err instanceof Error ? err.message : 'تعذر تأكيد الحفظ.');
+    } finally {
+      setSavingVault(false);
+    }
+  };
+
+  const handleReconnectAllClick = async () => {
+    if (!onReconnectAll) return;
+    setReconnectingAll(true);
+    setVaultBanner(null);
+    try {
+      await onReconnectAll();
+      setVaultBanner('تم تحديث وتثبيت اتصال 24/7 لجميع الحسابات والبوت.');
+    } catch (err) {
+      setVaultBanner(err instanceof Error ? err.message : 'تعذر إعادة الاتصال.');
+    } finally {
+      setReconnectingAll(false);
+    }
+  };
+
   return (
     <div className="space-y-8">
-      <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-          <div>
-            <h2 className="font-display text-sm font-bold text-white">
-              إدارة الحسابات المتعددة وحماية الجلسة
-            </h2>
-            <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
-              يمكنك إضافة أكثر من حساب ديسكورد للعمل معاً في وقت واحد. تبقى جميع التوكنات في ذاكرة الخادم المؤقتة ولا تُكتب على القرص.
-            </p>
+      <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-sm font-bold text-white">
+                  خزنة الأمان والتشفير الدائم واتصال 24/7
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
+                  <Lock className="h-3 w-3" aria-hidden="true" />
+                  {security?.cipherSuite || 'AES-256-GCM'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
+                يتم تشفير توكنات حساباتك والبوت بمعيار عسكري وعزلها باسم حسابك (جوجل أو ديسكورد) لاستعادتها تلقائياً من أي جهاز للأبد مع إبقاء الحسابات متصلة أونلاين 24/7 دون فصل.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSaveWorkspaceNow && (
+              <button
+                type="button"
+                disabled={savingVault}
+                onClick={() => void handleSaveVault()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                {savingVault ? 'جاري الحفظ...' : 'حفظ فوري للأبد'}
+              </button>
+            )}
+            {anyConnected && onReconnectAll && (
+              <button
+                type="button"
+                disabled={reconnectingAll}
+                onClick={() => void handleReconnectAllClick()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${reconnectingAll ? 'animate-spin' : ''}`} aria-hidden="true" />
+                تثبيت اتصال 24/7
+              </button>
+            )}
+            {anyConnected && (
+              <button
+                type="button"
+                onClick={() => void onDisconnectAll()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 whitespace-nowrap"
+              >
+                <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
+                فصل وحذف الكل
+              </button>
+            )}
           </div>
         </div>
-        {anyConnected && (
-          <button
-            type="button"
-            onClick={() => void onDisconnectAll()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 whitespace-nowrap shrink-0"
-          >
-            <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
-            فصل جميع الحسابات
-          </button>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-white/10 text-xs">
+          <div className="rounded-lg bg-black border border-white/10 px-3 py-2">
+            <span className="text-[11px] text-zinc-400 block">التوكنات المحفوظة</span>
+            <span className="font-mono-tabular font-semibold text-white">
+              {security?.savedAccountsCount ?? accounts.length} حساب
+            </span>
+          </div>
+          <div className="rounded-lg bg-black border border-white/10 px-3 py-2">
+            <span className="text-[11px] text-zinc-400 block">حماية الخزنة</span>
+            <span className="font-semibold text-emerald-400">مشفّر ومعزول</span>
+          </div>
+          <div className="rounded-lg bg-black border border-white/10 px-3 py-2">
+            <span className="text-[11px] text-zinc-400 block">وضع الثبات الدائم</span>
+            <span className="font-semibold text-white">
+              {presence.keepAlive247 !== false ? 'نشط 24/7' : 'اعتيادي'}
+            </span>
+          </div>
+          <div className="rounded-lg bg-black border border-white/10 px-3 py-2">
+            <span className="text-[11px] text-zinc-400 block">آخر حفظ سحابي/مشفر</span>
+            <span className="font-mono-tabular text-zinc-200 truncate block">
+              {security?.lastSavedAt
+                ? new Date(security.lastSavedAt).toLocaleTimeString('ar-EG', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'تلقائي'}
+            </span>
+          </div>
+        </div>
+
+        {vaultBanner && (
+          <p className="text-xs text-emerald-300 font-medium">{vaultBanner}</p>
         )}
       </div>
 
@@ -287,17 +399,45 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
         </form>
       </div>
 
-      {/* Connected Accounts List */}
+      {/* Connected Accounts List + Live 24/7 Gateway Health */}
       {accounts.length > 0 && (
         <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-              <Users className="h-4 w-4 text-white" aria-hidden="true" />
-              الحسابات المتصلة حالياً
-            </h3>
-            <span className="text-xs text-zinc-400 font-mono-tabular">
-              {accounts.length} حساب
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                <Users className="h-4 w-4 text-white" aria-hidden="true" />
+                الحسابات المتصلة 24/7 حالياً
+              </h3>
+              <span className="text-xs text-zinc-400 font-mono-tabular">
+                ({accounts.length} حساب)
+              </span>
+            </div>
+
+            {onQuickStatus && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'online', label: 'متصل' },
+                    { id: 'idle', label: 'بالخارج' },
+                    { id: 'dnd', label: 'مشغول' },
+                    { id: 'invisible', label: 'مخفي' },
+                  ] as Array<{ id: DiscordOnlineStatus; label: string }>
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => void onQuickStatus(st.id)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      presence.onlineStatus === st.id
+                        ? 'bg-white text-black'
+                        : 'border border-white/12 bg-black text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="divide-y divide-white/12">
@@ -322,9 +462,30 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                       <p className="text-sm font-semibold text-white truncate">
                         {acc.globalName || acc.username}
                       </p>
-                      <p className="text-xs text-zinc-400 truncate">
-                        @{acc.username} · {acc.quests.length} مهمة ·{' '}
-                        {acc.gatewayStatus === 'ready' ? 'متصل' : 'جاري المزامنة'}
+                      <p className="text-xs text-zinc-400 truncate flex flex-wrap items-center gap-1.5">
+                        <span>@{acc.username}</span>
+                        <span>· {acc.quests.length} مهمة</span>
+                        <span
+                          className={
+                            acc.gatewayStatus === 'ready'
+                              ? 'text-emerald-400 font-medium inline-flex items-center gap-1'
+                              : acc.gatewayStatus === 'error'
+                                ? 'text-red-400'
+                                : 'text-amber-300'
+                          }
+                        >
+                          <Activity className="h-3 w-3 inline" aria-hidden="true" />
+                          {acc.gatewayStatus === 'ready'
+                            ? `متصل 24/7${typeof acc.gatewayPingMs === 'number' ? ` · ${acc.gatewayPingMs}ms` : ''}`
+                            : acc.gatewayStatus === 'error'
+                              ? 'يتطلب تجديد التوكن'
+                              : 'جاري المزامنة'}
+                        </span>
+                        {typeof acc.gatewayReconnectCount === 'number' && acc.gatewayReconnectCount > 0 && (
+                          <span className="text-zinc-500 font-mono-tabular">
+                            (إعادة وصل: {acc.gatewayReconnectCount})
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>

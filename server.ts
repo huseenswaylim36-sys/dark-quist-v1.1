@@ -21,9 +21,17 @@ import {
   type DiscordOAuthUser,
 } from './server/oauthHelpers.ts';
 import {
+  clearOwnerVaultTokens,
+  getOwnerVaultMeta,
+  listSavedOwnerWorkspaces,
+  loadOwnerAccountTokens,
+  loadOwnerBotToken,
   loadOwnerPreferences,
   normalizeOwnerKey,
   removeLegacyGlobalPreferencesFile,
+  removeOwnerAccountToken,
+  saveOwnerAccountToken,
+  saveOwnerBotToken,
   saveOwnerPreferences,
   loadProfileBackupsForOwnerAccount,
   saveProfileBackupsForOwnerAccount,
@@ -199,7 +207,18 @@ interface GatewayHandle {
   heartbeatTimer: NodeJS.Timeout | null;
   reconnectTimer: NodeJS.Timeout | null;
   seq: number | null;
+  sessionId: string | null;
+  resumeGatewayUrl: string | null;
   intentionalClose: boolean;
+  heartbeatIntervalMs: number;
+  awaitingHeartbeatAck: boolean;
+  lastHeartbeatSentAt: number;
+  lastHeartbeatAckAt: number;
+  pingMs: number | null;
+  connectedSince: number | null;
+  reconnectCount: number;
+  consecutiveFailures: number;
+  lastPresenceKeepAliveAt: number;
 }
 
 function createGatewayHandle(): GatewayHandle {
@@ -208,7 +227,18 @@ function createGatewayHandle(): GatewayHandle {
     heartbeatTimer: null,
     reconnectTimer: null,
     seq: null,
+    sessionId: null,
+    resumeGatewayUrl: null,
     intentionalClose: false,
+    heartbeatIntervalMs: 41250,
+    awaitingHeartbeatAck: false,
+    lastHeartbeatSentAt: 0,
+    lastHeartbeatAckAt: 0,
+    pingMs: null,
+    connectedSince: null,
+    reconnectCount: 0,
+    consecutiveFailures: 0,
+    lastPresenceKeepAliveAt: 0,
   };
 }
 
@@ -235,6 +265,8 @@ interface ServerSession {
   botToken: string | null; // Strictly in server RAM only
   botUserId: string | null;
   botGw: GatewayHandle;
+  vaultRestored: boolean;
+  vaultRestorePromise: Promise<void> | null;
 }
 
 const sessions = new Map<string, ServerSession>();
@@ -244,13 +276,43 @@ const uploadedMediaMap = new Map<string, { mime: string; data: Buffer; createdAt
 let cachedDetectableGames: DetectableGame[] = [];
 let cachedGamesAt = 0;
 
+function redactSensitiveText(raw: string): string {
+  return raw
+    .replace(/[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{18,}/g, '[REDACTED_TOKEN]')
+    .replace(/\b(Bot|Bearer)\s+[A-Za-z0-9._-]{12,}\b/gi, '$1 [REDACTED]');
+}
+
+function syncSecurityMeta(session: ServerSession) {
+  const vaultMeta = session.ownerKey
+    ? getOwnerVaultMeta(session.ownerKey)
+    : { savedAccountsCount: 0, savedBotToken: false, lastSavedAt: null };
+  session.state.security = {
+    vaultEncrypted: true,
+    cipherSuite: 'AES-256-GCM',
+    savedAccountsCount: vaultMeta.savedAccountsCount,
+    savedBotToken: vaultMeta.savedBotToken,
+    lastSavedAt: vaultMeta.lastSavedAt,
+    keepAlive247Active: session.state.presence.keepAlive247 !== false,
+  };
+}
+
 function persistSessionPreferences(session: ServerSession) {
   if (!session.ownerKey) return;
   saveOwnerPreferences(session.ownerKey, session.state);
+  syncSecurityMeta(session);
 }
 
 function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: string) {
   const prefs = loadOwnerPreferences(ownerKey);
+  if (prefs.selectedAccountId && validateSnowflake(prefs.selectedAccountId)) {
+    session.state.selectedAccountId = prefs.selectedAccountId;
+  }
+  if (typeof prefs.badgeHoursTotal === 'number' && Number.isFinite(prefs.badgeHoursTotal) && prefs.badgeHoursTotal >= 0) {
+    session.state.voiceSession.badgeHoursTotal = Math.max(
+      session.state.voiceSession.badgeHoursTotal,
+      prefs.badgeHoursTotal
+    );
+  }
   if (prefs.voiceConfig) {
     session.state.voiceConfig = {
       ...session.state.voiceConfig,
@@ -259,6 +321,9 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
         ? prefs.voiceConfig.watchStreamAccountIds
         : [],
     };
+  }
+  if (prefs.voiceConnectedActive && validateSnowflake(session.state.voiceConfig.guildId) && validateSnowflake(session.state.voiceConfig.channelId)) {
+    session.state.voiceSession.connected = true;
   }
   if (prefs.accountVoiceConfigs) {
     session.state.accountVoiceConfigs = sanitizeAccountVoiceConfigsMap(prefs.accountVoiceConfigs);
@@ -280,6 +345,9 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
         typeof prefs.presence.timezone === 'string' && prefs.presence.timezone.trim()
           ? prefs.presence.timezone.trim()
           : 'Asia/Riyadh',
+      keepAlive247: typeof prefs.presence.keepAlive247 === 'boolean' ? prefs.presence.keepAlive247 : true,
+      customStatusText: typeof prefs.presence.customStatusText === 'string' ? prefs.presence.customStatusText.slice(0, 128) : '',
+      customStatusEmoji: typeof prefs.presence.customStatusEmoji === 'string' ? prefs.presence.customStatusEmoji.slice(0, 16) : '',
       activities: hydratedActivities,
       startedAt: prefs.presence.startedAt ?? null,
     };
@@ -293,6 +361,7 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
   if (typeof prefs.includeDesktopPlayInAutoSolve === 'boolean') {
     session.state.includeDesktopPlayInAutoSolve = prefs.includeDesktopPlayInAutoSolve;
   }
+  syncSecurityMeta(session);
 }
 
 function addLog(
@@ -305,7 +374,7 @@ function addLog(
     id: crypto.randomUUID(),
     timestamp: new Date().toISOString(),
     source,
-    message,
+    message: redactSensitiveText(message),
     level,
   };
   session.state.logs = [entry, ...session.state.logs].slice(0, 60);
@@ -321,6 +390,7 @@ function syncAccountsArray(session: ServerSession) {
   } else if (!session.state.selectedAccountId && session.state.accounts[0]) {
     session.state.selectedAccountId = session.state.accounts[0].id;
   }
+  syncSecurityMeta(session);
 }
 
 function getSelectedAccount(session: ServerSession): AccountRuntime | null {
@@ -347,6 +417,8 @@ function createSession(ownerKey: string | null = null): ServerSession {
     botToken: null,
     botUserId: null,
     botGw: createGatewayHandle(),
+    vaultRestored: false,
+    vaultRestorePromise: null,
   };
 
   if (normalizedOwner) {
@@ -391,8 +463,9 @@ function setSessionCookie(req: Request, res: Response, sessionId: string) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-function closeGatewayHandle(handle: GatewayHandle) {
+function closeGatewayHandle(handle: GatewayHandle, resetResume = false) {
   handle.intentionalClose = true;
+  handle.awaitingHeartbeatAck = false;
   if (handle.heartbeatTimer) {
     clearInterval(handle.heartbeatTimer);
     handle.heartbeatTimer = null;
@@ -410,6 +483,12 @@ function closeGatewayHandle(handle: GatewayHandle) {
     }
     handle.ws = null;
   }
+  if (resetResume) {
+    handle.seq = null;
+    handle.sessionId = null;
+    handle.resumeGatewayUrl = null;
+    handle.connectedSince = null;
+  }
 }
 
 function sendGatewayPayload(handle: GatewayHandle, op: number, d: unknown): boolean {
@@ -423,9 +502,10 @@ function computePresenceSignature(
   account: AccountRuntime,
   nowMs: number = Date.now()
 ): string {
-  const hasEnabled = session.state.presence.activities.some(
-    (a) => a.enabled && a.name.trim().length > 0
-  );
+  const hasEnabled =
+    session.state.presence.activities.some(
+      (a) => a.enabled && a.name.trim().length > 0
+    ) || Boolean(session.state.presence.customStatusText?.trim());
   const shouldUse =
     session.state.presence.active &&
     hasEnabled &&
@@ -441,7 +521,8 @@ function computePresenceSignature(
         `${a.activityType}:${a.name}:${a.details}:${a.stateText}:${a.imageUrl}:${a.button1Url}:${a.button2Url}:${a.episodeNumber}:${a.timerMode}:${getEffectiveDurationSeconds(a) ?? ''}:${a.startedAt ?? ''}:${a.startTime}-${a.endTime}`
     )
     .join('|');
-  return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${sig}`;
+  const customSig = `${session.state.presence.customStatusEmoji || ''}:${session.state.presence.customStatusText || ''}`;
+  return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${customSig}:${sig}`;
 }
 
 function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
@@ -449,10 +530,12 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
 
   const nowMs = Date.now();
   account.lastPresenceSignature = computePresenceSignature(session, account, nowMs);
+  account.gw.lastPresenceKeepAliveAt = nowMs;
 
-  const hasEnabledActivities = session.state.presence.activities.some(
-    (a) => a.enabled && a.name.trim().length > 0
-  );
+  const hasEnabledActivities =
+    session.state.presence.activities.some(
+      (a) => a.enabled && a.name.trim().length > 0
+    ) || Boolean(session.state.presence.customStatusText?.trim());
 
   const shouldUseCustomPresence =
     session.state.presence.active &&
@@ -721,13 +804,52 @@ function triggerAccountRateLimit(
   );
 }
 
-function connectAccountGateway(session: ServerSession, account: AccountRuntime) {
-  closeGatewayHandle(account.gw);
+function toSafeGatewayWsUrl(rawUrl: string | null | undefined): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return DISCORD_GATEWAY_URL;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'wss:' && parsed.hostname.endsWith('.discord.gg')) {
+      parsed.searchParams.set('v', '10');
+      parsed.searchParams.set('encoding', 'json');
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback to default URL
+  }
+  return DISCORD_GATEWAY_URL;
+}
+
+function sendHeartbeatFrame(handle: GatewayHandle, ws: WebSocket): boolean {
+  if (ws.readyState !== WebSocket.OPEN) return false;
+  if (handle.awaitingHeartbeatAck) {
+    // Zombie TCP/TLS socket detected (missed previous ACK) -> terminate immediately so reconnect/RESUME triggers
+    try {
+      ws.terminate();
+    } catch {
+      // Ignore terminate error
+    }
+    return false;
+  }
+  handle.awaitingHeartbeatAck = true;
+  handle.lastHeartbeatSentAt = Date.now();
+  ws.send(JSON.stringify({ op: 1, d: handle.seq }));
+  return true;
+}
+
+function connectAccountGateway(
+  session: ServerSession,
+  account: AccountRuntime,
+  useResume = true
+) {
+  closeGatewayHandle(account.gw, !useResume);
   account.gw.intentionalClose = false;
   account.summary.gatewayStatus = 'connecting';
   syncAccountsArray(session);
 
-  const ws = new WebSocket(DISCORD_GATEWAY_URL);
+  const canResume = Boolean(useResume && account.gw.sessionId && account.gw.seq !== null);
+  const gatewayUrl = canResume ? toSafeGatewayWsUrl(account.gw.resumeGatewayUrl) : DISCORD_GATEWAY_URL;
+
+  const ws = new WebSocket(gatewayUrl);
   account.gw.ws = ws;
 
   ws.on('message', async (raw) => {
@@ -736,23 +858,102 @@ function connectAccountGateway(session: ServerSession, account: AccountRuntime) 
         op: number;
         t?: string;
         s?: number | null;
-        d?: Record<string, unknown>;
+        d?: Record<string, unknown> | boolean | null;
       };
 
       if (payload.s !== undefined && payload.s !== null) {
         account.gw.seq = payload.s;
       }
 
-      if (payload.op === 10 && payload.d) {
-        const interval = Number(payload.d.heartbeat_interval) || 41250;
+      // OP 1: Immediate Heartbeat requested by Discord
+      if (payload.op === 1) {
+        if (ws.readyState === WebSocket.OPEN) {
+          account.gw.lastHeartbeatSentAt = Date.now();
+          ws.send(JSON.stringify({ op: 1, d: account.gw.seq }));
+        }
+        return;
+      }
+
+      // OP 11: Heartbeat ACK — measures live Gateway ping and clears watchdog
+      if (payload.op === 11) {
+        account.gw.awaitingHeartbeatAck = false;
+        account.gw.lastHeartbeatAckAt = Date.now();
+        if (account.gw.lastHeartbeatSentAt > 0) {
+          account.gw.pingMs = Math.max(1, account.gw.lastHeartbeatAckAt - account.gw.lastHeartbeatSentAt);
+          account.summary.gatewayPingMs = account.gw.pingMs;
+        }
+        account.summary.lastHeartbeatAckAt = new Date(account.gw.lastHeartbeatAckAt).toISOString();
+        return;
+      }
+
+      // OP 7: Discord requested immediate reconnect + RESUME
+      if (payload.op === 7) {
+        try {
+          ws.close(4000, 'Discord requested reconnect');
+        } catch {
+          // Ignore close errors
+        }
+        return;
+      }
+
+      // OP 9: Invalid Session (d === true means resumable, d === false means re-identify)
+      if (payload.op === 9) {
+        const resumable = payload.d === true;
+        if (!resumable) {
+          account.gw.sessionId = null;
+          account.gw.resumeGatewayUrl = null;
+          account.gw.seq = null;
+        }
+        try {
+          ws.close(4000, 'Invalid session');
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      // OP 10: HELLO
+      if (payload.op === 10 && payload.d && typeof payload.d === 'object') {
+        const dObj = payload.d as Record<string, unknown>;
+        const interval = Math.max(15_000, Number(dObj.heartbeat_interval) || 41250);
+        account.gw.heartbeatIntervalMs = interval;
+        account.gw.awaitingHeartbeatAck = false;
         if (account.gw.heartbeatTimer) clearInterval(account.gw.heartbeatTimer);
-        account.gw.heartbeatTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ op: 1, d: account.gw.seq }));
+
+        // Jittered initial heartbeat + interval ACK watchdog
+        const jitterMs = Math.min(2500, Math.floor(Math.random() * (interval * 0.15)) + 250);
+        setTimeout(() => {
+          if (account.gw.ws === ws && ws.readyState === WebSocket.OPEN) {
+            sendHeartbeatFrame(account.gw, ws);
           }
+        }, jitterMs);
+
+        account.gw.heartbeatTimer = setInterval(() => {
+          sendHeartbeatFrame(account.gw, ws);
         }, interval);
 
+        if (canResume && account.gw.sessionId && account.gw.seq !== null) {
+          ws.send(
+            JSON.stringify({
+              op: 6,
+              d: {
+                token: account.token,
+                session_id: account.gw.sessionId,
+                seq: account.gw.seq,
+              },
+            })
+          );
+          return;
+        }
+
         const buildNumber = await getLiveClientBuildNumber();
+        const initialActivities = session.state.presence.active
+          ? buildGatewayActivitiesPayload(
+              session.state.presence,
+              (appId, imageUrl) => externalAssetCache.get(`${appId}::${imageUrl}`) ?? null,
+              Date.now()
+            )
+          : [];
         ws.send(
           JSON.stringify({
             op: 2,
@@ -777,20 +978,47 @@ function connectAccountGateway(session: ServerSession, account: AccountRuntime) 
               presence: {
                 status: session.state.presence.onlineStatus || 'online',
                 since: 0,
-                activities: [],
+                activities: initialActivities,
                 afk: false,
               },
               compress: false,
             },
           })
         );
+        return;
       }
 
-      if (payload.op === 0 && payload.t === 'READY' && payload.d) {
+      if (payload.op === 0 && payload.t === 'RESUMED') {
         account.summary.gatewayStatus = 'ready';
+        account.gw.consecutiveFailures = 0;
+        if (!account.gw.connectedSince) {
+          account.gw.connectedSince = Date.now();
+          account.summary.gatewayConnectedSince = new Date(account.gw.connectedSince).toISOString();
+        }
+        syncAccountsArray(session);
+        syncAccountPresence(session, account);
+        const hasAnyActiveAccountRoom = Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled);
+        if (session.state.voiceSession.connected || hasAnyActiveAccountRoom) {
+          syncVoiceAndStreamGateway(session);
+        }
+        return;
+      }
+
+      if (payload.op === 0 && payload.t === 'READY' && payload.d && typeof payload.d === 'object') {
+        const dObj = payload.d as Record<string, unknown>;
+        account.summary.gatewayStatus = 'ready';
+        account.gw.consecutiveFailures = 0;
+        account.gw.connectedSince = Date.now();
+        account.summary.gatewayConnectedSince = new Date(account.gw.connectedSince).toISOString();
+        if (typeof dObj.session_id === 'string' && dObj.session_id) {
+          account.gw.sessionId = dObj.session_id;
+        }
+        if (typeof dObj.resume_gateway_url === 'string' && dObj.resume_gateway_url) {
+          account.gw.resumeGatewayUrl = dObj.resume_gateway_url;
+        }
 
         // Extract guilds & voice channels natively from Gateway READY (0 REST calls!)
-        const rawGuilds = Array.isArray(payload.d.guilds) ? payload.d.guilds : [];
+        const rawGuilds = Array.isArray(dObj.guilds) ? dObj.guilds : [];
         const extracted: DiscordGuildInfo[] = [];
         for (const rg of rawGuilds) {
           if (rg && typeof rg === 'object') {
@@ -804,7 +1032,17 @@ function connectAccountGateway(session: ServerSession, account: AccountRuntime) 
         }
 
         syncAccountsArray(session);
-        syncAccountPresence(session, account);
+        if (session.state.presence.active) {
+          const activeItems = session.state.presence.activities.filter((a) => a.enabled && a.name.trim());
+          void resolveExternalAssetsForActivities(account.token, activeItems, session.botUserId, null)
+            .catch(() => undefined)
+            .finally(() => {
+              syncAccountPresence(session, account);
+            });
+        } else {
+          syncAccountPresence(session, account);
+        }
+
         const hasAnyActiveAccountRoom = Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled);
         if (session.state.voiceSession.connected || hasAnyActiveAccountRoom) {
           syncVoiceAndStreamGateway(session);
@@ -812,13 +1050,13 @@ function connectAccountGateway(session: ServerSession, account: AccountRuntime) 
         addLog(
           session,
           'bot',
-          `تم فتح اتصال Gateway للحساب (${account.summary.username}) وتحميل ${account.summary.guilds.length} سيرفر بأمان.`,
+          `اتصال 24/7 نشط للحساب (${account.summary.username}) · ${account.summary.guilds.length} سيرفر.`,
           'success'
         );
       }
 
-      if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d) {
-        const info = extractGuildInfoFromGateway(payload.d);
+      if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d && typeof payload.d === 'object') {
+        const info = extractGuildInfoFromGateway(payload.d as Record<string, unknown>);
         if (info) {
           account.summary.guilds = mergeGuildsIntoList(account.summary.guilds, [info]);
           maybeInitVoiceConfigFromGuilds(session, account.summary.guilds);
@@ -830,42 +1068,69 @@ function connectAccountGateway(session: ServerSession, account: AccountRuntime) 
     }
   });
 
-  ws.on('close', () => {
+  ws.on('close', (code) => {
     if (account.gw.heartbeatTimer) {
       clearInterval(account.gw.heartbeatTimer);
       account.gw.heartbeatTimer = null;
     }
+    account.gw.awaitingHeartbeatAck = false;
     if (account.gw.intentionalClose) {
       account.summary.gatewayStatus = 'disconnected';
       syncAccountsArray(session);
       return;
     }
-    account.summary.gatewayStatus = 'error';
+    // 4004 Authentication Failed / 4010-4014 Invalid Intent/Shard -> token invalid, do not spin
+    if (code === 4004) {
+      account.summary.gatewayStatus = 'error';
+      account.summary.lastQuestsError = 'انتهت صلاحية توكن هذا الحساب في ديسكورد — أعد إضافته مرة أخرى.';
+      syncAccountsArray(session);
+      return;
+    }
+    // Non-resumable close codes clear sessionId so next reconnect performs fresh IDENTIFY
+    if (code === 4007 || code === 4009) {
+      account.gw.sessionId = null;
+      account.gw.resumeGatewayUrl = null;
+      account.gw.seq = null;
+    }
+
+    account.summary.gatewayStatus = 'connecting';
+    account.gw.consecutiveFailures += 1;
+    account.gw.reconnectCount += 1;
+    account.summary.gatewayReconnectCount = account.gw.reconnectCount;
+    if (session.state.voiceSession.connected) {
+      session.state.voiceSession.reconnectCount += 1;
+    }
     syncAccountsArray(session);
-    if (session.state.voiceConfig.autoReconnect && session.accounts.has(account.id)) {
-      if (session.state.voiceSession.connected) {
-        session.state.voiceSession.reconnectCount += 1;
-      }
+
+    // Always auto-reconnect account Gateways 24/7 regardless of voice settings
+    if (session.accounts.has(account.id)) {
+      const delayMs = Math.min(
+        25_000,
+        Math.round(2500 * Math.pow(1.35, Math.min(5, account.gw.consecutiveFailures - 1)))
+      );
       account.gw.reconnectTimer = setTimeout(() => {
         if (session.accounts.has(account.id)) {
-          connectAccountGateway(session, account);
+          connectAccountGateway(session, account, true);
         }
-      }, 6500);
+      }, delayMs);
     }
   });
 
   ws.on('error', () => {
-    account.summary.gatewayStatus = 'error';
+    account.summary.gatewayStatus = 'connecting';
     syncAccountsArray(session);
   });
 }
 
-function connectBotGateway(session: ServerSession, token: string) {
-  closeGatewayHandle(session.botGw);
+function connectBotGateway(session: ServerSession, token: string, useResume = true) {
+  closeGatewayHandle(session.botGw, !useResume);
   session.botGw.intentionalClose = false;
   session.state.bot.gatewayStatus = 'connecting';
 
-  const ws = new WebSocket(DISCORD_GATEWAY_URL);
+  const canResume = Boolean(useResume && session.botGw.sessionId && session.botGw.seq !== null);
+  const gatewayUrl = canResume ? toSafeGatewayWsUrl(session.botGw.resumeGatewayUrl) : DISCORD_GATEWAY_URL;
+
+  const ws = new WebSocket(gatewayUrl);
   session.botGw.ws = ws;
 
   ws.on('message', (raw) => {
@@ -874,19 +1139,72 @@ function connectBotGateway(session: ServerSession, token: string) {
         op: number;
         t?: string;
         s?: number | null;
-        d?: Record<string, unknown>;
+        d?: Record<string, unknown> | boolean | null;
       };
       if (payload.s !== undefined && payload.s !== null) {
         session.botGw.seq = payload.s;
       }
-      if (payload.op === 10 && payload.d) {
-        const interval = Number(payload.d.heartbeat_interval) || 41250;
+      if (payload.op === 1) {
+        if (ws.readyState === WebSocket.OPEN) {
+          session.botGw.lastHeartbeatSentAt = Date.now();
+          ws.send(JSON.stringify({ op: 1, d: session.botGw.seq }));
+        }
+        return;
+      }
+      if (payload.op === 11) {
+        session.botGw.awaitingHeartbeatAck = false;
+        session.botGw.lastHeartbeatAckAt = Date.now();
+        if (session.botGw.lastHeartbeatSentAt > 0) {
+          session.botGw.pingMs = Math.max(1, session.botGw.lastHeartbeatAckAt - session.botGw.lastHeartbeatSentAt);
+          session.state.bot.gatewayPingMs = session.botGw.pingMs;
+        }
+        return;
+      }
+      if (payload.op === 7 || payload.op === 9) {
+        if (payload.op === 9 && payload.d !== true) {
+          session.botGw.sessionId = null;
+          session.botGw.resumeGatewayUrl = null;
+          session.botGw.seq = null;
+        }
+        try {
+          ws.close(4000, 'Bot gateway reconnect');
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      if (payload.op === 10 && payload.d && typeof payload.d === 'object') {
+        const dObj = payload.d as Record<string, unknown>;
+        const interval = Math.max(15_000, Number(dObj.heartbeat_interval) || 41250);
+        session.botGw.heartbeatIntervalMs = interval;
+        session.botGw.awaitingHeartbeatAck = false;
         if (session.botGw.heartbeatTimer) clearInterval(session.botGw.heartbeatTimer);
-        session.botGw.heartbeatTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ op: 1, d: session.botGw.seq }));
+
+        const jitterMs = Math.min(2000, Math.floor(Math.random() * (interval * 0.12)) + 200);
+        setTimeout(() => {
+          if (session.botGw.ws === ws && ws.readyState === WebSocket.OPEN) {
+            sendHeartbeatFrame(session.botGw, ws);
           }
+        }, jitterMs);
+
+        session.botGw.heartbeatTimer = setInterval(() => {
+          sendHeartbeatFrame(session.botGw, ws);
         }, interval);
+
+        if (canResume && session.botGw.sessionId && session.botGw.seq !== null) {
+          ws.send(
+            JSON.stringify({
+              op: 6,
+              d: {
+                token,
+                session_id: session.botGw.sessionId,
+                seq: session.botGw.seq,
+              },
+            })
+          );
+          return;
+        }
 
         ws.send(
           JSON.stringify({
@@ -896,16 +1214,39 @@ function connectBotGateway(session: ServerSession, token: string) {
               intents: 1 | (1 << 7),
               properties: {
                 os: 'linux',
-                browser: 'nujuz-sentinel',
-                device: 'nujuz-sentinel',
+                browser: 'damnit-sentinel',
+                device: 'damnit-sentinel',
               },
             },
           })
         );
+        return;
       }
 
-      if (payload.op === 0 && payload.t === 'READY') {
+      if (payload.op === 0 && payload.t === 'RESUMED') {
         session.state.bot.gatewayStatus = 'ready';
+        session.botGw.consecutiveFailures = 0;
+        if (
+          session.state.voiceSession.connected ||
+          Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled)
+        ) {
+          syncVoiceAndStreamGateway(session);
+        }
+        return;
+      }
+
+      if (payload.op === 0 && payload.t === 'READY' && payload.d && typeof payload.d === 'object') {
+        const dObj = payload.d as Record<string, unknown>;
+        session.state.bot.gatewayStatus = 'ready';
+        session.botGw.consecutiveFailures = 0;
+        session.botGw.connectedSince = Date.now();
+        session.state.bot.gatewayConnectedSince = new Date(session.botGw.connectedSince).toISOString();
+        if (typeof dObj.session_id === 'string' && dObj.session_id) {
+          session.botGw.sessionId = dObj.session_id;
+        }
+        if (typeof dObj.resume_gateway_url === 'string' && dObj.resume_gateway_url) {
+          session.botGw.resumeGatewayUrl = dObj.resume_gateway_url;
+        }
         if (
           session.state.voiceSession.connected ||
           Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled)
@@ -915,13 +1256,13 @@ function connectBotGateway(session: ServerSession, token: string) {
         addLog(
           session,
           'bot',
-          `اتصال البوت (${session.state.bot.username ?? 'Bot'}) جاهز عبر Gateway.`,
+          `اتصال البوت (${session.state.bot.username ?? 'Bot'}) جاهز ويعمل 24/7 عبر Gateway.`,
           'success'
         );
       }
 
-      if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d) {
-        const info = extractGuildInfoFromGateway(payload.d);
+      if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d && typeof payload.d === 'object') {
+        const info = extractGuildInfoFromGateway(payload.d as Record<string, unknown>);
         if (info) {
           session.state.bot.guilds = mergeGuildsIntoList(session.state.bot.guilds, [info]);
           maybeInitVoiceConfigFromGuilds(session, session.state.bot.guilds);
@@ -932,25 +1273,39 @@ function connectBotGateway(session: ServerSession, token: string) {
     }
   });
 
-  ws.on('close', () => {
+  ws.on('close', (code) => {
     if (session.botGw.heartbeatTimer) {
       clearInterval(session.botGw.heartbeatTimer);
       session.botGw.heartbeatTimer = null;
     }
+    session.botGw.awaitingHeartbeatAck = false;
     if (session.botGw.intentionalClose) {
       session.state.bot.gatewayStatus = 'disconnected';
       return;
     }
-    session.state.bot.gatewayStatus = 'error';
-    if (session.state.voiceConfig.autoReconnect && session.botToken) {
+    if (code === 4004) {
+      session.state.bot.gatewayStatus = 'error';
+      return;
+    }
+    if (code === 4007 || code === 4009) {
+      session.botGw.sessionId = null;
+      session.botGw.resumeGatewayUrl = null;
+      session.botGw.seq = null;
+    }
+    session.state.bot.gatewayStatus = 'connecting';
+    session.botGw.consecutiveFailures += 1;
+    session.botGw.reconnectCount += 1;
+    session.state.bot.gatewayReconnectCount = session.botGw.reconnectCount;
+    if (session.botToken) {
+      const delayMs = Math.min(25_000, Math.round(2500 * Math.pow(1.35, Math.min(5, session.botGw.consecutiveFailures - 1))));
       session.botGw.reconnectTimer = setTimeout(() => {
-        if (session.botToken) connectBotGateway(session, session.botToken);
-      }, 6500);
+        if (session.botToken) connectBotGateway(session, session.botToken, true);
+      }, delayMs);
     }
   });
 
   ws.on('error', () => {
-    session.state.bot.gatewayStatus = 'error';
+    session.state.bot.gatewayStatus = 'connecting';
   });
 }
 
@@ -1877,15 +2232,300 @@ async function autoScanAndSolveAccountQuests(
   }
 }
 
-// 1-second scheduler for multi-account Safe Quests, 30s Auto-Quest Watcher, Auto-Advance Presence Queues & Voice Rooms
+async function connectDiscordAccountToSession(
+  session: ServerSession,
+  rawToken: string,
+  options?: { skipVaultSave?: boolean; preserveSelection?: boolean; silentLog?: boolean }
+): Promise<
+  | { ok: true; account: AccountRuntime }
+  | { ok: false; status: number; invalidToken: boolean; error: string }
+> {
+  const cleanToken = rawToken.trim().replace(/^"(.*)"$/, '$1');
+  const check = validateDiscordTokenFormat(cleanToken, 'user');
+  if (!check.valid) {
+    return {
+      ok: false,
+      status: 400,
+      invalidToken: true,
+      error: check.reason ?? 'صيغة التوكن غير صالحة.',
+    };
+  }
+
+  try {
+    const headers = await buildDiscordUserHeaders(cleanToken);
+    const userRes = await fetch(`${DISCORD_API_V10}/users/@me`, {
+      headers,
+      signal: AbortSignal.timeout(9000),
+    });
+    if (userRes.status === 401 || userRes.status === 403) {
+      return {
+        ok: false,
+        status: 401,
+        invalidToken: true,
+        error: 'رفضت خوادم ديسكورد هذا التوكن. تأكد من نسخه بشكل صحيح وأنه ما زال صالحاً.',
+      };
+    }
+    if (!userRes.ok) {
+      return {
+        ok: false,
+        status: 502,
+        invalidToken: false,
+        error: `استجابة غير متوقعة من ديسكورد (HTTP ${userRes.status}).`,
+      };
+    }
+
+    const user = (await userRes.json()) as {
+      id: string;
+      username: string;
+      global_name?: string | null;
+      avatar?: string | null;
+    };
+
+    const existing = session.accounts.get(user.id);
+    if (existing) {
+      closeGatewayHandle(existing.gw, true);
+    }
+
+    const avatarUrl =
+      user.avatar && /^[a-zA-Z0-9_-]+$/.test(user.avatar)
+        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`
+        : null;
+
+    const summary: ManagedAccountSummary = {
+      id: user.id,
+      username: user.username,
+      globalName: user.global_name ?? user.username,
+      avatarUrl,
+      gatewayStatus: 'connecting',
+      gatewayConnectedSince: null,
+      gatewayPingMs: null,
+      gatewayReconnectCount: existing?.summary.gatewayReconnectCount ?? 0,
+      lastHeartbeatAckAt: null,
+      guilds: existing?.summary.guilds ?? [],
+      quests: existing?.summary.quests ?? [],
+      expiredHiddenCount: existing?.summary.expiredHiddenCount ?? 0,
+      lastQuestsSyncAt: existing?.summary.lastQuestsSyncAt ?? null,
+      lastQuestsError: null,
+      rateLimitedUntil: null,
+      voiceConnected: existing?.summary.voiceConnected ?? false,
+      voiceGuildId: existing?.summary.voiceGuildId ?? null,
+      voiceChannelId: existing?.summary.voiceChannelId ?? null,
+      isStreaming: existing?.summary.isStreaming ?? false,
+    };
+
+    const runtime: AccountRuntime = {
+      id: user.id,
+      token: cleanToken,
+      gw: createGatewayHandle(),
+      summary,
+      nextQuestTickAt: existing?.nextQuestTickAt ?? new Map(),
+      nextAutoQueueAt: existing?.nextAutoQueueAt ?? 0,
+      rateLimitedUntilMs: existing?.rateLimitedUntilMs ?? 0,
+      lastQuestsFetchMs: existing?.lastQuestsFetchMs ?? 0,
+      questScanInFlight: false,
+      lastPresenceSignature: '',
+    };
+
+    session.accounts.set(user.id, runtime);
+    if (!options?.preserveSelection || !session.state.selectedAccountId) {
+      session.state.selectedAccountId = user.id;
+    }
+
+    if (session.ownerKey && !options?.skipVaultSave) {
+      saveOwnerAccountToken(session.ownerKey, user.id, cleanToken);
+    }
+
+    syncAccountsArray(session);
+    connectAccountGateway(session, runtime, false);
+
+    try {
+      const quests = await fetchRealQuests(session, runtime);
+      if (!options?.silentLog) {
+        const incompleteCount = quests.filter((q) => q.status !== 'completed').length;
+        const completedCount = quests.filter((q) => q.status === 'completed').length;
+        addLog(
+          session,
+          'quests',
+          `تم ربط حساب (${user.username}) وجلب ${quests.length} مهمة نشطة (${incompleteCount} غير منجزة · ${completedCount} منجزة).`,
+          'success'
+        );
+      }
+    } catch (err) {
+      if (!options?.silentLog) {
+        addLog(
+          session,
+          'quests',
+          err instanceof Error ? err.message : `تعذر جلب مهام حساب (${user.username}).`,
+          'warning'
+        );
+      }
+    }
+
+    await fetchDiscordProfileAndBadges(session, runtime);
+    syncAccountsArray(session);
+    persistSessionPreferences(session);
+    return { ok: true, account: runtime };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      invalidToken: false,
+      error: 'تعذر الاتصال بخوادم ديسكورد حالياً.',
+    };
+  }
+}
+
+async function connectBotTokenToSession(
+  session: ServerSession,
+  rawToken: string,
+  options?: { skipVaultSave?: boolean }
+): Promise<
+  | { ok: true }
+  | { ok: false; status: number; invalidToken: boolean; error: string }
+> {
+  const cleanToken = rawToken.trim();
+  const check = validateDiscordTokenFormat(cleanToken, 'bot');
+  if (!check.valid) {
+    return {
+      ok: false,
+      status: 400,
+      invalidToken: true,
+      error: check.reason ?? 'صيغة توكن البوت غير صالحة.',
+    };
+  }
+
+  try {
+    const userRes = await fetch(`${DISCORD_API_V10}/users/@me`, {
+      headers: { Authorization: `Bot ${cleanToken}` },
+      signal: AbortSignal.timeout(9000),
+    });
+    if (userRes.status === 401 || userRes.status === 403) {
+      return {
+        ok: false,
+        status: 401,
+        invalidToken: true,
+        error: 'رفضت خوادم ديسكورد توكن البوت.',
+      };
+    }
+    if (!userRes.ok) {
+      return {
+        ok: false,
+        status: 502,
+        invalidToken: false,
+        error: 'تعذر التحقق من توكن البوت حالياً.',
+      };
+    }
+    const botUser = (await userRes.json()) as { id?: string; username?: string };
+    session.botToken = cleanToken;
+    session.botUserId = botUser.id && validateSnowflake(botUser.id) ? botUser.id : null;
+    session.state.bot.connected = true;
+    session.state.bot.username = botUser.username ?? 'Watcher Bot';
+    session.state.bot.guilds = [];
+
+    if (session.ownerKey && !options?.skipVaultSave) {
+      saveOwnerBotToken(session.ownerKey, cleanToken);
+    }
+    connectBotGateway(session, cleanToken, false);
+    persistSessionPreferences(session);
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      invalidToken: false,
+      error: 'تعذر الوصول إلى خوادم ديسكورد.',
+    };
+  }
+}
+
+async function restoreOwnerVaultIntoSession(session: ServerSession): Promise<void> {
+  if (!session.ownerKey || session.vaultRestored) return;
+  if (session.vaultRestorePromise) {
+    await session.vaultRestorePromise;
+    return;
+  }
+
+  session.vaultRestorePromise = (async () => {
+    const ownerKey = session.ownerKey;
+    if (!ownerKey) return;
+    try {
+      const savedPrefs = loadOwnerPreferences(ownerKey);
+      const savedAccounts = loadOwnerAccountTokens(ownerKey);
+      const savedBotToken = loadOwnerBotToken(ownerKey);
+
+      if (savedAccounts.length > 0) {
+        let restoredCount = 0;
+        for (const item of savedAccounts) {
+          if (session.accounts.has(item.discordId)) continue;
+          const res = await connectDiscordAccountToSession(session, item.token, {
+            skipVaultSave: true,
+            preserveSelection: true,
+            silentLog: true,
+          });
+          if (res.ok) {
+            restoredCount += 1;
+          } else if (res.invalidToken) {
+            removeOwnerAccountToken(ownerKey, item.discordId);
+          }
+        }
+        if (savedPrefs.selectedAccountId && session.accounts.has(savedPrefs.selectedAccountId)) {
+          session.state.selectedAccountId = savedPrefs.selectedAccountId;
+        }
+        if (restoredCount > 0) {
+          addLog(
+            session,
+            'bot',
+            `تمت استعادة ${restoredCount} حساب ديسكورد محفوظ من الخزنة المشفرة وتشغيل اتصال 24/7 تلقائياً.`,
+            'success'
+          );
+        }
+      }
+
+      if (savedBotToken && !session.botToken) {
+        const botRes = await connectBotTokenToSession(session, savedBotToken, {
+          skipVaultSave: true,
+        });
+        if (!botRes.ok && botRes.invalidToken) {
+          saveOwnerBotToken(ownerKey, null);
+        }
+      }
+
+      syncAccountsArray(session);
+      syncSecurityMeta(session);
+      session.vaultRestored = true;
+    } finally {
+      session.vaultRestorePromise = null;
+    }
+  })();
+
+  await session.vaultRestorePromise;
+}
+
+async function bootSavedWorkspaces(): Promise<void> {
+  const owners = listSavedOwnerWorkspaces();
+  if (owners.length === 0) return;
+  for (const entry of owners) {
+    const existing = ownerSessions.get(entry.ownerKey) ?? createSession(entry.ownerKey);
+    await restoreOwnerVaultIntoSession(existing).catch(() => undefined);
+  }
+}
+
+// 1-second scheduler for multi-account Safe Quests, 30s Auto-Quest Watcher, 24/7 Presence Keep-Alive, & Voice Rooms
 setInterval(() => {
   const now = Date.now();
   for (const [id, session] of sessions.entries()) {
-    if (now - session.lastSeenAt > 12 * 3600 * 1000) {
+    const hasPersistentActivity =
+      session.accounts.size > 0 ||
+      Boolean(session.botToken) ||
+      session.state.presence.active ||
+      session.state.voiceSession.connected ||
+      Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled);
+
+    if (!hasPersistentActivity && now - session.lastSeenAt > 12 * 3600 * 1000) {
       for (const acc of session.accounts.values()) {
-        closeGatewayHandle(acc.gw);
+        closeGatewayHandle(acc.gw, true);
       }
-      closeGatewayHandle(session.botGw);
+      closeGatewayHandle(session.botGw, true);
       sessions.delete(id);
       if (session.ownerKey && ownerSessions.get(session.ownerKey)?.id === id) {
         ownerSessions.delete(session.ownerKey);
@@ -1964,27 +2604,35 @@ setInterval(() => {
         }
       }
 
-      // Scheduled Presence Window Transition Check
-      if (account.summary.gatewayStatus === 'ready' && session.state.presence.active) {
+      // Scheduled Presence Window Transition Check + 24/7 Gateway Keep-Alive Rebroadcast (every 4m)
+      if (account.summary.gatewayStatus === 'ready') {
         const nextSig = computePresenceSignature(session, account, now);
+        const keepAliveDue =
+          (session.state.presence.active || session.state.presence.keepAlive247 !== false) &&
+          now - account.gw.lastPresenceKeepAliveAt >= 240_000;
+
         if (nextSig !== account.lastPresenceSignature) {
           syncAccountPresence(session, account);
-          const activeItems = resolveActiveScheduledActivities(session.state.presence, now);
-          if (activeItems.length > 0) {
-            addLog(
-              session,
-              'presence',
-              `تحوّلت الحالة المجدولة تلقائياً إلى «${activeItems[0].name}» (${account.summary.username}).`,
-              'info'
-            );
-          } else {
-            addLog(
-              session,
-              'presence',
-              `انتهى وقت الحالة المجدولة على (${account.summary.username}) بانتظار الموعد التالي.`,
-              'info'
-            );
+          if (session.state.presence.active) {
+            const activeItems = resolveActiveScheduledActivities(session.state.presence, now);
+            if (activeItems.length > 0) {
+              addLog(
+                session,
+                'presence',
+                `تحوّلت الحالة المجدولة تلقائياً إلى «${activeItems[0].name}» (${account.summary.username}).`,
+                'info'
+              );
+            } else {
+              addLog(
+                session,
+                'presence',
+                `انتهى وقت الحالة المجدولة على (${account.summary.username}) بانتظار الموعد التالي.`,
+                'info'
+              );
+            }
           }
+        } else if (keepAliveDue) {
+          syncAccountPresence(session, account);
         }
       }
 
@@ -2044,6 +2692,9 @@ setInterval(() => {
       );
       if (watcherActive && activeWatchers > 0 && session.state.voiceSession.isStreaming) {
         session.state.voiceSession.viewerCount = activeWatchers + (session.state.bot.connected ? 1 : 0);
+      }
+      if (session.ownerKey && now % 60_000 < 1000) {
+        persistSessionPreferences(session);
       }
     }
   }
@@ -2117,7 +2768,15 @@ function requireSession(req: AuthedRequest, res: Response, next: NextFunction) {
 async function startServer() {
   removeLegacyGlobalPreferencesFile();
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
   app.use(express.json({ limit: '6mb' }));
   app.use(cookieParser());
 
@@ -2273,7 +2932,7 @@ async function startServer() {
       saveOAuthSession(sessionId, tokenData.access_token, discordUser);
       res.cookie(OAUTH_SESSION_COOKIE_NAME, sessionId, {
         ...BASE_OAUTH_COOKIE_OPTIONS,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
+        maxAge: 30 * 24 * 60 * 60 * 1000,
       });
       res.type('html').send(renderOAuthCallbackHtml(true));
     } catch (err) {
@@ -2351,6 +3010,18 @@ async function startServer() {
         onlineStatus: pr.onlineStatus || session.state.presence.onlineStatus,
         scheduleMode: pr.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
         timezone: typeof pr.timezone === 'string' && pr.timezone.trim() ? pr.timezone : session.state.presence.timezone,
+        keepAlive247:
+          typeof pr.keepAlive247 === 'boolean'
+            ? pr.keepAlive247
+            : session.state.presence.keepAlive247 !== false,
+        customStatusText:
+          typeof pr.customStatusText === 'string'
+            ? pr.customStatusText.trim().slice(0, 128)
+            : session.state.presence.customStatusText ?? '',
+        customStatusEmoji:
+          typeof pr.customStatusEmoji === 'string'
+            ? pr.customStatusEmoji.trim().slice(0, 16)
+            : session.state.presence.customStatusEmoji ?? '',
         activities: allowedTypes.map((t) => {
           const found = incomingActs.find((a) => a && Number(a.activityType) === t);
           return found ? createDefaultActivityItem(t, found) : createDefaultActivityItem(t);
@@ -2409,6 +3080,7 @@ async function startServer() {
     }
 
     targetSession.lastSeenAt = Date.now();
+    await restoreOwnerVaultIntoSession(targetSession);
     syncAccountsArray(targetSession);
     setSessionCookie(req, res, targetSession.id);
     res.json({ sessionToken: targetSession.id, state: targetSession.state, bound: true });
@@ -2421,11 +3093,13 @@ async function startServer() {
     }
     const session = getSessionFromRequest(req);
     if (session) {
+      // Save latest workspace progress to encrypted vault before closing browser session handles
+      persistSessionPreferences(session);
       for (const acc of session.accounts.values()) {
-        closeGatewayHandle(acc.gw);
+        closeGatewayHandle(acc.gw, true);
       }
       session.accounts.clear();
-      closeGatewayHandle(session.botGw);
+      closeGatewayHandle(session.botGw, true);
       session.botToken = null;
       session.botUserId = null;
       sessions.delete(session.id);
@@ -2441,7 +3115,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/session/init', (req, res) => {
+  app.post('/api/session/init', async (req, res) => {
     if (!validateSameOriginOrXhr(req)) {
       res.status(403).json({ error: 'طلب غير موثق المصدر.' });
       return;
@@ -2453,6 +3127,7 @@ async function startServer() {
     let session = getSessionFromRequest(req);
     if (oauthOwnerKey) {
       session = ownerSessions.get(oauthOwnerKey) ?? createSession(oauthOwnerKey);
+      await restoreOwnerVaultIntoSession(session);
     } else if (!session || session.ownerKey !== null) {
       // Unauthenticated browser init strictly receives an isolated empty transient state
       session = createSession(null);
@@ -2460,6 +3135,7 @@ async function startServer() {
       session.lastSeenAt = Date.now();
     }
 
+    syncAccountsArray(session);
     setSessionCookie(req, res, session.id);
     res.json({ sessionToken: session.id, state: session.state, authenticated: Boolean(session.ownerKey) });
   });
@@ -3651,7 +4327,7 @@ async function startServer() {
     res.json({ profiles: profiles.slice(0, 48) });
   });
 
-  // Add or update a Discord user account (supports unlimited concurrent accounts in RAM)
+  // Add or update a Discord user account (saved permanently in encrypted per-owner AES-256 vault)
   app.post('/api/accounts/add', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const rawToken =
@@ -3659,104 +4335,84 @@ async function startServer() {
         ? req.body.userToken.trim().replace(/^"(.*)"$/, '$1')
         : '';
 
-    const check = validateDiscordTokenFormat(rawToken, 'user');
-    if (!check.valid) {
-      res.status(400).json({ error: check.reason });
+    const result = await connectDiscordAccountToSession(session, rawToken);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
       return;
     }
+    res.json({ state: session.state });
+  });
 
-    try {
-      const headers = await buildDiscordUserHeaders(rawToken);
-      const userRes = await fetch(`${DISCORD_API_V10}/users/@me`, { headers });
-      if (!userRes.ok) {
-        res.status(401).json({
-          error: 'رفضت خوادم ديسكورد هذا التوكن. تأكد من نسخه بشكل صحيح وأنه ما زال صالحاً.',
-        });
-        return;
-      }
-
-      const user = (await userRes.json()) as {
-        id: string;
-        username: string;
-        global_name?: string | null;
-        avatar?: string | null;
-      };
-
-      const existing = session.accounts.get(user.id);
-      if (existing) {
-        closeGatewayHandle(existing.gw);
-      }
-
-      const avatarUrl =
-        user.avatar && /^[a-zA-Z0-9_-]+$/.test(user.avatar)
-          ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`
-          : null;
-
-      const summary: ManagedAccountSummary = {
-        id: user.id,
-        username: user.username,
-        globalName: user.global_name ?? user.username,
-        avatarUrl,
-        gatewayStatus: 'connecting',
-        guilds: existing?.summary.guilds ?? [],
-        quests: existing?.summary.quests ?? [],
-        expiredHiddenCount: existing?.summary.expiredHiddenCount ?? 0,
-        lastQuestsSyncAt: existing?.summary.lastQuestsSyncAt ?? null,
-        lastQuestsError: null,
-        rateLimitedUntil: null,
-        voiceConnected: existing?.summary.voiceConnected ?? false,
-        voiceGuildId: existing?.summary.voiceGuildId ?? null,
-        voiceChannelId: existing?.summary.voiceChannelId ?? null,
-        isStreaming: existing?.summary.isStreaming ?? false,
-      };
-
-      const runtime: AccountRuntime = {
-        id: user.id,
-        token: rawToken,
-        gw: createGatewayHandle(),
-        summary,
-        nextQuestTickAt: existing?.nextQuestTickAt ?? new Map(),
-        nextAutoQueueAt: existing?.nextAutoQueueAt ?? 0,
-        rateLimitedUntilMs: existing?.rateLimitedUntilMs ?? 0,
-        lastQuestsFetchMs: existing?.lastQuestsFetchMs ?? 0,
-        questScanInFlight: false,
-        lastPresenceSignature: '',
-      };
-
-      session.accounts.set(user.id, runtime);
-      session.state.selectedAccountId = user.id;
-      syncAccountsArray(session);
-
-      // Guilds & Voice Channels arrive directly in Gateway READY (0 extra REST calls!)
-      connectAccountGateway(session, runtime);
-
-      try {
-        const quests = await fetchRealQuests(session, runtime);
-        const incompleteCount = quests.filter((q) => q.status !== 'completed').length;
-        const completedCount = quests.filter((q) => q.status === 'completed').length;
-        addLog(
-          session,
-          'quests',
-          `تم ربط حساب (${user.username}) وجلب ${quests.length} مهمة نشطة (${incompleteCount} غير منجزة · ${completedCount} منجزة).`,
-          'success'
-        );
-      } catch (err) {
-        addLog(
-          session,
-          'quests',
-          err instanceof Error ? err.message : `تعذر جلب مهام حساب (${user.username}).`,
-          'warning'
-        );
-      }
-
-      // Safely fetch profile & badges for the newly connected account
-      await fetchDiscordProfileAndBadges(session, runtime);
-
-      syncAccountsArray(session);
-      res.json({ state: session.state });
-    } catch {
-      res.status(502).json({ error: 'تعذر الاتصال بخوادم ديسكورد حالياً.' });
+  app.post('/api/accounts/reconnect-all', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    if (session.accounts.size === 0 && !session.botToken) {
+      res.status(400).json({ error: 'لا توجد حسابات أو بوت مرتبط لإعادة الاتصال.' });
+      return;
     }
+    for (const acc of session.accounts.values()) {
+      connectAccountGateway(session, acc, false);
+    }
+    if (session.botToken) {
+      connectBotGateway(session, session.botToken, false);
+    }
+    syncAccountsArray(session);
+    addLog(session, 'bot', 'تم تجديد وتثبيت اتصال 24/7 لجميع الحسابات والبوت فوراً.', 'info');
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/accounts/quick-status', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const allowedOnline: DiscordOnlineStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+    const onlineStatus: DiscordOnlineStatus = allowedOnline.includes(req.body?.onlineStatus)
+      ? req.body.onlineStatus
+      : session.state.presence.onlineStatus || 'online';
+
+    const nextCustomText =
+      typeof req.body?.customStatusText === 'string'
+        ? req.body.customStatusText.trim().slice(0, 128)
+        : session.state.presence.customStatusText ?? '';
+    const nextCustomEmoji =
+      typeof req.body?.customStatusEmoji === 'string'
+        ? req.body.customStatusEmoji.trim().slice(0, 16)
+        : session.state.presence.customStatusEmoji ?? '';
+
+    session.state.presence = {
+      ...session.state.presence,
+      onlineStatus,
+      customStatusText: nextCustomText,
+      customStatusEmoji: nextCustomEmoji,
+      active:
+        session.state.presence.active ||
+        Boolean(nextCustomText) ||
+        session.state.presence.activities.some((a) => a.enabled && a.name.trim()),
+    };
+
+    for (const acc of session.accounts.values()) {
+      acc.lastPresenceSignature = '';
+    }
+    syncAllAccountsPresence(session);
+    persistSessionPreferences(session);
+    addLog(session, 'presence', `تم تحديث حالة التواجد السريع (${onlineStatus}) وحفظها 24/7.`, 'success');
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/workspace/save-now', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    for (const acc of session.accounts.values()) {
+      if (session.ownerKey) {
+        saveOwnerAccountToken(session.ownerKey, acc.id, acc.token);
+      }
+    }
+    if (session.ownerKey && session.botToken) {
+      saveOwnerBotToken(session.ownerKey, session.botToken);
+    }
+    persistSessionPreferences(session);
+    syncSecurityMeta(session);
+    addLog(session, 'bot', 'تم تأكيد حفظ جميع التوكنات والإعدادات في الخزنة المشفرة للأبد.', 'success');
+    res.json({
+      state: session.state,
+      savedAt: session.state.security?.lastSavedAt ?? new Date().toISOString(),
+    });
   });
 
   app.post('/api/accounts/:id/select', requireSession, (req: AuthedRequest, res) => {
@@ -3768,6 +4424,7 @@ async function startServer() {
     }
     session.state.selectedAccountId = accountId;
     syncAccountsArray(session);
+    persistSessionPreferences(session);
     res.json({ state: session.state });
   });
 
@@ -3779,8 +4436,11 @@ async function startServer() {
       res.status(404).json({ error: 'الحساب غير موجود.' });
       return;
     }
-    closeGatewayHandle(acc.gw);
+    closeGatewayHandle(acc.gw, true);
     session.accounts.delete(accountId);
+    if (session.ownerKey) {
+      removeOwnerAccountToken(session.ownerKey, accountId);
+    }
     delete session.state.accountVoiceConfigs[accountId];
     session.state.voiceConfig.watchStreamAccountIds =
       session.state.voiceConfig.watchStreamAccountIds.filter((id) => id !== accountId);
@@ -3789,7 +4449,7 @@ async function startServer() {
     }
     syncAccountsArray(session);
     persistSessionPreferences(session);
-    addLog(session, 'bot', `تم فصل الحساب (${acc.summary.username}) من الجلسة.`, 'info');
+    addLog(session, 'bot', `تم فصل الحساب (${acc.summary.username}) وحذفه من الخزنة.`, 'info');
     res.json({ state: session.state });
   });
 
@@ -4479,6 +5139,18 @@ async function startServer() {
     const applyToAllAccounts = Boolean(req.body?.applyToAllAccounts);
     const scheduleMode: PresenceScheduleMode =
       req.body?.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous';
+    const keepAlive247 =
+      typeof req.body?.keepAlive247 === 'boolean'
+        ? req.body.keepAlive247
+        : session.state.presence.keepAlive247 !== false;
+    const customStatusText =
+      typeof req.body?.customStatusText === 'string'
+        ? req.body.customStatusText.trim().slice(0, 128)
+        : '';
+    const customStatusEmoji =
+      typeof req.body?.customStatusEmoji === 'string'
+        ? req.body.customStatusEmoji.trim().slice(0, 16)
+        : '';
     const timezone =
       typeof req.body?.timezone === 'string' && req.body.timezone.trim()
         ? req.body.timezone.trim().slice(0, 64)
@@ -4610,7 +5282,7 @@ async function startServer() {
     });
 
     const activeEnabled = sanitizedActivities.filter((a) => a.enabled && a.name.trim());
-    if (activeEnabled.length === 0) {
+    if (activeEnabled.length === 0 && !customStatusText) {
       session.state.presence = {
         ...session.state.presence,
         active: false,
@@ -4618,6 +5290,9 @@ async function startServer() {
         applyToAllAccounts,
         scheduleMode,
         timezone,
+        keepAlive247,
+        customStatusText,
+        customStatusEmoji,
         activities: sanitizedActivities,
         startedAt: null,
       };
@@ -4631,7 +5306,7 @@ async function startServer() {
     const selected = getSelectedAccount(session);
     const publicOrigin = getPublicOriginFromRequest(req);
     let assetWarnings: string[] = [];
-    if (selected) {
+    if (selected && activeEnabled.length > 0) {
       const resolution = await resolveExternalAssetsForActivities(
         selected.token,
         activeEnabled,
@@ -4647,6 +5322,9 @@ async function startServer() {
       applyToAllAccounts,
       scheduleMode,
       timezone,
+      keepAlive247,
+      customStatusText,
+      customStatusEmoji,
       activities: sanitizedActivities,
       startedAt: new Date().toISOString(),
     };
@@ -4656,13 +5334,15 @@ async function startServer() {
 
     const activeNow = resolveActiveScheduledActivities(session.state.presence, Date.now());
     const summaryLabels =
-      scheduleMode === 'scheduled'
-        ? activeNow.length > 0
-          ? `النشط الآن: ${activeNow[0].name}`
-          : `تمت جدولة (${activeEnabled.length}) حالات حسب أوقاتها`
-        : activeEnabled
-            .map((a) => `${getActivityTypeLabel(a.activityType).split(' ')[0]}: ${a.name}`)
-            .join(' + ');
+      activeEnabled.length === 0 && customStatusText
+        ? `حالة نصية: ${customStatusText}`
+        : scheduleMode === 'scheduled'
+          ? activeNow.length > 0
+            ? `النشط الآن: ${activeNow[0].name}`
+            : `تمت جدولة (${activeEnabled.length}) حالات حسب أوقاتها`
+          : activeEnabled
+              .map((a) => `${getActivityTypeLabel(a.activityType).split(' ')[0]}: ${a.name}`)
+              .join(' + ');
 
     addLog(
       session,
@@ -4681,6 +5361,8 @@ async function startServer() {
       ...session.state.presence,
       active: false,
       startedAt: null,
+      customStatusText: '',
+      customStatusEmoji: '',
       activities: session.state.presence.activities.map((a) => ({
         ...a,
         enabled: false,
@@ -4699,33 +5381,12 @@ async function startServer() {
   app.post('/api/discord/connect-bot', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const rawToken = typeof req.body?.botToken === 'string' ? req.body.botToken.trim() : '';
-    const check = validateDiscordTokenFormat(rawToken, 'bot');
-    if (!check.valid) {
-      res.status(400).json({ error: check.reason });
+    const result = await connectBotTokenToSession(session, rawToken);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
       return;
     }
-
-    try {
-      const userRes = await fetch(`${DISCORD_API_V10}/users/@me`, {
-        headers: { Authorization: `Bot ${rawToken}` },
-      });
-      if (!userRes.ok) {
-        res.status(401).json({ error: 'رفضت خوادم ديسكورد توكن البوت.' });
-        return;
-      }
-      const botUser = (await userRes.json()) as { id?: string; username?: string };
-      session.botToken = rawToken;
-      session.botUserId = botUser.id && validateSnowflake(botUser.id) ? botUser.id : null;
-      session.state.bot.connected = true;
-      session.state.bot.username = botUser.username ?? 'Watcher Bot';
-      session.state.bot.guilds = [];
-
-      // Bot guilds & voice channels arrive via Gateway GUILD_CREATE events (0 REST burst)
-      connectBotGateway(session, rawToken);
-      res.json({ state: session.state });
-    } catch {
-      res.status(502).json({ error: 'تعذر الوصول إلى خوادم ديسكورد.' });
-    }
+    res.json({ state: session.state });
   });
 
   app.post('/api/discord/disconnect', requireSession, (req: AuthedRequest, res) => {
@@ -4744,15 +5405,18 @@ async function startServer() {
           self_deaf: true,
         });
       }
-      closeGatewayHandle(acc.gw);
+      closeGatewayHandle(acc.gw, true);
     }
     session.accounts.clear();
-    closeGatewayHandle(session.botGw);
+    closeGatewayHandle(session.botGw, true);
     session.botToken = null;
     session.botUserId = null;
+    if (session.ownerKey) {
+      clearOwnerVaultTokens(session.ownerKey);
+    }
     session.state = createInitialEngineState();
     persistSessionPreferences(session);
-    addLog(session, 'bot', 'تم فصل جميع الحسابات والبوت ومسح مفاتيح الجلسة من الذاكرة.', 'info');
+    addLog(session, 'bot', 'تم فصل جميع الحسابات والبوت وتنظيف الخزنة المشفرة.', 'info');
     res.json({ state: session.state });
   });
 
@@ -4853,6 +5517,7 @@ async function startServer() {
       lastHeartbeatAt: new Date().toISOString(),
     };
 
+    persistSessionPreferences(session);
     syncVoiceAndStreamGateway(session);
     addLog(
       session,
@@ -4873,6 +5538,7 @@ async function startServer() {
       isStreaming: false,
       viewerCount: 0,
     };
+    persistSessionPreferences(session);
     syncVoiceAndStreamGateway(session);
     addLog(session, 'voice', 'تمت مغادرة الروم الصوتي وإيقاف البث.', 'warning');
     res.json({ state: session.state });
@@ -5096,6 +5762,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
+    void bootSavedWorkspaces();
   });
 }
 

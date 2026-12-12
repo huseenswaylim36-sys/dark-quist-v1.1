@@ -1,8 +1,12 @@
 import crypto from 'node:crypto';
+import {
+  loadEncryptedOAuthSessions,
+  saveEncryptedOAuthSessions,
+} from './workspaceStore.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_PENDING_STATES = 1000;
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent Discord OAuth login
 const MAX_SESSIONS = 5000;
 
 export interface DiscordOAuthUser {
@@ -18,7 +22,7 @@ interface PendingStateEntry {
   expiresAt: number;
 }
 
-interface OAuthSessionEntry {
+export interface OAuthSessionEntry {
   accessToken: string;
   user: DiscordOAuthUser;
   expiresAt: number;
@@ -27,10 +31,41 @@ interface OAuthSessionEntry {
 const globalStore = globalThis as typeof globalThis & {
   __discordOAuthPendingStates?: Map<string, PendingStateEntry>;
   __discordOAuthSessions?: Map<string, OAuthSessionEntry>;
+  __discordOAuthHydrated?: boolean;
 };
 
 const pendingStates = (globalStore.__discordOAuthPendingStates ??= new Map());
 const oauthSessions = (globalStore.__discordOAuthSessions ??= new Map());
+
+function ensureOAuthSessionsHydrated(): void {
+  if (globalStore.__discordOAuthHydrated) return;
+  globalStore.__discordOAuthHydrated = true;
+  const persisted = loadEncryptedOAuthSessions<OAuthSessionEntry>();
+  const now = Date.now();
+  for (const [sid, entry] of Object.entries(persisted)) {
+    if (
+      entry &&
+      typeof entry.accessToken === 'string' &&
+      entry.user &&
+      typeof entry.user.id === 'string' &&
+      typeof entry.expiresAt === 'number' &&
+      entry.expiresAt > now
+    ) {
+      oauthSessions.set(sid, entry);
+    }
+  }
+}
+
+function flushOAuthSessionsToDisk(): void {
+  const snapshot: Record<string, OAuthSessionEntry> = {};
+  const now = Date.now();
+  for (const [sid, entry] of oauthSessions.entries()) {
+    if (entry.expiresAt > now) {
+      snapshot[sid] = entry;
+    }
+  }
+  saveEncryptedOAuthSessions(snapshot);
+}
 
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_state_nonce';
 export const OAUTH_SESSION_COOKIE_NAME = 'oauth_session';
@@ -162,6 +197,7 @@ export function saveOAuthSession(
   accessToken: string,
   user: DiscordOAuthUser
 ): void {
+  ensureOAuthSessionsHydrated();
   const now = Date.now();
   for (const [key, entry] of oauthSessions.entries()) {
     if (entry.expiresAt <= now) oauthSessions.delete(key);
@@ -176,21 +212,28 @@ export function saveOAuthSession(
     user,
     expiresAt: now + SESSION_TTL_MS,
   });
+  flushOAuthSessionsToDisk();
 }
 
 export function getOAuthSession(sessionId: string | undefined): OAuthSessionEntry | null {
+  ensureOAuthSessionsHydrated();
   if (!sessionId) return null;
   const entry = oauthSessions.get(sessionId);
   if (!entry) return null;
   if (entry.expiresAt <= Date.now()) {
     oauthSessions.delete(sessionId);
+    flushOAuthSessionsToDisk();
     return null;
   }
   return entry;
 }
 
 export function deleteOAuthSession(sessionId: string | undefined): void {
-  if (sessionId) oauthSessions.delete(sessionId);
+  ensureOAuthSessionsHydrated();
+  if (sessionId) {
+    oauthSessions.delete(sessionId);
+    flushOAuthSessionsToDisk();
+  }
 }
 
 export function renderOAuthCallbackHtml(

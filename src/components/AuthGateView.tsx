@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Copy, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { isTrustedOAuthOrigin } from '../lib/oauthOrigin';
 import type { DiscordOAuthStatus } from '../lib/types';
 
@@ -14,14 +14,11 @@ interface AuthGateViewProps {
 export const AuthGateView: React.FC<AuthGateViewProps> = ({
   googleLoading,
   authError,
-  discordStatus,
   onSignInGoogle,
   onDiscordConnected,
 }) => {
   const [discordLoading, setDiscordLoading] = useState(false);
   const [discordNotice, setDiscordNotice] = useState<string | null>(null);
-  const [showSetupInfo, setShowSetupInfo] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -71,9 +68,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       };
       if (!data.configured || !data.url) {
         setDiscordLoading(false);
-        setShowSetupInfo(true);
         setDiscordNotice(
-          'لتفعيل زر ديسكورد مباشرة أضف معرف وسر تطبيق ديسكورد في الأسرار، أو سجّل الدخول فوراً عبر جوجل بالأسفل.'
+          'خدمة الدخول عبر ديسكورد غير مهيأة حالياً، يمكنك تسجيل الدخول مباشرة عبر جوجل بالأسفل.'
         );
         return;
       }
@@ -104,10 +100,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               return;
             }
           }
-          setShowSetupInfo(true);
-          setDiscordNotice(
-            'أُغلقت نافذة ديسكورد قبل اكتمال الجلسة. إذا ظهر لك خطأ invalid_oauth2_redirect_uri فأضف الرابط الظاهر بالأسفل داخل Discord Developer Portal → OAuth2 → Redirects.'
-          );
+          setDiscordNotice('أُغلقت نافذة ديسكورد قبل إتمام تسجيل الدخول. حاول مرة أخرى أو استخدم جوجل.');
         } catch {
           // Ignore transient status check errors
         }
@@ -120,20 +113,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     }
   };
 
-  const handleCopy = async (val: string) => {
-    try {
-      await navigator.clipboard.writeText(val);
-      setCopiedUrl(val);
-      setTimeout(() => setCopiedUrl(null), 1500);
-    } catch {
-      // Ignore clipboard failure
-    }
-  };
-
   return (
     <div className="min-h-screen bg-black text-white flex items-center justify-center p-5 sm:p-8">
       <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-2xl border border-white/15 bg-[#090909] overflow-hidden">
-        {/* Visual Monochrome Identity Column */}
+        {/* Visual Monochrome Identity + Security Shield Column */}
         <section className="lg:col-span-5 bg-black border-b lg:border-b-0 lg:border-l border-white/12 p-8 flex flex-col items-center justify-center text-center gap-6">
           <div className="relative">
             <img
@@ -141,25 +124,40 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               alt="Damnit"
               className="h-36 w-36 rounded-2xl object-cover border border-white/25 bg-black"
             />
+            <div
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold text-emerald-300"
+              data-testid="security-shield-badge"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>موقع آمن ومحمي · AES-256</span>
+            </div>
           </div>
 
           <div className="space-y-2">
             <h1 className="font-display text-3xl font-bold tracking-tight text-white" dir="ltr">
               Damnit
             </h1>
-            <p className="text-xs text-zinc-400 leading-relaxed max-w-xs mx-auto">
-              بوابة الدخول الآمنة قبل أي تحكم — سجّل دخولك أولاً لحفظ تقدمك وحساباتك تلقائياً دون فقدان أي بيانات.
+            <p className="text-xs text-zinc-300 leading-relaxed max-w-xs mx-auto">
+              ديميت لإنجاز الكويستات والتحكم بحسابك بشكل مثالي.
             </p>
           </div>
 
-          <div className="w-full border-t border-white/10 pt-5 space-y-2 text-right text-xs text-zinc-400">
-            <div className="flex items-center gap-2 text-zinc-200">
-              <Lock className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
-              <span>لا يظهر أي تحكم أو توكن قبل تسجيل الدخول</span>
+          <div className="w-full rounded-xl border border-white/12 bg-[#080808] p-4 space-y-2.5 text-right text-xs text-zinc-300">
+            <div className="flex items-center gap-2 text-white font-semibold pb-1 border-b border-white/10">
+              <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>ضمان الأمان والحماية الشاملة</span>
             </div>
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
-              <span>حفظ تلقائي للتقدم، الساعات، الحالات، والحسابات</span>
+              <Lock className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
+              <span>تشفير كامل للتوكنات بمعيار AES-256-GCM داخل خزنة خاصة</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
+              <span>عزل تام لكل مستخدم دون تداخل بين الأجهزة والحسابات</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>حفظ تلقائي دائم للتوكنات والتقدم واتصال 24/7 بلا انقطاع</span>
             </div>
           </div>
         </section>
@@ -169,13 +167,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           <div className="space-y-6">
             <div>
               <span className="text-[11px] uppercase tracking-widest text-zinc-400 font-mono">
-                DAMNIT · ACCESS GATE
+                DAMNIT · SECURE VAULT ACCESS
               </span>
               <h2 className="mt-1.5 font-display text-2xl font-bold text-white">
                 تسجيل الدخول للمتابعة
               </h2>
               <p className="mt-2 text-xs text-zinc-400 leading-relaxed">
-                الخطوة الأولى هي تسجيل الدخول بحساب ديسكورد أو جوجل لحماية وحفظ تقدمك، وبعد الدخول يمكنك إضافة توكن حسابك وتشغيل كل المزايا.
+                سجّل دخولك بحساب ديسكورد أو جوجل لتُحفظ حساباتك، التوكنات، التقدم، والحالات تلقائياً على حسابك للأبد من أي جهاز.
               </p>
             </div>
 
@@ -221,7 +219,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   <span>
                     {googleLoading
                       ? 'جاري تسجيل الدخول والحفظ السحابي...'
-                      : 'تسجيل الدخول عبر جوجل (حفظ سحابي فوري)'}
+                      : 'تسجيل الدخول عبر جوجل (حفظ سحابي دائم)'}
                   </span>
                 </span>
                 <ArrowLeft className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
@@ -237,60 +235,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </div>
             )}
 
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowSetupInfo((prev) => !prev)}
-                className="text-[11px] text-zinc-400 hover:text-white underline underline-offset-4 transition-colors"
-              >
-                {showSetupInfo
-                  ? 'إخفاء رابط Redirect URI'
-                  : 'عرض رابط Redirect URI الخاص بديسكورد'}
-              </button>
-            </div>
-
-            {showSetupInfo && (
-              <div className="rounded-xl border border-white/15 bg-black px-4 py-3 text-xs text-zinc-200 space-y-2">
-                <p className="text-[11px] text-zinc-400">
-                  أضف هذا الرابط في{' '}
-                  <code className="text-white" dir="ltr">
-                    Discord Developer Portal → OAuth2 → Redirects
-                  </code>
-                  :
-                </p>
-                {Array.from(
-                  new Set([
-                    ...(discordStatus.activeRedirectUri
-                      ? [discordStatus.activeRedirectUri]
-                      : []),
-                    `${window.location.origin}/auth/callback`,
-                    ...discordStatus.callbackUrls,
-                  ])
-                ).map((cb) => (
-                  <div
-                    key={cb}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090909] px-2.5 py-1.5"
-                  >
-                    <code className="text-[11px] text-zinc-300 truncate" dir="ltr">
-                      {cb}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(cb)}
-                      className="shrink-0 text-zinc-300 hover:text-white p-1"
-                      aria-label="نسخ رابط التحويل"
-                    >
-                      {copiedUrl === cb ? (
-                        <Check className="h-3.5 w-3.5 text-white" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
             {discordNotice && (
               <div
                 role="status"
@@ -301,8 +245,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             )}
           </div>
 
-          <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
-            <span>الخطوة التالية بعد الدخول: لصق توكن ديسكورد وتفعيل لوحة التحكم</span>
+          <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>اتصال مشفّر · خزنة محمية داخلياً وخارجياً</span>
+            </span>
             <span className="font-mono text-zinc-400" dir="ltr">
               Damnit · B/W Edition
             </span>

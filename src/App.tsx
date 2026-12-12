@@ -92,6 +92,9 @@ export default function App() {
   const hydratedOwnerKeyRef = useRef<string | null>(null);
   const lastSyncedSignatureRef = useRef<string>('');
   const latestStateRef = useRef<AppEngineState | null>(null);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const pendingCloudUidRef = useRef<string | null>(null);
+  const pendingCloudSigRef = useRef<string>('');
 
   useEffect(() => {
     latestStateRef.current = engineState;
@@ -169,29 +172,29 @@ export default function App() {
   }, []);
 
   const bindAuthenticatedSession = useCallback(
-    async (user: User | null, discordConnected: boolean): Promise<boolean> => {
+    async (user: User | null, discordConnected: boolean): Promise<AppEngineState | null> => {
       try {
         let payload: { idToken?: string } = {};
         if (user) {
           const idToken = await user.getIdToken();
           payload = { idToken };
         } else if (!discordConnected) {
-          return false;
+          return null;
         }
         const res = await authorizedFetch('/api/session/bind-auth', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        if (!res.ok) return false;
+        if (!res.ok) return null;
         const data = (await res.json()) as {
           sessionToken: string;
           state: AppEngineState;
         };
         sessionTokenRef.current = data.sessionToken;
         setEngineState(data.state);
-        return true;
+        return data.state;
       } catch {
-        return false;
+        return null;
       }
     },
     [authorizedFetch]
@@ -241,11 +244,11 @@ export default function App() {
     const bindAndHydrate = async () => {
       setCloudSyncStatus(firebaseUser ? 'syncing' : 'discord-session');
       try {
-        const bound = await bindAuthenticatedSession(
+        const boundState = await bindAuthenticatedSession(
           firebaseUser,
           discordStatus.connected
         );
-        if (!bound || cancelled) {
+        if (!boundState || cancelled) {
           return;
         }
         boundOwnerKeyRef.current = activeOwnerKey;
@@ -260,45 +263,65 @@ export default function App() {
             displayName: firebaseUser.displayName,
             photoUrl: firebaseUser.photoURL,
             discordUser: discordStatus.user,
-            fallbackState: latestStateRef.current ?? engineState,
+            fallbackState: boundState,
           });
           if (cancelled) return;
 
-          const baseVoice = latestStateRef.current?.voiceConfig ?? engineState.voiceConfig;
+          const baseVoice = boundState.voiceConfig;
           const nextVoice = buildWorkspaceVoicePatch(workspace, baseVoice);
           const mergedAccountVoice = {
             ...(localMirror.accountVoiceConfigs ?? {}),
             ...(workspace.accountVoiceConfigs ?? {}),
+            ...(boundState.accountVoiceConfigs ?? {}),
           };
+          const serverHasPresence =
+            boundState.presence.active ||
+            boundState.presence.activities.some((a) => a.enabled && a.name.trim()) ||
+            Boolean(boundState.presence.customStatusText?.trim());
+          const cloudHasPresence = Boolean(
+            workspace.presenceActivities?.some((a) => a.enabled && a.name?.trim())
+          );
+
+          const hydratePayload: Record<string, unknown> = {
+            badgeHoursTotal: Math.max(
+              workspace.badgeHoursTotal || 0,
+              boundState.voiceSession.badgeHoursTotal || 0
+            ),
+            accountVoiceConfigs: mergedAccountVoice,
+          };
+
+          if (!boundState.security?.lastSavedAt) {
+            hydratePayload.safeQuestMode = workspace.safeQuestMode;
+            hydratePayload.autoSolveNewQuests = workspace.autoSolveNewQuests;
+            hydratePayload.includeDesktopPlayInAutoSolve =
+              typeof localMirror.includeDesktopPlayInAutoSolve === 'boolean'
+                ? localMirror.includeDesktopPlayInAutoSolve
+                : Boolean(workspace.includeDesktopPlayInAutoSolve);
+            hydratePayload.voiceConfig = nextVoice;
+          }
+
+          if (!serverHasPresence && cloudHasPresence) {
+            hydratePayload.presence = {
+              onlineStatus: workspace.presenceOnlineStatus,
+              scheduleMode: workspace.presenceScheduleMode,
+              timezone: workspace.presenceTimezone,
+              activities: workspace.presenceActivities,
+            };
+          }
+
+          let latestBound = boundState;
           const hydrateRes = await authorizedFetch('/api/workspace/hydrate', {
             method: 'POST',
-            body: JSON.stringify({
-              safeQuestMode: workspace.safeQuestMode,
-              autoSolveNewQuests: workspace.autoSolveNewQuests,
-              includeDesktopPlayInAutoSolve:
-                typeof localMirror.includeDesktopPlayInAutoSolve === 'boolean'
-                  ? localMirror.includeDesktopPlayInAutoSolve
-                  : Boolean(workspace.includeDesktopPlayInAutoSolve),
-              badgeHoursTotal: workspace.badgeHoursTotal,
-              voiceConfig: nextVoice,
-              accountVoiceConfigs: mergedAccountVoice,
-              presence: {
-                onlineStatus: workspace.presenceOnlineStatus,
-                scheduleMode: workspace.presenceScheduleMode,
-                timezone: workspace.presenceTimezone,
-                activities: workspace.presenceActivities,
-              },
-            }),
+            body: JSON.stringify(hydratePayload),
           });
           if (hydrateRes.ok && !cancelled) {
             const payload = (await hydrateRes.json()) as { state: AppEngineState };
+            latestBound = payload.state;
             setEngineState(payload.state);
           }
 
-          // Restore saved Discord accounts strictly owned by this authenticated user
-          const currentIds = new Set(
-            (latestStateRef.current?.accounts ?? []).map((a) => a.id)
-          );
+          // Restore any saved Discord accounts from Firestore that weren't already in server AES-256 vault
+          const currentIds = new Set(latestBound.accounts.map((a) => a.id));
           for (const saved of savedAccounts) {
             if (cancelled) break;
             if (currentIds.has(saved.discordId)) continue;
@@ -309,11 +332,19 @@ export default function App() {
               });
               if (addRes.ok && !cancelled) {
                 const added = (await addRes.json()) as { state?: AppEngineState };
-                if (added.state) setEngineState(added.state);
+                if (added.state) {
+                  latestBound = added.state;
+                  setEngineState(added.state);
+                }
               }
             } catch {
               // Keep loading remaining saved accounts
             }
+          }
+
+          // Sync server state back up to Firestore so Google account cloud doc stays in sync across devices
+          if (!cancelled) {
+            await syncWorkspaceProgressToCloud(firebaseUser.uid, latestBound).catch(() => undefined);
           }
         } else if (
           (localMirror.accountVoiceConfigs &&
@@ -370,7 +401,7 @@ export default function App() {
     void linkDiscordIdentityInCloud(firebaseUser.uid, discordStatus.user).catch(() => undefined);
   }, [firebaseUser, discordStatus.user]);
 
-  // Debounced cloud progress sync whenever meaningful workspace state changes
+  // Non-cancelling trailing cloud progress sync whenever meaningful workspace state changes
   useEffect(() => {
     if (
       !firebaseUser ||
@@ -394,6 +425,8 @@ export default function App() {
         onlineStatus: engineState.presence.onlineStatus,
         scheduleMode: engineState.presence.scheduleMode,
         timezone: engineState.presence.timezone,
+        keepAlive247: engineState.presence.keepAlive247 !== false,
+        customStatusText: engineState.presence.customStatusText ?? '',
         activities: engineState.presence.activities,
       },
       voiceConfig: engineState.voiceConfig,
@@ -406,16 +439,32 @@ export default function App() {
     }
     if (sig === lastSyncedSignatureRef.current) return;
 
-    const timer = window.setTimeout(() => {
-      lastSyncedSignatureRef.current = sig;
-      setCloudSyncStatus('syncing');
-      void syncWorkspaceProgressToCloud(firebaseUser.uid, engineState)
-        .catch(() => undefined)
-        .finally(() => setCloudSyncStatus('synced'));
-    }, 1500);
+    pendingCloudUidRef.current = firebaseUser.uid;
+    pendingCloudSigRef.current = sig;
 
-    return () => window.clearTimeout(timer);
+    if (cloudSyncTimerRef.current === null) {
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        const targetUid = pendingCloudUidRef.current;
+        const targetState = latestStateRef.current;
+        if (!targetUid || !targetState) return;
+        lastSyncedSignatureRef.current = pendingCloudSigRef.current;
+        setCloudSyncStatus('syncing');
+        void syncWorkspaceProgressToCloud(targetUid, targetState)
+          .catch(() => undefined)
+          .finally(() => setCloudSyncStatus('synced'));
+      }, 1500);
+    }
   }, [firebaseUser, engineState]);
+
+  useEffect(() => {
+    return () => {
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const selectedAccount = useMemo(() => {
     if (!engineState || engineState.accounts.length === 0) return null;
@@ -825,6 +874,9 @@ export default function App() {
     applyToAllAccounts: boolean;
     scheduleMode?: PresenceScheduleMode;
     timezone?: string;
+    keepAlive247?: boolean;
+    customStatusText?: string;
+    customStatusEmoji?: string;
     activities: ActivityItem[];
   }): Promise<{ assetWarnings?: string[] }> => {
     const data = await postMutation<{
@@ -876,6 +928,26 @@ export default function App() {
 
   const handleDisconnectAll = async () => {
     await postMutation('/api/discord/disconnect');
+  };
+
+  const handleReconnectAll = async () => {
+    await postMutation('/api/accounts/reconnect-all');
+  };
+
+  const handleQuickStatus = async (onlineStatus: DiscordOnlineStatus) => {
+    await postMutation('/api/accounts/quick-status', { onlineStatus });
+  };
+
+  const handleSaveWorkspaceNow = async () => {
+    const data = await postMutation<{ state?: AppEngineState; savedAt?: string }>(
+      '/api/workspace/save-now'
+    );
+    if (firebaseUser && data.state) {
+      setCloudSyncStatus('syncing');
+      await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state)
+        .catch(() => undefined)
+        .finally(() => setCloudSyncStatus('synced'));
+    }
   };
 
   if (initError) {
@@ -1129,11 +1201,15 @@ export default function App() {
               voiceConfig={engineState.voiceConfig}
               presence={engineState.presence}
               logs={engineState.logs}
+              security={engineState.security}
               onAddAccount={handleAddAccount}
               onSelectAccount={handleSelectAccount}
               onRemoveAccount={handleRemoveAccount}
               onConnectBot={handleConnectBot}
               onDisconnectAll={handleDisconnectAll}
+              onReconnectAll={handleReconnectAll}
+              onQuickStatus={handleQuickStatus}
+              onSaveWorkspaceNow={handleSaveWorkspaceNow}
             />
           )}
         </main>

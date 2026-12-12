@@ -78,6 +78,9 @@ interface PresenceStudioViewProps {
     applyToAllAccounts: boolean;
     scheduleMode: PresenceScheduleMode;
     timezone: string;
+    keepAlive247?: boolean;
+    customStatusText?: string;
+    customStatusEmoji?: string;
     activities: ActivityItem[];
   }) => Promise<{ assetWarnings?: string[] } | void>;
   onClearPresence: () => Promise<void>;
@@ -281,6 +284,15 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const [timezone, setTimezone] = useState<string>(
     () => presence.timezone || detectBrowserTimezone()
   );
+  const [keepAlive247, setKeepAlive247] = useState<boolean>(
+    () => presence.keepAlive247 !== false
+  );
+  const [customStatusText, setCustomStatusText] = useState<string>(
+    () => presence.customStatusText ?? ''
+  );
+  const [customStatusEmoji, setCustomStatusEmoji] = useState<string>(
+    () => presence.customStatusEmoji ?? ''
+  );
   const [activities, setActivities] = useState<ActivityItem[]>(() =>
     mergePresenceActivities(presence.activities)
   );
@@ -333,6 +345,9 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
     setApplyToAllAccounts(presence.applyToAllAccounts);
     setScheduleMode(presence.scheduleMode ?? 'simultaneous');
     if (presence.timezone) setTimezone(presence.timezone);
+    setKeepAlive247(presence.keepAlive247 !== false);
+    setCustomStatusText(presence.customStatusText ?? '');
+    setCustomStatusEmoji(presence.customStatusEmoji ?? '');
     setActivities(mergePresenceActivities(presence.activities));
   }, [presence]);
 
@@ -381,14 +396,19 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
         applyToAllAccounts,
         scheduleMode: nextScheduleMode,
         timezone,
+        keepAlive247,
+        customStatusText: customStatusText.trim(),
+        customStatusEmoji: customStatusEmoji.trim(),
         activities: nextActivities,
       });
       localDirtyRef.current = false;
       const enabledCount = nextActivities.filter((a) => a.enabled && a.name.trim()).length;
       if (customSuccess) {
         setSavedMsg(customSuccess);
-      } else if (enabledCount === 0) {
+      } else if (enabledCount === 0 && !customStatusText.trim()) {
         setSavedMsg('تم إيقاف الحالة وتصفير المؤقت بنجاح.');
+      } else if (enabledCount === 0 && customStatusText.trim()) {
+        setSavedMsg(`تم تفعيل الحالة النصية «${customStatusText.trim()}» 24/7.`);
       } else {
         setSavedMsg(
           nextScheduleMode === 'simultaneous'
@@ -689,8 +709,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const handleSubmitAll = async (e: React.FormEvent) => {
     e.preventDefault();
     const enabledCount = activities.filter((a) => a.enabled && a.name.trim()).length;
-    if (enabledCount === 0) {
-      setErrorMsg('فعّل خياراً واحداً على الأقل واكتب اسمه ثم اضغط تفعيل.');
+    if (enabledCount === 0 && !customStatusText.trim()) {
+      setErrorMsg('فعّل خياراً واحداً على الأقل أو اكتب نص حالة شخصية ثم اضغط تفعيل.');
       return;
     }
     // Ensure newly enabled items without a startedAt start cleanly at minute 0
@@ -1005,18 +1025,67 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               />
               <span>كل الحسابات ({accounts.length})</span>
             </label>
+
+            <label className="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={keepAlive247}
+                onChange={(e) => {
+                  localDirtyRef.current = true;
+                  setKeepAlive247(e.target.checked);
+                }}
+                className="h-4 w-4 accent-emerald-400 rounded"
+              />
+              <span>ثبات متصل 24/7 بلا فصل</span>
+            </label>
           </div>
 
-          <button
-            type="submit"
-            disabled={saving || accounts.length === 0}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-45 whitespace-nowrap shrink-0"
-          >
-            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            {saving
-              ? 'جاري الحفظ والتفعيل...'
-              : `حفظ وتفعيل المحددة (${enabledSlots.length})`}
-          </button>
+          <div className="w-full flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/8">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+              <label
+                htmlFor="presence-custom-status-text"
+                className="text-xs font-medium text-zinc-300 whitespace-nowrap"
+              >
+                حالة نصية قصيرة (Custom Status):
+              </label>
+              <input
+                id="presence-custom-status-emoji"
+                type="text"
+                maxLength={12}
+                value={customStatusEmoji}
+                onChange={(e) => {
+                  localDirtyRef.current = true;
+                  setCustomStatusEmoji(e.target.value);
+                }}
+                placeholder="🔥"
+                aria-label="إيموجي الحالة الشخصية"
+                className="w-14 text-center rounded-lg bg-black border border-white/10 px-2 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:border-white focus:outline-none"
+              />
+              <input
+                id="presence-custom-status-text"
+                type="text"
+                maxLength={128}
+                value={customStatusText}
+                onChange={(e) => {
+                  localDirtyRef.current = true;
+                  setCustomStatusText(e.target.value);
+                }}
+                placeholder="مثال: متصل 24/7 · Damnit"
+                className="flex-1 min-w-[180px] rounded-lg bg-black border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving || accounts.length === 0}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              {saving
+                ? 'جاري الحفظ والتفعيل...'
+                : `حفظ وتفعيل المحددة (${enabledSlots.length})`}
+            </button>
+          </div>
         </form>
 
         {errorMsg && (

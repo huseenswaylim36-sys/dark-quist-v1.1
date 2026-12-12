@@ -37,9 +37,20 @@ import { buildZipBytes } from './zipBuilder';
 import { generateJavaHostFiles } from './javaHostGenerator';
 import {
   buildProfileBackupScopeKey,
+  clearOwnerVaultTokens,
+  getOwnerVaultMeta,
+  getWorkspaceFilePath,
+  listSavedOwnerWorkspaces,
+  loadEncryptedOAuthSessions,
+  loadOwnerAccountTokens,
+  loadOwnerBotToken,
   loadOwnerPreferences,
   loadProfileBackupsForOwnerAccount,
   removeLegacyGlobalPreferencesFile,
+  removeOwnerAccountToken,
+  saveEncryptedOAuthSessions,
+  saveOwnerAccountToken,
+  saveOwnerBotToken,
   saveOwnerPreferences,
   saveProfileBackupsForOwnerAccount,
 } from '../../server/workspaceStore';
@@ -754,3 +765,95 @@ test('workspaceStore strictly isolates preferences and profile backups per owner
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('AES-256-GCM encrypted vault persists account & bot tokens forever across preference writes and isolates per owner', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damnit-vault-test-'));
+  try {
+    const ownerFb = 'fb:googleUser123';
+    const ownerDc = 'dc:987654321098765432';
+    const secretUserToken = 'MTEwMTIzNDU2Nzg5.Gk9xYz.SuperSecretDiscordUserToken12345';
+    const secretBotToken = 'OTk4ODc3NjY1NTQ0.AbCdEf.SuperSecretBotToken998877';
+
+    assert.equal(saveOwnerAccountToken(ownerFb, '111222333444555666', secretUserToken, tempDir), true);
+    assert.equal(saveOwnerBotToken(ownerFb, secretBotToken, tempDir), true);
+
+    // Ensure raw disk JSON does NOT store plaintext tokens anywhere
+    const rawDisk = fs.readFileSync(getWorkspaceFilePath(ownerFb, tempDir), 'utf8');
+    assert.equal(rawDisk.includes(secretUserToken), false);
+    assert.equal(rawDisk.includes(secretBotToken), false);
+
+    // Saving preferences afterwards must NEVER wipe encrypted tokens
+    const state = createInitialEngineState();
+    state.selectedAccountId = '111222333444555666';
+    state.presence.customStatusText = 'متصل 24/7';
+    assert.equal(saveOwnerPreferences(ownerFb, state, tempDir), true);
+
+    const accountsLoaded = loadOwnerAccountTokens(ownerFb, tempDir);
+    assert.equal(accountsLoaded.length, 1);
+    assert.equal(accountsLoaded[0].token, secretUserToken);
+    assert.equal(loadOwnerBotToken(ownerFb, tempDir), secretBotToken);
+    assert.equal(loadOwnerPreferences(ownerFb, tempDir).selectedAccountId, '111222333444555666');
+
+    // Cross-owner isolation check
+    assert.equal(loadOwnerAccountTokens(ownerDc, tempDir).length, 0);
+    assert.equal(loadOwnerBotToken(ownerDc, tempDir), null);
+
+    // Saved workspace boot listing & vault meta
+    const savedList = listSavedOwnerWorkspaces(tempDir);
+    assert.equal(savedList.length, 1);
+    assert.equal(savedList[0].ownerKey, ownerFb);
+    assert.equal(savedList[0].savedAccountsCount, 1);
+    assert.equal(savedList[0].hasBotToken, true);
+
+    const meta = getOwnerVaultMeta(ownerFb, tempDir);
+    assert.equal(meta.savedAccountsCount, 1);
+    assert.equal(meta.savedBotToken, true);
+
+    // OAuth encrypted session disk persistence
+    const savedOAuth = saveEncryptedOAuthSessions(
+      {
+        sid123: {
+          accessToken: 'oauth_secret_token_xyz',
+          user: { id: '555666777', username: 'nujuz', globalName: 'Nujuz', avatarUrl: null },
+          createdAt: Date.now(),
+        },
+      },
+      tempDir
+    );
+    assert.equal(savedOAuth, true);
+    const oauthRaw = fs.readFileSync(path.join(tempDir, 'oauth-sessions.enc.json'), 'utf8');
+    assert.equal(oauthRaw.includes('oauth_secret_token_xyz'), false);
+    const restoredOAuth = loadEncryptedOAuthSessions<{ accessToken: string }>(tempDir);
+    assert.equal(restoredOAuth.sid123.accessToken, 'oauth_secret_token_xyz');
+
+    // Remove & clear checks
+    assert.equal(removeOwnerAccountToken(ownerFb, '111222333444555666', tempDir), true);
+    assert.equal(loadOwnerAccountTokens(ownerFb, tempDir).length, 0);
+    assert.equal(clearOwnerVaultTokens(ownerFb, tempDir), true);
+    assert.equal(loadOwnerBotToken(ownerFb, tempDir), null);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('buildGatewayActivitiesPayload emits Custom Status (type 4) alongside rich presence', () => {
+  const base = createInitialEngineState().presence;
+  const payload = buildGatewayActivitiesPayload({
+    ...base,
+    active: true,
+    customStatusEmoji: '🔥',
+    customStatusText: 'متصل 24/7 على ديميت',
+    activities: [
+      createDefaultActivityItem(0, {
+        enabled: true,
+        name: 'VALORANT',
+      }),
+    ],
+  });
+  assert.equal(payload.length, 2);
+  assert.equal(payload[0].type, 4);
+  assert.equal(payload[0].state, 'متصل 24/7 على ديميت');
+  assert.deepEqual(payload[0].emoji, { name: '🔥' });
+  assert.equal(payload[1].type, 0);
+});
+

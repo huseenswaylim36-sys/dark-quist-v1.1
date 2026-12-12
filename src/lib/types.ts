@@ -126,6 +126,9 @@ export interface PresenceConfig {
   applyToAllAccounts: boolean;
   scheduleMode: PresenceScheduleMode;
   timezone: string;
+  keepAlive247?: boolean;
+  customStatusText?: string;
+  customStatusEmoji?: string;
   activities: ActivityItem[];
   startedAt: string | null;
 }
@@ -253,6 +256,10 @@ export interface ManagedAccountSummary {
   voiceGoLiveEnabled?: boolean;
   voiceStreamDurationSeconds?: number;
   isStreaming: boolean;
+  gatewayConnectedSince?: string | null;
+  gatewayPingMs?: number | null;
+  gatewayReconnectCount?: number;
+  lastHeartbeatAckAt?: string | null;
 }
 
 export interface VoiceAnchorConfig {
@@ -295,6 +302,18 @@ export interface BotConnectionSummary {
   username: string | null;
   gatewayStatus: GatewayStatus;
   guilds: DiscordGuildInfo[];
+  gatewayPingMs?: number | null;
+  gatewayReconnectCount?: number;
+  gatewayConnectedSince?: string | null;
+}
+
+export interface WorkspaceSecuritySummary {
+  vaultEncrypted: boolean;
+  cipherSuite: string;
+  savedAccountsCount: number;
+  savedBotToken: boolean;
+  lastSavedAt: string | null;
+  keepAlive247Active: boolean;
 }
 
 export interface AppEngineState {
@@ -310,6 +329,7 @@ export interface AppEngineState {
   includeDesktopPlayInAutoSolve?: boolean;
   lastAutoQuestScanAt: string | null;
   nextAutoQuestScanAt: string | null;
+  security?: WorkspaceSecuritySummary;
   logs: AutomationLogEntry[];
 }
 

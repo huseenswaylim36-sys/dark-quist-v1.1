@@ -1304,7 +1304,20 @@ export function buildGatewayActivitiesPayload(
   const activeItems = resolveActiveScheduledActivities(presence, nowMs);
   const result: Array<Record<string, unknown>> = [];
   const usedAppIds = new Set<string>();
-  const isMultiActivity = activeItems.length > 1;
+  const customText = typeof presence.customStatusText === 'string' ? presence.customStatusText.trim().slice(0, 128) : '';
+  const customEmoji = typeof presence.customStatusEmoji === 'string' ? presence.customStatusEmoji.trim().slice(0, 16) : '';
+  if (customText) {
+    const customActivity: Record<string, unknown> = {
+      name: 'Custom Status',
+      type: 4,
+      state: customText,
+    };
+    if (customEmoji) {
+      customActivity.emoji = { name: customEmoji };
+    }
+    result.push(customActivity);
+  }
+  const isMultiActivity = activeItems.length + (customText ? 1 : 0) > 1;
 
   for (const item of activeItems) {
     if (!item || !item.enabled || !item.name.trim()) continue;
@@ -1595,6 +1608,9 @@ export function createInitialEngineState(): AppEngineState {
       applyToAllAccounts: false,
       scheduleMode: 'simultaneous',
       timezone: 'Asia/Riyadh',
+      keepAlive247: true,
+      customStatusText: '',
+      customStatusEmoji: '',
       activities: [
         createDefaultActivityItem(0),
         createDefaultActivityItem(2),
@@ -1609,6 +1625,14 @@ export function createInitialEngineState(): AppEngineState {
     includeDesktopPlayInAutoSolve: false,
     lastAutoQuestScanAt: null,
     nextAutoQuestScanAt: null,
+    security: {
+      vaultEncrypted: true,
+      cipherSuite: 'AES-256-GCM',
+      savedAccountsCount: 0,
+      savedBotToken: false,
+      lastSavedAt: null,
+      keepAlive247Active: true,
+    },
     logs: [
       {
         id: 'init-1',

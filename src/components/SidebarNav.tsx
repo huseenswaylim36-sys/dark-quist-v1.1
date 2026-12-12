@@ -221,6 +221,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           </div>
         </div>
 
+        <div className="flex items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-1.5 text-[11px] text-emerald-300">
+          <span>حماية AES-256 · اتصال 24/7</span>
+          <span className="font-mono text-[10px]" dir="ltr">LOCKED</span>
+        </div>
+
         <button
           type="button"
           onClick={() => void onSignOut()}
