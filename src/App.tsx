@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { Menu, Play, Radio } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { AccountToolsView } from './components/AccountToolsView';
 import { AuthGateView } from './components/AuthGateView';
 import { ConnectExportView } from './components/ConnectExportView';
 import { DiscordProfileView } from './components/DiscordProfileView';
@@ -355,6 +357,12 @@ export default function App() {
             if (workspace.voiceConnected) {
               hydratePayload.autoJoinVoice = true;
             }
+            if (workspace.statusRotator) {
+              hydratePayload.statusRotator = workspace.statusRotator;
+            }
+            if (workspace.alertConfig) {
+              hydratePayload.alertConfig = workspace.alertConfig;
+            }
           }
 
           if (!serverHasPresence && cloudHasPresence) {
@@ -474,6 +482,12 @@ export default function App() {
             hydratePayload.voiceConfig = buildWorkspaceVoicePatch(snap, boundState.voiceConfig);
             if (snap.voiceConnected) {
               hydratePayload.autoJoinVoice = true;
+            }
+            if (snap.statusRotator) {
+              hydratePayload.statusRotator = snap.statusRotator;
+            }
+            if (snap.alertConfig) {
+              hydratePayload.alertConfig = snap.alertConfig;
             }
           }
 
@@ -627,6 +641,8 @@ export default function App() {
       voiceConnected: engineState.voiceSession.connected,
       voiceConfig: engineState.voiceConfig,
       accountVoiceConfigs: engineState.accountVoiceConfigs,
+      statusRotator: engineState.statusRotator,
+      alertConfig: engineState.alertConfig,
     });
 
     if (!lastSyncedSignatureRef.current) {
@@ -666,15 +682,35 @@ export default function App() {
     };
   }, []);
 
-  // 55-second Server Keep-Alive ping while dashboard is open to prevent Cloud Run idle sleep
+  // Unthrottled Web-Worker Keep-Alive Ping (every 25s even in background/minimized browser tabs)
   useEffect(() => {
     if (!isAuthenticated) return;
     const ping = () => {
       void fetch('/api/uptime/ping', { cache: 'no-store' }).catch(() => undefined);
     };
     ping();
-    const timer = window.setInterval(ping, 55_000);
-    return () => window.clearInterval(timer);
+
+    let worker: Worker | null = null;
+    let blobUrl: string | null = null;
+    try {
+      const workerCode = 'setInterval(() => postMessage("tick"), 25000);';
+      blobUrl = URL.createObjectURL(new Blob([workerCode], { type: 'application/javascript' }));
+      worker = new Worker(blobUrl);
+      worker.onmessage = () => ping();
+    } catch {
+      worker = null;
+    }
+    const fallbackTimer = window.setInterval(ping, 25_000);
+
+    return () => {
+      window.clearInterval(fallbackTimer);
+      if (worker) {
+        worker.terminate();
+      }
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
   }, [isAuthenticated]);
 
   const selectedAccount = useMemo(() => {
@@ -1348,6 +1384,8 @@ export default function App() {
             customStatusEmoji: s.presenceCustomStatusEmoji,
             activities: s.presenceActivities,
           },
+          ...(s.statusRotator ? { statusRotator: s.statusRotator } : {}),
+          ...(s.alertConfig ? { alertConfig: s.alertConfig } : {}),
         }),
       });
       if (res.ok) {
@@ -1441,6 +1479,7 @@ export default function App() {
     presence: 'الحالة والنشاط المخصص',
     profile: 'بروفايل ديسكورد والشارات',
     voice: 'الروم الصوتي والبث',
+    tools: 'مركز الحساب والأدوات الذكية',
     connect: 'الحسابات واستضافة جافا',
   };
 
@@ -1453,7 +1492,7 @@ export default function App() {
     discordStatus.user?.avatarUrl || firebaseUser?.photoURL || null;
 
   return (
-    <div className="min-h-screen bg-black text-white flex">
+    <div className="min-h-screen ambient-canvas text-white flex">
       <SidebarNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -1558,123 +1597,161 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'overview' && (
-            <OverviewView
-              accounts={engineState.accounts}
-              selectedAccount={selectedAccount}
-              bot={engineState.bot}
-              presence={engineState.presence}
-              voiceConfig={engineState.voiceConfig}
-              voiceSession={engineState.voiceSession}
-              autoSolveNewQuests={engineState.autoSolveNewQuests}
-              security={engineState.security}
-              logs={engineState.logs}
-              onSelectTab={setActiveTab}
-              onSelectAccount={handleSelectAccount}
-              onReconnectAll={handleReconnectAll}
-              onBroadcastPresence={handleBroadcastPresence}
-              onQuickStatus={handleQuickStatus}
-            />
-          )}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+            >
+              {activeTab === 'overview' && (
+                <OverviewView
+                  accounts={engineState.accounts}
+                  selectedAccount={selectedAccount}
+                  bot={engineState.bot}
+                  presence={engineState.presence}
+                  voiceConfig={engineState.voiceConfig}
+                  voiceSession={engineState.voiceSession}
+                  autoSolveNewQuests={engineState.autoSolveNewQuests}
+                  statusRotatorEnabled={Boolean(engineState.statusRotator?.enabled)}
+                  security={engineState.security}
+                  logs={engineState.logs}
+                  onSelectTab={setActiveTab}
+                  onSelectAccount={handleSelectAccount}
+                  onReconnectAll={handleReconnectAll}
+                  onBroadcastPresence={handleBroadcastPresence}
+                  onQuickStatus={handleQuickStatus}
+                />
+              )}
 
-          {activeTab === 'quests' && (
-            <QuestsView
-              accounts={engineState.accounts}
-              selectedAccount={selectedAccount}
-              presence={engineState.presence}
-              safeQuestMode={engineState.safeQuestMode}
-              autoSolveNewQuests={engineState.autoSolveNewQuests}
-              includeDesktopPlayInAutoSolve={Boolean(engineState.includeDesktopPlayInAutoSolve)}
-              lastAutoQuestScanAt={engineState.lastAutoQuestScanAt}
-              nextAutoQuestScanAt={engineState.nextAutoQuestScanAt}
-              onAddAccount={handleAddAccount}
-              onSelectAccount={handleSelectAccount}
-              onRefreshQuests={handleRefreshQuests}
-              onToggleSafeMode={handleToggleSafeMode}
-              onToggleAutoSolveQuests={handleToggleAutoSolveQuests}
-              onToggleIncludeDesktopPlay={handleToggleIncludeDesktopPlay}
-              onToggleQuest={(id) => void handleToggleQuest(id)}
-              onGoPresence={() => setActiveTab('presence')}
-            />
-          )}
+              {activeTab === 'quests' && (
+                <QuestsView
+                  accounts={engineState.accounts}
+                  selectedAccount={selectedAccount}
+                  presence={engineState.presence}
+                  safeQuestMode={engineState.safeQuestMode}
+                  autoSolveNewQuests={engineState.autoSolveNewQuests}
+                  includeDesktopPlayInAutoSolve={Boolean(engineState.includeDesktopPlayInAutoSolve)}
+                  lastAutoQuestScanAt={engineState.lastAutoQuestScanAt}
+                  nextAutoQuestScanAt={engineState.nextAutoQuestScanAt}
+                  onAddAccount={handleAddAccount}
+                  onSelectAccount={handleSelectAccount}
+                  onRefreshQuests={handleRefreshQuests}
+                  onToggleSafeMode={handleToggleSafeMode}
+                  onToggleAutoSolveQuests={handleToggleAutoSolveQuests}
+                  onToggleIncludeDesktopPlay={handleToggleIncludeDesktopPlay}
+                  onToggleQuest={(id) => void handleToggleQuest(id)}
+                  onGoPresence={() => setActiveTab('presence')}
+                />
+              )}
 
-          {activeTab === 'presence' && (
-            <PresenceStudioView
-              accounts={engineState.accounts}
-              selectedAccount={selectedAccount}
-              presence={engineState.presence}
-              onSearchGames={handleSearchGames}
-              onSearchMusic={handleSearchMusic}
-              onFetchRelatedMusic={handleFetchRelatedMusic}
-              onSearchShows={handleSearchShows}
-              onFetchShowEpisodes={handleFetchShowEpisodes}
-              onSearchProfiles={handleSearchProfiles}
-              onUploadMedia={handleUploadMedia}
-              onCheckImages={handleCheckActivityImages}
-              onSetPresence={handleSetPresence}
-              onClearPresence={handleClearPresence}
-              onBroadcastPresence={handleBroadcastPresence}
-              onGoConnect={() => setActiveTab('connect')}
-            />
-          )}
+              {activeTab === 'presence' && (
+                <PresenceStudioView
+                  accounts={engineState.accounts}
+                  selectedAccount={selectedAccount}
+                  presence={engineState.presence}
+                  onSearchGames={handleSearchGames}
+                  onSearchMusic={handleSearchMusic}
+                  onFetchRelatedMusic={handleFetchRelatedMusic}
+                  onSearchShows={handleSearchShows}
+                  onFetchShowEpisodes={handleFetchShowEpisodes}
+                  onSearchProfiles={handleSearchProfiles}
+                  onUploadMedia={handleUploadMedia}
+                  onCheckImages={handleCheckActivityImages}
+                  onSetPresence={handleSetPresence}
+                  onClearPresence={handleClearPresence}
+                  onBroadcastPresence={handleBroadcastPresence}
+                  onGoConnect={() => setActiveTab('connect')}
+                />
+              )}
 
-          {activeTab === 'profile' && (
-            <DiscordProfileView
-              selectedAccount={selectedAccount}
-              voiceSession={engineState.voiceSession}
-              onRefreshProfile={handleRefreshProfile}
-              onUpdateProfile={handleUpdateProfile}
-              onRestoreBackup={handleRestoreProfileBackup}
-              onSearchProfiles={handleSearchProfiles}
-              onDownloadMedia={handleDownloadMedia}
-              onApplyPresetPresence={handleSetPresence}
-              onGoConnect={() => setActiveTab('connect')}
-            />
-          )}
+              {activeTab === 'profile' && (
+                <DiscordProfileView
+                  selectedAccount={selectedAccount}
+                  voiceSession={engineState.voiceSession}
+                  onRefreshProfile={handleRefreshProfile}
+                  onUpdateProfile={handleUpdateProfile}
+                  onRestoreBackup={handleRestoreProfileBackup}
+                  onSearchProfiles={handleSearchProfiles}
+                  onDownloadMedia={handleDownloadMedia}
+                  onApplyPresetPresence={handleSetPresence}
+                  onGoConnect={() => setActiveTab('connect')}
+                />
+              )}
 
-          {activeTab === 'voice' && (
-            <VoiceStreamView
-              accounts={engineState.accounts}
-              selectedAccount={selectedAccount}
-              bot={engineState.bot}
-              config={engineState.voiceConfig}
-              accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
-              session={engineState.voiceSession}
-              onUpdateConfig={handleUpdateVoiceConfig}
-              onJoinVoice={handleJoinVoice}
-              onLeaveVoice={handleLeaveVoice}
-              onJoinAccountVoice={handleJoinAccountVoice}
-              onLeaveAccountVoice={handleLeaveAccountVoice}
-              onJoinAllAccounts={handleJoinAllAccountsVoice}
-              onLeaveAllAccounts={handleLeaveAllAccountsVoice}
-              onGoConnect={() => setActiveTab('connect')}
-            />
-          )}
+              {activeTab === 'voice' && (
+                <VoiceStreamView
+                  accounts={engineState.accounts}
+                  selectedAccount={selectedAccount}
+                  bot={engineState.bot}
+                  config={engineState.voiceConfig}
+                  accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
+                  session={engineState.voiceSession}
+                  onUpdateConfig={handleUpdateVoiceConfig}
+                  onJoinVoice={handleJoinVoice}
+                  onLeaveVoice={handleLeaveVoice}
+                  onJoinAccountVoice={handleJoinAccountVoice}
+                  onLeaveAccountVoice={handleLeaveAccountVoice}
+                  onJoinAllAccounts={handleJoinAllAccountsVoice}
+                  onLeaveAllAccounts={handleLeaveAllAccountsVoice}
+                  onGoConnect={() => setActiveTab('connect')}
+                />
+              )}
 
-          {activeTab === 'connect' && (
-            <ConnectExportView
-              accounts={engineState.accounts}
-              selectedAccountId={engineState.selectedAccountId}
-              bot={engineState.bot}
-              voiceConfig={engineState.voiceConfig}
-              presence={engineState.presence}
-              logs={engineState.logs}
-              security={engineState.security}
-              onAddAccount={handleAddAccount}
-              onBulkAddAccounts={handleBulkAddAccounts}
-              onSelectAccount={handleSelectAccount}
-              onRemoveAccount={handleRemoveAccount}
-              onConnectBot={handleConnectBot}
-              onDisconnectAll={handleDisconnectAll}
-              onReconnectAll={handleReconnectAll}
-              onQuickStatus={handleQuickStatus}
-              onSaveWorkspaceNow={handleSaveWorkspaceNow}
-              onExportBackup={handleExportBackup}
-              onImportBackup={handleImportBackup}
-              showLinkGoogle={!firebaseUser}
-              onLinkGoogle={() => void handleSignInGoogle()}
-            />
-          )}
+              {activeTab === 'tools' && (
+                <AccountToolsView
+                  accounts={engineState.accounts}
+                  selectedAccount={selectedAccount}
+                  statusRotator={engineState.statusRotator}
+                  alertConfig={engineState.alertConfig}
+                  scheduledMessages={engineState.scheduledMessages ?? []}
+                  presence={engineState.presence}
+                  authorizedFetch={authorizedFetch}
+                  onSelectAccount={handleSelectAccount}
+                  onJoinVoiceChannel={async (accountId, guildId, guildName, channelId, channelName) => {
+                    await handleJoinAccountVoice(accountId, {
+                      guildId,
+                      guildName,
+                      channelId,
+                      channelName,
+                      selfMute: true,
+                      selfDeaf: true,
+                      autoReconnect: true,
+                      goLiveEnabled: false,
+                    });
+                  }}
+                  onStateUpdate={(nextState) => setEngineState(nextState)}
+                  onGoConnect={() => setActiveTab('connect')}
+                />
+              )}
+
+              {activeTab === 'connect' && (
+                <ConnectExportView
+                  accounts={engineState.accounts}
+                  selectedAccountId={engineState.selectedAccountId}
+                  bot={engineState.bot}
+                  voiceConfig={engineState.voiceConfig}
+                  presence={engineState.presence}
+                  logs={engineState.logs}
+                  security={engineState.security}
+                  onAddAccount={handleAddAccount}
+                  onBulkAddAccounts={handleBulkAddAccounts}
+                  onSelectAccount={handleSelectAccount}
+                  onRemoveAccount={handleRemoveAccount}
+                  onConnectBot={handleConnectBot}
+                  onDisconnectAll={handleDisconnectAll}
+                  onReconnectAll={handleReconnectAll}
+                  onQuickStatus={handleQuickStatus}
+                  onSaveWorkspaceNow={handleSaveWorkspaceNow}
+                  onExportBackup={handleExportBackup}
+                  onImportBackup={handleImportBackup}
+                  showLinkGoogle={!firebaseUser}
+                  onLinkGoogle={() => void handleSignInGoogle()}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
     </div>

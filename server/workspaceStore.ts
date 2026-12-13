@@ -6,7 +6,10 @@ import type {
   AppEngineState,
   PresenceConfig,
   ProfileBackupSummary,
+  ScheduledMessageTask,
+  StatusRotatorConfig,
   VoiceAnchorConfig,
+  WebhookAlertConfig,
 } from '../src/lib/types.ts';
 
 export interface ProfileBackupRecord extends ProfileBackupSummary {
@@ -28,6 +31,9 @@ export interface PersistedPreferences {
   voiceConnectedActive?: boolean;
   badgeHoursTotal?: number;
   presence?: PresenceConfig;
+  statusRotator?: StatusRotatorConfig;
+  alertConfig?: WebhookAlertConfig;
+  scheduledMessages?: ScheduledMessageTask[];
   safeQuestMode?: boolean;
   autoSolveNewQuests?: boolean;
   includeDesktopPlayInAutoSolve?: boolean;
@@ -308,6 +314,9 @@ export function saveOwnerPreferences(
     voiceConnectedActive: Boolean(state.voiceSession?.connected),
     badgeHoursTotal: Number((state.voiceSession?.badgeHoursTotal ?? 0).toFixed(4)),
     presence: state.presence,
+    statusRotator: state.statusRotator,
+    alertConfig: state.alertConfig,
+    scheduledMessages: Array.isArray(state.scheduledMessages) ? state.scheduledMessages.slice(0, 5) : [],
     safeQuestMode: state.safeQuestMode,
     autoSolveNewQuests: state.autoSolveNewQuests,
     includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
@@ -541,6 +550,37 @@ export function saveEncryptedOAuthSessions<T>(
     return true;
   } catch {
     return false;
+  }
+}
+
+export function saveLastPublicOrigin(origin: string, dataDir = DEFAULT_DATA_DIR): void {
+  if (!origin || !/^https?:\/\//i.test(origin)) return;
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const filePath = path.join(dataDir, 'public-origin.json');
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({ origin: origin.replace(/\/+$/, ''), updatedAt: new Date().toISOString() }),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    // Ignore filesystem errors gracefully
+  }
+}
+
+export function loadLastPublicOrigin(dataDir = DEFAULT_DATA_DIR): string | null {
+  try {
+    const filePath = path.join(dataDir, 'public-origin.json');
+    if (!fs.existsSync(filePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { origin?: unknown };
+    if (typeof parsed?.origin === 'string' && /^https?:\/\//i.test(parsed.origin)) {
+      return parsed.origin.replace(/\/+$/, '');
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 

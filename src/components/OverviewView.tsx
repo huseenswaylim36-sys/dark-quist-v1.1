@@ -12,6 +12,7 @@ import {
   Sparkles,
   UserCheck,
   Wifi,
+  Wrench,
 } from 'lucide-react';
 import {
   computeStreamingBadgeState,
@@ -37,6 +38,7 @@ interface OverviewViewProps {
   voiceConfig: VoiceAnchorConfig;
   voiceSession: VoiceSessionState;
   autoSolveNewQuests: boolean;
+  statusRotatorEnabled?: boolean;
   security?: WorkspaceSecuritySummary;
   logs: AutomationLogEntry[];
   onSelectTab: (tab: ActiveTab) => void;
@@ -61,6 +63,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   voiceConfig,
   voiceSession,
   autoSolveNewQuests,
+  statusRotatorEnabled = false,
   security,
   logs,
   onSelectTab,
@@ -177,6 +180,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       icon: <Radio className="h-4 w-4 text-white" aria-hidden="true" />,
     },
     {
+      tab: 'tools',
+      title: 'مركز الحساب والأدوات الذكية',
+      desc: 'المجدول التلقائي للرومات 24/7، فاحص الدعوات والإيموجيات، خانات البوست، تدوير الحالة، ومنظف الخاص.',
+      badge: statusRotatorEnabled ? 'التدوير التلقائي نشط' : '8 أدوات متكاملة',
+      icon: <Wrench className="h-4 w-4 text-white" aria-hidden="true" />,
+    },
+    {
       tab: 'connect',
       title: 'الحسابات، الخزنة، واستضافة Java',
       desc: 'إدارة التوكنات المشفرة AES-256، النسخ الاحتياطي المحمول .damnit، ومشروع Java 24/7.',
@@ -238,7 +248,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* 4 Core KPI Cards */}
       <section aria-label="ملخص الحالة الشاملة" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>صحة اتصال ديسكورد 24/7</span>
             <Wifi
@@ -257,7 +267,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>إنجاز المهام والكويستات</span>
             <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
@@ -279,7 +289,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>الحالة والبث الشخصي</span>
             <span className={`h-2.5 w-2.5 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
@@ -299,7 +309,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>الشارة الصوتية وساعات البث</span>
             <Radio
@@ -399,7 +409,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                                 : 'جاري الوصل'}
                           </span>
                           <span>· مهام {done}/{acc.quests.length}</span>
-                          {acc.voiceConnected && <span className="text-emerald-300">· صوتي نشط</span>}
+                          {acc.voiceConnected && (
+                            <span className={acc.voiceWsConnected ? 'text-emerald-300' : 'text-amber-300'}>
+                              · {acc.voiceWsConnected ? 'AFK صلب 24/7' : 'صوتي قيد الربط'}
+                            </span>
+                          )}
                         </p>
                       </div>
                     </div>
@@ -471,7 +485,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             key={card.tab}
             type="button"
             onClick={() => onSelectTab(card.tab)}
-            className="group rounded-xl bg-[#0A0A0A] border border-white/12 p-5 text-right hover:border-white/40 transition-colors flex flex-col justify-between gap-4"
+            className="surface-card group rounded-xl bg-[#0A0A0A] border border-white/12 p-5 text-right hover:border-white/40 flex flex-col justify-between gap-4"
           >
             <div className="flex items-center justify-between gap-2 w-full">
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 border border-white/15">

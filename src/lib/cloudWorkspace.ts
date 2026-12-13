@@ -20,7 +20,9 @@ import type {
   DiscordOAuthUser,
   DiscordOnlineStatus,
   PresenceScheduleMode,
+  StatusRotatorConfig,
   VoiceAnchorConfig,
+  WebhookAlertConfig,
 } from './types';
 
 export const BOT_ACCOUNT_MARKER = '__DAMNIT_BOT__';
@@ -54,6 +56,8 @@ export interface CloudWorkspacePayload {
   voiceGoLiveEnabled?: boolean;
   voiceWatcherEnabled?: boolean;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+  statusRotator?: StatusRotatorConfig;
+  alertConfig?: WebhookAlertConfig;
 }
 
 export interface DecryptedSavedAccount {
@@ -90,6 +94,8 @@ interface EmbeddedWorkspaceMeta {
   includeDesktopPlayInAutoSolve?: boolean;
   voiceConnected?: boolean;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+  statusRotator?: StatusRotatorConfig;
+  alertConfig?: WebhookAlertConfig;
 }
 
 const KEY_DERIVE_SALT = 'damnit-workspace-aes-gcm-v1';
@@ -388,6 +394,8 @@ export function buildWorkspaceSnapshotFromState(state: AppEngineState): CloudWor
     voiceGoLiveEnabled: Boolean(state.voiceConfig.goLiveEnabled),
     voiceWatcherEnabled: Boolean(state.voiceConfig.watcherEnabled),
     accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
+    statusRotator: state.statusRotator,
+    alertConfig: state.alertConfig,
   };
 }
 
@@ -493,6 +501,8 @@ function buildPresenceActivitiesWithMeta(state: AppEngineState): Array<Record<st
       includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
       voiceConnected: Boolean(state.voiceSession.connected),
       accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
+      ...(state.statusRotator ? { statusRotator: state.statusRotator } : {}),
+      ...(state.alertConfig ? { alertConfig: state.alertConfig } : {}),
     };
     serialized[0] = {
       ...serialized[0],
@@ -829,6 +839,8 @@ export async function ensureAndLoadCloudWorkspace(params: {
       meta.accountVoiceConfigs && typeof meta.accountVoiceConfigs === 'object'
         ? sanitizeAccountVoiceConfigsForFirestore(meta.accountVoiceConfigs)
         : fallbackState.accountVoiceConfigs,
+    statusRotator: meta.statusRotator ?? fallbackState.statusRotator,
+    alertConfig: meta.alertConfig ?? fallbackState.alertConfig,
   };
 
   return { workspace, savedAccounts, savedBotToken };

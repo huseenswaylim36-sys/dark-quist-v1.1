@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Check,
+  Copy,
   Eye,
+  Globe,
   Headphones,
   MicOff,
   MonitorPlay,
@@ -9,6 +12,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import {
@@ -90,6 +94,20 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [multiVoiceError, setMultiVoiceError] = useState<string | null>(null);
   const [multiVoiceToast, setMultiVoiceToast] = useState<string | null>(null);
+  const [copiedMonitorUrl, setCopiedMonitorUrl] = useState(false);
+
+  const monitorPingUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/uptime/ping` : '/api/uptime/ping';
+
+  const handleCopyMonitorUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(monitorPingUrl);
+      setCopiedMonitorUrl(true);
+      setTimeout(() => setCopiedMonitorUrl(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const isDirtyRef = useRef(false);
   const lastConfigJsonRef = useRef<string>(JSON.stringify(config));
@@ -340,6 +358,57 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* 24/7 Server & Voice Keep-Alive Sentinel Banner */}
+      <section
+        aria-label="حماية بقاء الروم الصوتي 24/7 عند إغلاق الجهاز"
+        className="rounded-xl bg-[#0A0A0A] border border-emerald-500/25 p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="h-9 w-9 rounded-lg bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
+              <Globe className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                ثبات الروم الصوتي 24/7 حتى بعد إغلاق المتصفح وإطفاء جهازك
+              </h2>
+              <p className="mt-1 text-xs text-zinc-300 leading-relaxed max-w-3xl">
+                عند إغلاقك للمتصفح، تقوم الاستضافة السحابية بإدخال الخادم في وضع السكون بعد 30 دقيقة من عدم وجود زيارات خارجية. لمنع ذلك وإبقاء حسابك بالروم 24 ساعة للأبد، انسخ رابط الفحص التالي وأضفه في خدمة مجانية مثل{' '}
+                <span dir="ltr" className="font-mono text-white">UptimeRobot</span> أو{' '}
+                <span dir="ltr" className="font-mono text-white">cron-job.org</span> (كل 5 دقائق).
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyMonitorUrl()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-black hover:bg-zinc-200 shrink-0"
+          >
+            {copiedMonitorUrl ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                تم نسخ الرابط!
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                نسخ رابط 24/7
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="rounded-lg bg-black border border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <code dir="ltr" className="font-mono text-emerald-300 truncate">
+            {monitorPingUrl}
+          </code>
+          <span className="text-zinc-400">
+            نبض Voice WS + إعادة دخول تلقائية كل 20 ثانية مفعّلة بالخادم
+          </span>
+        </div>
+      </section>
+
       {/* Simultaneous Per-Account Voice Rooms Panel */}
       {accounts.length > 0 && (
         <section
@@ -463,11 +532,24 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                     <div className="text-left shrink-0">
                       <span
                         className={`inline-block text-[11px] font-semibold ${
-                          acc.voiceConnected ? 'text-emerald-400' : 'text-zinc-400'
+                          acc.voiceConnected
+                            ? acc.voiceWsConnected
+                              ? 'text-emerald-400'
+                              : 'text-amber-300'
+                            : 'text-zinc-400'
                         }`}
                       >
-                        {acc.voiceConnected ? 'متصل الآن' : 'جاهز'}
+                        {acc.voiceConnected
+                          ? acc.voiceWsConnected
+                            ? 'AFK متصل 24/7 (WS)'
+                            : 'جاري مزامنة الصوت'
+                          : 'جاهز'}
                       </span>
+                      {(acc.voiceReconnectCount ?? 0) > 0 && (
+                        <p className="text-[10px] text-zinc-400 font-mono-tabular">
+                          إعادة تثبيت: {acc.voiceReconnectCount}
+                        </p>
+                      )}
                       {(acc.voiceStreamDurationSeconds ?? 0) > 0 && (
                         <p className="text-[11px] font-mono-tabular text-zinc-300" dir="ltr">
                           {formatDuration(acc.voiceStreamDurationSeconds ?? 0)}
@@ -662,6 +744,13 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   {useCustomIds ? 'الاختيار من السيرفرات' : 'إدخال المعرفات يدوياً (ID)'}
                 </button>
               )}
+            </div>
+
+            <div className="rounded-lg bg-emerald-500/8 border border-emerald-500/25 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-emerald-200">
+              <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>
+                حماية AFK 24/7 مفعّلة: يتصل الخادم مباشرة بـ Discord Voice WebSocket مع Heartbeat مستمر ويعيد إدخالك تلقائياً خلال 1.5 ثانية عند الطرد أو النقل لأي روم.
+              </span>
             </div>
 
             {!selectedAccount && !bot.connected && (
@@ -983,10 +1072,18 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               </div>
               <span
                 className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                  session.connected ? 'text-emerald-400' : 'text-zinc-400'
+                  session.connected
+                    ? selectedAccount?.voiceWsConnected
+                      ? 'text-emerald-400'
+                      : 'text-amber-300'
+                    : 'text-zinc-400'
                 }`}
               >
-                {session.connected ? 'محفوظ ومتصل' : 'غير متصل'}
+                {session.connected
+                  ? selectedAccount?.voiceWsConnected
+                    ? 'AFK ثابت 24/7 (Voice WS)'
+                    : 'محفوظ وجاري التثبيت'
+                  : 'غير متصل'}
               </span>
             </div>
 

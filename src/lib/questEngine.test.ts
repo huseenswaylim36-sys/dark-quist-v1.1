@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   advanceActivityQueueIfNeeded,
+  advanceScheduledMessageTask,
+  advanceStatusRotatorIfNeeded,
   buildGatewayActivitiesPayload,
   computeActivityTimestamps,
   computeGamingAndStreamingSummary,
@@ -12,6 +14,7 @@ import {
   createDefaultActivityItem,
   createInitialEngineState,
   decodeDiscordPublicFlagsBadges,
+  decodeDiscordSnowflakeTimestamp,
   deriveAdditionalDiscordBadges,
   FALLBACK_DISCORD_RPC_APP_IDS,
   filterDetectableGames,
@@ -19,11 +22,13 @@ import {
   getDefaultActivityButtonLabel,
   getDiscordAchievementCatalog,
   getEffectiveDurationSeconds,
+  getNextScheduledMessageRun,
   isActivityTimerExpired,
   isDesktopPlayQuestType,
   isEmbeddedActivityQuestType,
   isPlayQuestType,
   isQuestAutoSolveEligible,
+  parseDiscordInviteCode,
   parseDiscordQuestsResponse,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -42,6 +47,7 @@ import {
   getWorkspaceFilePath,
   listSavedOwnerWorkspaces,
   loadEncryptedOAuthSessions,
+  loadLastPublicOrigin,
   loadOwnerAccountTokens,
   loadOwnerBotToken,
   loadOwnerPreferences,
@@ -50,6 +56,7 @@ import {
   removeLegacyGlobalPreferencesFile,
   removeOwnerAccountToken,
   saveEncryptedOAuthSessions,
+  saveLastPublicOrigin,
   saveOwnerAccountToken,
   saveOwnerBotToken,
   saveOwnerPreferences,
@@ -917,6 +924,102 @@ test('deterministic vault key decrypts tokens without relying on .vault.key file
     assert.ok(restoredMedia);
     assert.equal(restoredMedia.mime, 'image/png');
     assert.equal(Buffer.compare(restoredMedia.data, sampleBuf), 0);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('decodeDiscordSnowflakeTimestamp and advanceStatusRotatorIfNeeded work accurately', () => {
+  const decoded = decodeDiscordSnowflakeTimestamp('175928847299117063');
+  assert.ok(decoded);
+  assert.equal(decoded.createdAtIso.startsWith('2016-'), true);
+  assert.ok(decoded.ageDays > 1000);
+  assert.equal(decodeDiscordSnowflakeTimestamp('invalid-id'), null);
+
+  const initial = createInitialEngineState();
+  assert.ok(initial.statusRotator);
+  assert.equal(initial.statusRotator.items.length, 2);
+  assert.ok(initial.alertConfig);
+  assert.equal(initial.alertConfig.notifyOnVoiceDrop, true);
+
+  const now = Date.parse('2026-12-13T10:00:00.000Z');
+  const firstStep = advanceStatusRotatorIfNeeded(
+    {
+      enabled: true,
+      intervalSeconds: 30,
+      currentIndex: 0,
+      lastRotatedAt: null,
+      items: [
+        { id: '1', emoji: '🔥', text: 'First Status' },
+        { id: '2', emoji: '⚡', text: 'Second Status' },
+      ],
+    },
+    now
+  );
+  assert.equal(firstStep.updated, true);
+  assert.equal(firstStep.activeItem?.text, 'First Status');
+
+  // Too soon -> no rotation
+  const tooSoon = advanceStatusRotatorIfNeeded(firstStep.rotator, now + 10_000);
+  assert.equal(tooSoon.updated, false);
+
+  // After interval -> advances to second status
+  const secondStep = advanceStatusRotatorIfNeeded(firstStep.rotator, now + 31_000);
+  assert.equal(secondStep.updated, true);
+  assert.equal(secondStep.activeItem?.text, 'Second Status');
+  assert.equal(secondStep.rotator?.currentIndex, 1);
+
+  // Wraps back to first
+  const thirdStep = advanceStatusRotatorIfNeeded(secondStep.rotator, now + 62_000);
+  assert.equal(thirdStep.updated, true);
+  assert.equal(thirdStep.activeItem?.text, 'First Status');
+  assert.equal(thirdStep.rotator?.currentIndex, 0);
+});
+
+test('parseDiscordInviteCode handles full URLs, vanity codes, and rejects unsafe inputs', () => {
+  assert.equal(parseDiscordInviteCode('https://discord.gg/valorant'), 'valorant');
+  assert.equal(parseDiscordInviteCode('http://discord.com/invite/abcXYZ123?ref=1'), 'abcXYZ123');
+  assert.equal(parseDiscordInviteCode('discord.gg/chill-zone'), 'chill-zone');
+  assert.equal(parseDiscordInviteCode('myserver99'), 'myserver99');
+  assert.equal(parseDiscordInviteCode('https://evil.com/invite/test'), null);
+  assert.equal(parseDiscordInviteCode('   '), null);
+});
+
+test('getNextScheduledMessageRun & advanceScheduledMessageTask enforce interval and update stats', () => {
+  const baseNow = Date.parse('2026-12-13T12:00:00.000Z');
+  const task = {
+    id: 't-1',
+    accountId: '123456789012345678',
+    guildId: '223456789012345678',
+    guildName: 'Test Guild',
+    channelId: '323456789012345678',
+    channelName: 'bump',
+    content: '!d bump',
+    intervalMinutes: 120,
+    enabled: true,
+    lastSentAt: null,
+    sentCount: 0,
+    lastError: null,
+  };
+
+  assert.equal(getNextScheduledMessageRun(task, baseNow).due, true);
+  const sent = advanceScheduledMessageTask(task, true, null, baseNow);
+  assert.equal(sent.sentCount, 1);
+  assert.equal(sent.lastError, null);
+  assert.equal(getNextScheduledMessageRun(sent, baseNow + 60 * 60 * 1000).due, false);
+  assert.equal(getNextScheduledMessageRun(sent, baseNow + 120 * 60 * 1000).due, true);
+
+  const errored = advanceScheduledMessageTask(sent, false, 'Missing Access', baseNow + 125 * 60 * 1000);
+  assert.equal(errored.sentCount, 1);
+  assert.equal(errored.lastError, 'Missing Access');
+});
+
+test('saveLastPublicOrigin and loadLastPublicOrigin persist public server origin cleanly across cold boots', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damnit-origin-'));
+  try {
+    assert.equal(loadLastPublicOrigin(tempDir), null);
+    saveLastPublicOrigin('https://ais-pre-example.run.app/', tempDir);
+    assert.equal(loadLastPublicOrigin(tempDir), 'https://ais-pre-example.run.app');
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

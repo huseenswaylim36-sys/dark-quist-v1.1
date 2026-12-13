@@ -44,6 +44,7 @@ export interface DiscordGuildInfo {
   id: string;
   name: string;
   voiceChannels: GuildVoiceChannel[];
+  textChannels?: GuildVoiceChannel[];
 }
 
 export interface DetectableGame {
@@ -257,6 +258,8 @@ export interface ManagedAccountSummary {
   voiceSelfDeaf?: boolean;
   voiceGoLiveEnabled?: boolean;
   voiceStreamDurationSeconds?: number;
+  voiceWsConnected?: boolean;
+  voiceReconnectCount?: number;
   isStreaming: boolean;
   gatewayConnectedSince?: string | null;
   gatewayPingMs?: number | null;
@@ -318,6 +321,158 @@ export interface WorkspaceSecuritySummary {
   keepAlive247Active: boolean;
 }
 
+export interface StatusRotatorItem {
+  id: string;
+  emoji: string;
+  text: string;
+}
+
+export interface StatusRotatorConfig {
+  enabled: boolean;
+  intervalSeconds: number;
+  currentIndex: number;
+  lastRotatedAt?: string | null;
+  items: StatusRotatorItem[];
+}
+
+export interface WebhookAlertConfig {
+  webhookUrl: string;
+  notifyOnQuestComplete: boolean;
+  notifyOnNewQuest: boolean;
+  notifyOnVoiceDrop: boolean;
+  notifyOnReconnect: boolean;
+}
+
+export interface AccountRelationshipSummary {
+  id: string;
+  type: number; // 1=friend, 2=blocked, 3=incoming, 4=outgoing
+  username: string;
+  globalName: string;
+  avatarUrl: string | null;
+}
+
+export interface AccountGuildInspectorEntry {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  owner: boolean;
+  voiceChannelsCount: number;
+  firstVoiceChannelId?: string | null;
+  firstVoiceChannelName?: string | null;
+}
+
+export interface NitroBoostSlotInfo {
+  id: string;
+  guildId: string | null;
+  cooldownEndsAt: string | null;
+}
+
+export interface ScheduledMessageTask {
+  id: string;
+  accountId: string;
+  guildId: string;
+  guildName: string;
+  channelId: string;
+  channelName: string;
+  content: string;
+  intervalMinutes: number;
+  enabled: boolean;
+  lastSentAt: string | null;
+  sentCount: number;
+  lastError?: string | null;
+}
+
+export interface DiscordInviteInspection {
+  code: string;
+  guildId: string | null;
+  guildName: string;
+  guildIconUrl: string | null;
+  guildBannerUrl: string | null;
+  guildSplashUrl: string | null;
+  description: string | null;
+  memberCount: number | null;
+  onlineCount: number | null;
+  verificationLevel: number | null;
+  boostCount: number | null;
+  channelName: string | null;
+  channelType: number | null;
+  inviterUsername: string | null;
+  inviterAvatarUrl: string | null;
+  expiresAt: string | null;
+  vanityUrlCode: string | null;
+}
+
+export interface GuildEmojiAsset {
+  id: string;
+  name: string;
+  animated: boolean;
+  url: string;
+}
+
+export interface GuildStickerAsset {
+  id: string;
+  name: string;
+  formatType: number;
+  url: string;
+}
+
+export interface GuildAssetsResult {
+  guildId: string;
+  guildName: string;
+  emojis: GuildEmojiAsset[];
+  stickers: GuildStickerAsset[];
+}
+
+export interface UptimeRuntimeInfo {
+  startedAt: string;
+  publicOrigin: string | null;
+  lastSelfPingAt: string | null;
+}
+
+export interface AccountInspectorDetails {
+  id: string;
+  username: string;
+  globalName: string;
+  createdAt: string | null;
+  accountAgeDays: number | null;
+  mfaEnabled: boolean;
+  verified: boolean;
+  emailMasked: string | null;
+  phoneMasked: string | null;
+  locale: string | null;
+  premiumType: number;
+  hypeSquadHouse: 0 | 1 | 2 | 3;
+  boostedSlotsCount: number;
+  boostSlots?: NitroBoostSlotInfo[];
+  guildsCount: number;
+  ownedGuildsCount: number;
+  guilds: AccountGuildInspectorEntry[];
+  relationships: {
+    totalFriends: number;
+    pendingIncoming: number;
+    pendingOutgoing: number;
+    blocked: number;
+    list: AccountRelationshipSummary[];
+  };
+}
+
+export interface DiscordDmChannelSummary {
+  id: string;
+  type: number;
+  name: string;
+  recipientUsername: string | null;
+  recipientAvatarUrl: string | null;
+  lastMessageId: string | null;
+}
+
+export interface DiscordDmSelfMessage {
+  id: string;
+  channelId: string;
+  content: string;
+  timestamp: string;
+  hasAttachments: boolean;
+}
+
 export interface AppEngineState {
   accounts: ManagedAccountSummary[];
   selectedAccountId: string | null;
@@ -326,6 +481,10 @@ export interface AppEngineState {
   accountVoiceConfigs: Record<string, AccountVoiceConfig>;
   voiceSession: VoiceSessionState;
   presence: PresenceConfig;
+  statusRotator?: StatusRotatorConfig;
+  alertConfig?: WebhookAlertConfig;
+  scheduledMessages?: ScheduledMessageTask[];
+  uptimeInfo?: UptimeRuntimeInfo;
   safeQuestMode: boolean;
   autoSolveNewQuests: boolean;
   includeDesktopPlayInAutoSolve?: boolean;
@@ -349,4 +508,5 @@ export interface DiscordOAuthStatus {
   callbackUrls: string[];
   activeRedirectUri?: string;
 }
+
 

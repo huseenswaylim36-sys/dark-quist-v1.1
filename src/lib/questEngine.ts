@@ -8,6 +8,8 @@ import type {
   DiscordQuest,
   PresenceConfig,
   QuestType,
+  ScheduledMessageTask,
+  StatusRotatorConfig,
   VoiceAnchorConfig,
   VoiceSessionState,
 } from './types';
@@ -1576,6 +1578,58 @@ export function tickVoiceSession(
   };
 }
 
+export function decodeDiscordSnowflakeTimestamp(
+  snowflakeId: string | null | undefined
+): { createdAtIso: string; ageDays: number } | null {
+  if (!snowflakeId || !validateSnowflake(snowflakeId)) return null;
+  try {
+    const DISCORD_EPOCH = 1420070400000n;
+    const ms = Number((BigInt(snowflakeId.trim()) >> 22n) + DISCORD_EPOCH);
+    if (!Number.isFinite(ms) || ms <= 0) return null;
+    const ageDays = Math.max(0, Math.floor((Date.now() - ms) / 86_400_000));
+    return {
+      createdAtIso: new Date(ms).toISOString(),
+      ageDays,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function advanceStatusRotatorIfNeeded(
+  rotator: StatusRotatorConfig | undefined,
+  nowMs: number = Date.now()
+): { updated: boolean; rotator: StatusRotatorConfig | undefined; activeItem?: { emoji: string; text: string } } {
+  if (!rotator || !rotator.enabled || !Array.isArray(rotator.items)) {
+    return { updated: false, rotator };
+  }
+  const validItems = rotator.items.filter(
+    (item) => Boolean(item && (item.text.trim() || item.emoji.trim()))
+  );
+  if (validItems.length === 0) {
+    return { updated: false, rotator };
+  }
+  const intervalMs = Math.max(20, Math.min(3600, Math.round(rotator.intervalSeconds || 60))) * 1000;
+  const lastMs = rotator.lastRotatedAt ? Date.parse(rotator.lastRotatedAt) : 0;
+  if (Number.isFinite(lastMs) && lastMs > 0 && nowMs < lastMs + intervalMs) {
+    return { updated: false, rotator };
+  }
+  const nextIndex = lastMs > 0 ? (rotator.currentIndex + 1) % validItems.length : Math.max(0, rotator.currentIndex % validItems.length);
+  const chosen = validItems[nextIndex] ?? validItems[0];
+  return {
+    updated: true,
+    rotator: {
+      ...rotator,
+      currentIndex: nextIndex,
+      lastRotatedAt: new Date(nowMs).toISOString(),
+    },
+    activeItem: {
+      emoji: chosen.emoji.trim().slice(0, 16),
+      text: chosen.text.trim().slice(0, 128),
+    },
+  };
+}
+
 export function createInitialEngineState(): AppEngineState {
   return {
     accounts: [],
@@ -1630,6 +1684,29 @@ export function createInitialEngineState(): AppEngineState {
       ],
       startedAt: null,
     },
+    statusRotator: {
+      enabled: false,
+      intervalSeconds: 60,
+      currentIndex: 0,
+      lastRotatedAt: null,
+      items: [
+        { id: 'rot-1', emoji: '🔥', text: 'متصل 24/7 على ديميت' },
+        { id: 'rot-2', emoji: '⚡', text: 'إنجاز مهام ديسكورد تلقائياً' },
+      ],
+    },
+    alertConfig: {
+      webhookUrl: '',
+      notifyOnQuestComplete: true,
+      notifyOnNewQuest: false,
+      notifyOnVoiceDrop: true,
+      notifyOnReconnect: false,
+    },
+    scheduledMessages: [],
+    uptimeInfo: {
+      startedAt: new Date().toISOString(),
+      publicOrigin: null,
+      lastSelfPingAt: null,
+    },
     safeQuestMode: true,
     autoSolveNewQuests: true,
     includeDesktopPlayInAutoSolve: false,
@@ -1654,3 +1731,79 @@ export function createInitialEngineState(): AppEngineState {
     ],
   };
 }
+
+export function parseDiscordInviteCode(rawInput: string): string | null {
+  if (!rawInput || typeof rawInput !== 'string') return null;
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  const bareMatch = trimmed.match(/^[A-Za-z0-9-]{2,64}$/);
+  if (bareMatch) return bareMatch[0];
+
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const url = new URL(withProto);
+    const host = url.hostname.toLowerCase();
+    if (
+      host === 'discord.gg' ||
+      host === 'www.discord.gg' ||
+      host === 'discord.com' ||
+      host === 'www.discord.com' ||
+      host === 'discordapp.com'
+    ) {
+      const segments = url.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const code =
+        host.endsWith('discord.gg')
+          ? segments[0]
+          : segments[0] === 'invite'
+            ? segments[1]
+            : undefined;
+      if (code && /^[A-Za-z0-9-]{2,64}$/.test(code)) {
+        return code;
+      }
+    }
+  } catch {
+    // Fallback regex below
+  }
+
+  const fallbackMatch = trimmed.match(/(?:discord\.gg\/|discord(?:app)?\.com\/invite\/)([A-Za-z0-9-]{2,64})/i);
+  return fallbackMatch ? fallbackMatch[1] : null;
+}
+
+export function getNextScheduledMessageRun(
+  task: ScheduledMessageTask,
+  nowMs: number = Date.now()
+): { due: boolean; nextRunIso: string } {
+  const safeMinutes = Math.max(5, Math.min(1440, Math.round(Number(task.intervalMinutes) || 60)));
+  const intervalMs = safeMinutes * 60 * 1000;
+  if (!task.enabled || !task.content.trim()) {
+    return { due: false, nextRunIso: new Date(nowMs + intervalMs).toISOString() };
+  }
+  const lastMs = task.lastSentAt ? Date.parse(task.lastSentAt) : Number.NaN;
+  if (!Number.isFinite(lastMs)) {
+    return { due: true, nextRunIso: new Date(nowMs).toISOString() };
+  }
+  const targetMs = lastMs + intervalMs;
+  return {
+    due: nowMs >= targetMs,
+    nextRunIso: new Date(Math.max(nowMs, targetMs)).toISOString(),
+  };
+}
+
+export function advanceScheduledMessageTask(
+  task: ScheduledMessageTask,
+  sentOk: boolean,
+  errorMsg: string | null = null,
+  nowMs: number = Date.now()
+): ScheduledMessageTask {
+  return {
+    ...task,
+    lastSentAt: new Date(nowMs).toISOString(),
+    sentCount: sentOk ? (Number(task.sentCount) || 0) + 1 : Number(task.sentCount) || 0,
+    lastError: sentOk ? null : errorMsg || 'تعذر الإرسال في هذه الدورة',
+  };
+}
+

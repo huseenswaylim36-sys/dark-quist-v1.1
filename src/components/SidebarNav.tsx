@@ -7,6 +7,7 @@ import {
   Radio,
   Sparkles,
   UserCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import { resolveActiveScheduledActivities } from '../lib/questEngine';
@@ -23,6 +24,7 @@ export type ActiveTab =
   | 'presence'
   | 'profile'
   | 'voice'
+  | 'tools'
   | 'connect';
 
 interface SidebarNavProps {
@@ -130,6 +132,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       label: 'الروم الصوتي والبث',
       subtitle: voiceConnected ? 'جلسة صوتية محفوظة ونشطة' : 'تثبيت الروم والشارة',
       icon: <Radio className="h-4 w-4 shrink-0" />,
+    },
+    {
+      id: 'tools',
+      label: 'مركز الحساب والأدوات',
+      subtitle: 'المجدول 24/7 · الدعوات · الإيموجيات · التدوير',
+      icon: <Wrench className="h-4 w-4 shrink-0" />,
     },
     {
       id: 'connect',
