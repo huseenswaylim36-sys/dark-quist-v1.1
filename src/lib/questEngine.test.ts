@@ -46,6 +46,7 @@ import {
   loadOwnerBotToken,
   loadOwnerPreferences,
   loadProfileBackupsForOwnerAccount,
+  loadUploadedMediaFromDisk,
   removeLegacyGlobalPreferencesFile,
   removeOwnerAccountToken,
   saveEncryptedOAuthSessions,
@@ -53,6 +54,7 @@ import {
   saveOwnerBotToken,
   saveOwnerPreferences,
   saveProfileBackupsForOwnerAccount,
+  saveUploadedMediaToDisk,
 } from '../../server/workspaceStore';
 
 test('initial state starts empty, safeQuestMode & autoSolveNewQuests enabled, simultaneous presence mode default, and 5 presence slots ready', () => {
@@ -854,6 +856,68 @@ test('buildGatewayActivitiesPayload emits Custom Status (type 4) alongside rich 
   assert.equal(payload[0].type, 4);
   assert.equal(payload[0].state, 'متصل 24/7 على ديميت');
   assert.deepEqual(payload[0].emoji, { name: '🔥' });
+  assert.equal(payload[0].id, 'custom');
   assert.equal(payload[1].type, 0);
+  assert.equal(payload[1].id, 'damnit-act-0');
+  assert.equal(typeof payload[1].created_at, 'number');
 });
 
+test('buildGatewayActivitiesPayload supports emoji-only custom status and omits past countdown end timestamps', () => {
+  const nowMs = Date.parse('2026-12-12T12:00:00Z');
+  const base = createInitialEngineState().presence;
+  const payload = buildGatewayActivitiesPayload(
+    {
+      ...base,
+      active: true,
+      customStatusEmoji: '⚡',
+      customStatusText: '',
+      activities: [
+        createDefaultActivityItem(3, {
+          enabled: true,
+          name: 'Solo Leveling',
+          timerMode: 'countdown',
+          durationMinutes: 20,
+          autoStopOnTimerEnd: false,
+          startedAt: '2026-12-12T11:00:00Z',
+        }),
+      ],
+    },
+    undefined,
+    nowMs
+  );
+
+  assert.equal(payload.length, 2);
+  assert.equal(payload[0].id, 'custom');
+  assert.equal(payload[0].type, 4);
+  assert.equal(payload[0].state, undefined);
+  assert.deepEqual(payload[0].emoji, { name: '⚡' });
+
+  const ts = payload[1].timestamps as { start: number; end?: number };
+  assert.equal(ts.start, Date.parse('2026-12-12T11:00:00Z'));
+  assert.equal(ts.end, undefined);
+});
+
+test('deterministic vault key decrypts tokens without relying on .vault.key file and persists uploaded media to disk', () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damnit-media-vault-'));
+  try {
+    const ownerKey = 'dc:777888999000111';
+    const token = 'NzY1NDMyMTA5ODc2.XyZwVu.DeterministicKeySurvivesContainerRestart';
+    assert.equal(saveOwnerAccountToken(ownerKey, '999888777666555444', token, tempDir), true);
+
+    // Deterministic key path does not depend on creating data/.vault.key
+    assert.equal(fs.existsSync(path.join(tempDir, '.vault.key')), false);
+    const loaded = loadOwnerAccountTokens(ownerKey, tempDir);
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].token, token);
+
+    const mediaId = 'a1b2c3d4e5f60718';
+    const sampleBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    saveUploadedMediaToDisk(mediaId, 'image/png', sampleBuf, tempDir);
+    const restoredMedia = loadUploadedMediaFromDisk(mediaId, tempDir);
+    assert.ok(restoredMedia);
+    assert.equal(restoredMedia.mime, 'image/png');
+    assert.equal(Buffer.compare(restoredMedia.data, sampleBuf), 0);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

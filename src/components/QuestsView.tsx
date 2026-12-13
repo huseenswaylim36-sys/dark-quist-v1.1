@@ -607,6 +607,38 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
         </div>
       )}
 
+      {/* Quest Overall Progress Bar */}
+      {quests.length > 0 && (
+        <section className="rounded-xl bg-[#0A0A0A] border border-white/12 px-5 py-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-white">
+              ملخص إنجاز المهام لحساب ({selectedAccount.globalName || selectedAccount.username})
+            </span>
+            <span className="font-mono-tabular text-zinc-300">
+              {counts.completed} / {counts.total} مكتملة (
+              {counts.total > 0 ? Math.round((counts.completed / counts.total) * 100) : 0}%) · متبقي إجمالاً{' '}
+              {formatDuration(
+                quests.reduce(
+                  (sum, q) =>
+                    q.status === 'completed'
+                      ? sum
+                      : sum + Math.max(0, q.targetSeconds - q.progressSeconds),
+                  0
+                )
+              )}
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-300"
+              style={{
+                width: `${counts.total > 0 ? Math.round((counts.completed / counts.total) * 100) : 0}%`,
+              }}
+            />
+          </div>
+        </section>
+      )}
+
       {/* Real Quests Grid */}
       {filteredQuests.length === 0 ? (
         <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-8 text-center space-y-2">

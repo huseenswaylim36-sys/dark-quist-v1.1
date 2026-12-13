@@ -5,6 +5,7 @@ import {
   Code2,
   Copy,
   Download,
+  Globe,
   KeyRound,
   Lock,
   Plug,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
   Unplug,
+  Upload,
   Users,
 } from 'lucide-react';
 import {
@@ -41,6 +43,10 @@ interface ConnectExportViewProps {
   logs: AutomationLogEntry[];
   security?: WorkspaceSecuritySummary;
   onAddAccount: (userToken: string) => Promise<void>;
+  onBulkAddAccounts?: (tokens: string[]) => Promise<{
+    addedCount: number;
+    failed: Array<{ preview: string; error: string }>;
+  }>;
   onSelectAccount: (accountId: string) => Promise<void>;
   onRemoveAccount: (accountId: string) => Promise<void>;
   onConnectBot: (botToken: string) => Promise<void>;
@@ -48,6 +54,10 @@ interface ConnectExportViewProps {
   onReconnectAll?: () => Promise<void>;
   onQuickStatus?: (onlineStatus: DiscordOnlineStatus) => Promise<void>;
   onSaveWorkspaceNow?: () => Promise<void>;
+  onExportBackup?: (passphrase: string) => Promise<void>;
+  onImportBackup?: (passphrase: string, rawText: string) => Promise<string>;
+  showLinkGoogle?: boolean;
+  onLinkGoogle?: () => void;
 }
 
 export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
@@ -59,6 +69,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   logs,
   security,
   onAddAccount,
+  onBulkAddAccounts,
   onSelectAccount,
   onRemoveAccount,
   onConnectBot,
@@ -66,11 +77,18 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   onReconnectAll,
   onQuickStatus,
   onSaveWorkspaceNow,
+  onExportBackup,
+  onImportBackup,
+  showLinkGoogle,
+  onLinkGoogle,
 }) => {
   const [userToken, setUserToken] = useState('');
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkTokensText, setBulkTokensText] = useState('');
   const [botToken, setBotToken] = useState('');
 
   const [userError, setUserError] = useState<string | null>(null);
+  const [userSuccess, setUserSuccess] = useState<string | null>(null);
   const [botError, setBotError] = useState<string | null>(null);
 
   const [loadingUser, setLoadingUser] = useState(false);
@@ -79,9 +97,18 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   const [reconnectingAll, setReconnectingAll] = useState(false);
   const [vaultBanner, setVaultBanner] = useState<string | null>(null);
 
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [copiedPingUrl, setCopiedPingUrl] = useState(false);
+
   const [scriptTab, setScriptTab] = useState<'java' | 'bot' | 'quests'>('java');
   const [javaFileIdx, setJavaFileIdx] = useState(0);
   const [copied, setCopied] = useState(false);
+
+  const keepAlivePingUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/uptime/ping` : '/api/uptime/ping';
 
   const selectedQuests = useMemo(() => {
     const active = accounts.find((a) => a.id === selectedAccountId) ?? accounts[0];
@@ -106,6 +133,34 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   const handleAccountSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUserError(null);
+    setUserSuccess(null);
+
+    if (bulkMode && onBulkAddAccounts) {
+      const lines = bulkTokensText
+        .split(/[\n,]+/)
+        .map((s) => s.trim().replace(/^"(.*)"$/, '$1'))
+        .filter(Boolean);
+      if (lines.length === 0) {
+        setUserError('أدخل توكناً واحداً على الأقل (كل توكن في سطر).');
+        return;
+      }
+      setLoadingUser(true);
+      try {
+        const res = await onBulkAddAccounts(lines);
+        setBulkTokensText('');
+        setUserSuccess(
+          `تم ربط ${res.addedCount} حساب بنجاح${
+            res.failed.length > 0 ? ` · تعذر ربط ${res.failed.length}` : '.'
+          }`
+        );
+      } catch (err) {
+        setUserError(err instanceof Error ? err.message : 'تعذر ربط الحسابات.');
+      } finally {
+        setLoadingUser(false);
+      }
+      return;
+    }
+
     const check = validateDiscordTokenFormat(userToken, 'user');
     if (!check.valid) {
       setUserError(check.reason ?? 'توكن الحساب غير صالح.');
@@ -115,6 +170,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
     try {
       await onAddAccount(userToken.trim());
       setUserToken('');
+      setUserSuccess('تم ربط الحساب وتشفيره وحفظه للأبد بنجاح.');
     } catch (err) {
       setUserError(err instanceof Error ? err.message : 'تعذر ربط الحساب.');
     } finally {
@@ -204,6 +260,47 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
       setVaultBanner(err instanceof Error ? err.message : 'تعذر إعادة الاتصال.');
     } finally {
       setReconnectingAll(false);
+    }
+  };
+
+  const handleCopyPingUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(keepAlivePingUrl);
+      setCopiedPingUrl(true);
+      setTimeout(() => setCopiedPingUrl(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleExportVaultFile = async () => {
+    if (!onExportBackup) return;
+    setBackupError(null);
+    setBackupMsg(null);
+    setBackupBusy(true);
+    try {
+      await onExportBackup(backupPassphrase);
+      setBackupMsg('تم تنزيل ملف النسخة الاحتياطية المشفرة (.damnit) بنجاح.');
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'تعذر تصدير النسخة الاحتياطية.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportVaultFile = async (file: File) => {
+    if (!onImportBackup) return;
+    setBackupError(null);
+    setBackupMsg(null);
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const summary = await onImportBackup(backupPassphrase, text);
+      setBackupMsg(summary);
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'تعذر استيراد النسخة الاحتياطية.');
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -298,6 +395,102 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
         {vaultBanner && (
           <p className="text-xs text-emerald-300 font-medium">{vaultBanner}</p>
         )}
+
+        {/* 24/7 Keep-Alive Endpoint + Portable Encrypted .damnit Vault */}
+        <div className="pt-3 border-t border-white/10 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-lg bg-black border border-white/10 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Globe className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                رابط الثبات الدائم 24/7 (Keep-Alive Ping)
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyPingUrl()}
+                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-white hover:bg-white/10"
+              >
+                {copiedPingUrl ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                    تم النسخ
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    نسخ الرابط
+                  </>
+                )}
+              </button>
+            </div>
+            <p
+              dir="ltr"
+              className="rounded bg-[#0A0A0A] border border-white/10 px-2.5 py-1.5 text-[11px] font-mono text-zinc-300 truncate text-left"
+            >
+              {keepAlivePingUrl}
+            </p>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              أضف هذا الرابط في <span dir="ltr">UptimeRobot</span> أو <span dir="ltr">cron-job.org</span> مجاناً كل 5 دقائق لمنع خمول السيرفر السحابي وإبقاء حساباتك متصلة 24/7 حتى بعد إغلاق المتصفح.
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-black border border-white/10 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                نسخة احتياطية مشفرة محمولة (.damnit)
+              </span>
+              {showLinkGoogle && onLinkGoogle && (
+                <button
+                  type="button"
+                  onClick={onLinkGoogle}
+                  className="rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                >
+                  ربط جوجل للمزامنة
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="password"
+                autoComplete="off"
+                value={backupPassphrase}
+                onChange={(e) => setBackupPassphrase(e.target.value)}
+                placeholder="كلمة مرور حماية الملف (4+ أحرف)"
+                className="flex-1 min-w-[170px] rounded-md bg-[#0A0A0A] border border-white/12 px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+              />
+              {onExportBackup && (
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={() => void handleExportVaultFile()}
+                  className="inline-flex items-center gap-1 rounded-md bg-white px-3 py-1.5 text-[11px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  تصدير
+                </button>
+              )}
+              {onImportBackup && (
+                <label className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-white/10 cursor-pointer whitespace-nowrap">
+                  <Upload className="h-3 w-3" aria-hidden="true" />
+                  استيراد
+                  <input
+                    type="file"
+                    accept=".damnit,.json"
+                    className="sr-only"
+                    disabled={backupBusy}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleImportVaultFile(f);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+            {backupMsg && <p className="text-[11px] text-emerald-300">{backupMsg}</p>}
+            {backupError && <p className="text-[11px] text-red-400">{backupError}</p>}
+          </div>
+        </div>
       </div>
 
       {/* Add User Account + Official Bot Token */}
@@ -312,31 +505,60 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 <KeyRound className="h-4 w-4 text-white" aria-hidden="true" />
                 إضافة حساب ديسكورد (أساسي أو إضافي)
               </h3>
-              <span className="text-xs font-medium text-zinc-400 whitespace-nowrap shrink-0">
-                {accounts.length} مربوط
-              </span>
+              <div className="flex items-center gap-2">
+                {onBulkAddAccounts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkMode((v) => !v);
+                      setUserError(null);
+                      setUserSuccess(null);
+                    }}
+                    className="rounded border border-white/15 bg-black px-2 py-0.5 text-[11px] text-zinc-300 hover:text-white"
+                  >
+                    {bulkMode ? 'حساب واحد' : 'إضافة جماعية'}
+                  </button>
+                )}
+                <span className="text-xs font-medium text-zinc-400 whitespace-nowrap shrink-0">
+                  {accounts.length} مربوط
+                </span>
+              </div>
             </div>
             <p className="text-xs text-zinc-400">
               أضف حسابك الأساسي أو أي حسابات إضافية لإنجاز مهامها أو تفعيل الحالات أو مشاهدة البث.
             </p>
             <div>
               <label htmlFor="user-token-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                توكن حساب ديسكورد
+                {bulkMode ? 'قائمة توكنات ديسكورد (كل توكن في سطر)' : 'توكن حساب ديسكورد'}
               </label>
-              <input
-                id="user-token-input"
-                type="password"
-                autoComplete="off"
-                value={userToken}
-                onChange={(e) => setUserToken(e.target.value)}
-                placeholder="الصق توكن الحساب هنا..."
-                className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
-              />
+              {bulkMode ? (
+                <textarea
+                  id="user-token-input"
+                  rows={3}
+                  value={bulkTokensText}
+                  onChange={(e) => setBulkTokensText(e.target.value)}
+                  placeholder="الصق حتى 10 توكنات هنا (كل توكن في سطر منفصل)..."
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                />
+              ) : (
+                <input
+                  id="user-token-input"
+                  type="password"
+                  autoComplete="off"
+                  value={userToken}
+                  onChange={(e) => setUserToken(e.target.value)}
+                  placeholder="الصق توكن الحساب هنا..."
+                  className="w-full rounded-lg bg-black border border-white/10 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                />
+              )}
             </div>
             {userError && (
               <p role="alert" className="text-xs text-red-400 font-medium">
                 {userError}
               </p>
+            )}
+            {userSuccess && (
+              <p className="text-xs text-emerald-300 font-medium">{userSuccess}</p>
             )}
           </div>
           <button
@@ -344,7 +566,11 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
             disabled={loadingUser}
             className="w-full rounded-lg bg-white px-4 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
           >
-            {loadingUser ? 'جاري الربط...' : 'إضافة وربط الحساب الآن'}
+            {loadingUser
+              ? 'جاري الربط والتشفير...'
+              : bulkMode
+                ? 'ربط جميع التوكنات الآن'
+                : 'إضافة وربط الحساب الآن'}
           </button>
         </form>
 

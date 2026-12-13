@@ -74,20 +74,44 @@ export function getWorkspaceFilePath(ownerKey: string, dataDir = DEFAULT_DATA_DI
   return path.join(workspacesDir, `${hashOwnerKey(ownerKey)}.json`);
 }
 
-function getVaultMasterKey(dataDir = DEFAULT_DATA_DIR): Buffer {
+function readProjectAppIdFallback(): string {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: string;
+        appId?: string;
+        apiKey?: string;
+      };
+      return `${parsed.projectId || ''}:${parsed.appId || ''}`;
+    }
+  } catch {
+    // Ignore config read errors
+  }
+  return 'gen-lang-client-0402859988';
+}
+
+function getDeterministicVaultKey(): Buffer {
   const envKey = process.env['VAULT_MASTER_KEY'];
   if (envKey && envKey.trim().length >= 16) {
     return crypto.createHash('sha256').update(envKey.trim(), 'utf8').digest();
   }
+  const secretSeed = [
+    process.env['DISCORD_CLIENT_SECRET'] || '',
+    process.env['DISCORD_CLIENT_ID'] || '',
+    readProjectAppIdFallback(),
+    'damnit-vault-master-v2',
+  ].join('|');
+  return crypto.createHash('sha256').update(secretSeed, 'utf8').digest();
+}
+
+function getLegacyFileVaultKey(dataDir = DEFAULT_DATA_DIR): Buffer | null {
   const resolvedDir = path.resolve(dataDir);
   const cached = vaultKeyCache.get(resolvedDir);
   if (cached) return cached;
 
   const keyPath = path.join(resolvedDir, '.vault.key');
   try {
-    if (!fs.existsSync(resolvedDir)) {
-      fs.mkdirSync(resolvedDir, { recursive: true });
-    }
     if (fs.existsSync(keyPath)) {
       const existing = fs.readFileSync(keyPath, 'utf8').trim();
       if (existing.length >= 32) {
@@ -96,16 +120,33 @@ function getVaultMasterKey(dataDir = DEFAULT_DATA_DIR): Buffer {
         return buf;
       }
     }
-    const generated = crypto.randomBytes(48).toString('hex');
-    fs.writeFileSync(keyPath, generated, { encoding: 'utf8', mode: 0o600 });
-    const buf = crypto.createHash('sha256').update(generated, 'utf8').digest();
-    vaultKeyCache.set(resolvedDir, buf);
-    return buf;
   } catch {
-    // Fallback deterministic in-process secret only if disk is strictly read-only
-    const fallback = crypto.createHash('sha256').update(`damnit-ephemeral-${resolvedDir}`, 'utf8').digest();
-    vaultKeyCache.set(resolvedDir, fallback);
-    return fallback;
+    // Ignore read error
+  }
+  return null;
+}
+
+function getVaultMasterKey(dataDir = DEFAULT_DATA_DIR): Buffer {
+  // Always use VAULT_MASTER_KEY or deterministic project+secret derivation for NEW writes so Cloud Run restarts never break decryption
+  void dataDir;
+  return getDeterministicVaultKey();
+}
+
+function tryDecryptWithKey(
+  key: Buffer,
+  iv: Buffer,
+  tag: Buffer,
+  ciphertext: Buffer,
+  aadContext: string
+): string | null {
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(aadContext, 'utf8'));
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
   }
 }
 
@@ -132,16 +173,66 @@ export function decryptVaultSecret(
   const parts = payload.split('.');
   if (parts.length !== 4 || parts[0] !== 'v2') return null;
   try {
-    const key = getVaultMasterKey(dataDir);
     const iv = Buffer.from(parts[1], 'base64');
     const tag = Buffer.from(parts[2], 'base64');
     const ciphertext = Buffer.from(parts[3], 'base64');
     if (iv.length !== 12 || tag.length !== 16) return null;
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAAD(Buffer.from(aadContext, 'utf8'));
-    decipher.setAuthTag(tag);
-    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    return decrypted.toString('utf8');
+
+    const primaryKey = getDeterministicVaultKey();
+    const primaryResult = tryDecryptWithKey(primaryKey, iv, tag, ciphertext, aadContext);
+    if (primaryResult !== null) return primaryResult;
+
+    const legacyKey = getLegacyFileVaultKey(dataDir);
+    if (legacyKey) {
+      return tryDecryptWithKey(legacyKey, iv, tag, ciphertext, aadContext);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveUploadedMediaToDisk(
+  id: string,
+  mime: string,
+  data: Buffer,
+  dataDir = DEFAULT_DATA_DIR
+): void {
+  if (!/^[a-f0-9]{16,32}$/.test(id)) return;
+  const mediaDir = path.join(dataDir, 'media');
+  try {
+    if (!fs.existsSync(mediaDir)) {
+      fs.mkdirSync(mediaDir, { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(mediaDir, `${id}.json`),
+      JSON.stringify({ mime, data: data.toString('base64'), createdAt: Date.now() }),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {
+    // Ignore disk cache errors gracefully
+  }
+}
+
+export function loadUploadedMediaFromDisk(
+  id: string,
+  dataDir = DEFAULT_DATA_DIR
+): { mime: string; data: Buffer; createdAt: number } | null {
+  if (!/^[a-f0-9]{16,32}$/.test(id)) return null;
+  const filePath = path.join(dataDir, 'media', `${id}.json`);
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+      mime?: string;
+      data?: string;
+      createdAt?: number;
+    };
+    if (!parsed?.mime || !parsed?.data) return null;
+    return {
+      mime: parsed.mime,
+      data: Buffer.from(parsed.data, 'base64'),
+      createdAt: Number(parsed.createdAt) || Date.now(),
+    };
   } catch {
     return null;
   }

@@ -1306,18 +1306,21 @@ export function buildGatewayActivitiesPayload(
   const usedAppIds = new Set<string>();
   const customText = typeof presence.customStatusText === 'string' ? presence.customStatusText.trim().slice(0, 128) : '';
   const customEmoji = typeof presence.customStatusEmoji === 'string' ? presence.customStatusEmoji.trim().slice(0, 16) : '';
-  if (customText) {
+  if (customText || customEmoji) {
     const customActivity: Record<string, unknown> = {
+      id: 'custom',
       name: 'Custom Status',
       type: 4,
-      state: customText,
     };
+    if (customText) {
+      customActivity.state = customText;
+    }
     if (customEmoji) {
       customActivity.emoji = { name: customEmoji };
     }
     result.push(customActivity);
   }
-  const isMultiActivity = activeItems.length + (customText ? 1 : 0) > 1;
+  const isMultiActivity = activeItems.length + (customText || customEmoji ? 1 : 0) > 1;
 
   for (const item of activeItems) {
     if (!item || !item.enabled || !item.name.trim()) continue;
@@ -1328,14 +1331,21 @@ export function buildGatewayActivitiesPayload(
       presence.timezone,
       fallbackStart
     );
+    const startMs = Math.floor(rawTimestamps.start);
+    const validEndMs =
+      rawTimestamps.end !== undefined && Math.floor(rawTimestamps.end) > nowMs
+        ? Math.floor(rawTimestamps.end)
+        : undefined;
     const timestamps: { start: number; end?: number } = {
-      start: Math.floor(rawTimestamps.start),
-      ...(rawTimestamps.end !== undefined ? { end: Math.floor(rawTimestamps.end) } : {}),
+      start: startMs,
+      ...(validEndMs !== undefined ? { end: validEndMs } : {}),
     };
 
     const activity: Record<string, unknown> = {
+      id: `damnit-act-${item.activityType}`,
       name: item.name.trim().slice(0, 128),
       type: item.activityType,
+      created_at: startMs,
       timestamps,
     };
 

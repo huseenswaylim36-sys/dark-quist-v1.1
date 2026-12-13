@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  LayoutDashboard,
   ListChecks,
   LogOut,
   PlugZap,
@@ -16,7 +17,13 @@ import type {
   PresenceConfig,
 } from '../lib/types';
 
-export type ActiveTab = 'quests' | 'presence' | 'profile' | 'voice' | 'connect';
+export type ActiveTab =
+  | 'overview'
+  | 'quests'
+  | 'presence'
+  | 'profile'
+  | 'voice'
+  | 'connect';
 
 interface SidebarNavProps {
   activeTab: ActiveTab;
@@ -33,6 +40,8 @@ interface SidebarNavProps {
   authUserAvatar: string | null;
   discordOAuthUser: DiscordOAuthUser | null;
   cloudSyncStatus: 'synced' | 'syncing' | 'discord-session';
+  cloudSyncError?: string | null;
+  onLinkGoogle?: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -51,12 +60,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   authUserAvatar,
   discordOAuthUser,
   cloudSyncStatus,
+  cloudSyncError,
+  onLinkGoogle,
   onSignOut,
 }) => {
   const activeActivitiesCount = presence.active
     ? presence.activities.filter((a) => a.enabled && a.name.trim()).length
     : 0;
   const activeNowScheduled = resolveActiveScheduledActivities(presence);
+  const readyCount = accounts.filter((a) => a.gatewayStatus === 'ready').length;
+  const customStatusPreview = [
+    presence.customStatusEmoji?.trim(),
+    presence.customStatusText?.trim(),
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const navItems: Array<{
     id: ActiveTab;
@@ -64,6 +82,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     subtitle: string;
     icon: React.ReactNode;
   }> = [
+    {
+      id: 'overview',
+      label: 'النظرة الشاملة',
+      subtitle:
+        accounts.length > 0
+          ? `${readyCount}/${accounts.length} متصل 24/7`
+          : 'ملخص القيادة والاتصال',
+      icon: <LayoutDashboard className="h-4 w-4 shrink-0" />,
+    },
     {
       id: 'quests',
       label: 'مهام ديسكورد',
@@ -85,7 +112,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             : activeNowScheduled[0]
               ? `نشط الآن: ${activeNowScheduled[0].name}`
               : `${activeActivitiesCount} حالات مجدولة بالوقت`
-          : 'جداول زمنية (من – إلى)',
+          : customStatusPreview
+            ? `نصية: ${customStatusPreview}`
+            : 'تخصيص الحالة والأنشطة',
       icon: <Sparkles className="h-4 w-4 shrink-0" />,
     },
     {
@@ -119,7 +148,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   };
 
   const navContent = (
-    <div className="flex h-full flex-col justify-between bg-[#080808] border-l border-white/12 p-5">
+    <div className="flex h-full flex-col justify-between bg-[#080808] border-l border-white/12 p-5 overflow-y-auto">
       <div>
         <div className="flex items-center justify-between pb-6 border-b border-white/12">
           <div className="flex items-center gap-3">
@@ -136,11 +165,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 Damnit
               </span>
               <span className="text-[11px] text-zinc-400">
-                {cloudSyncStatus === 'syncing'
-                  ? 'جاري المزامنة السحابية...'
-                  : cloudSyncStatus === 'synced'
-                    ? 'متزامن سحابياً'
-                    : 'جلسة ديسكورد موثقة'}
+                {cloudSyncError
+                  ? 'خزنة محلية مشفرة (سحابة متأخرة)'
+                  : cloudSyncStatus === 'syncing'
+                    ? 'جاري المزامنة السحابية...'
+                    : cloudSyncStatus === 'synced'
+                      ? 'متزامن سحابياً للأبد'
+                      : 'خزنة محلية مشفرة AES-256'}
               </span>
             </div>
           </div>
@@ -163,7 +194,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 type="button"
                 onClick={() => handleSelect(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-3 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                   active
                     ? 'bg-white text-black font-semibold border border-white'
                     : 'text-zinc-300 hover:bg-white/8 hover:text-white border border-transparent'
@@ -190,7 +221,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         </nav>
       </div>
 
-      <div className="pt-5 border-t border-white/12 space-y-3">
+      <div className="pt-5 border-t border-white/12 space-y-3 mt-5">
         <div className="flex items-center gap-3">
           <img
             src={
@@ -212,7 +243,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <p className="text-[11px] text-zinc-400 truncate">
               {selectedAccount
                 ? `${accounts.length} حساب مربوط · ${
-                    selectedAccount.gatewayStatus === 'ready' ? 'متصل' : 'مزامنة'
+                    selectedAccount.gatewayStatus === 'ready' ? 'متصل 24/7' : 'مزامنة'
                   }`
                 : discordOAuthUser
                   ? `@${discordOAuthUser.username} · بانتظار التوكن`
@@ -223,8 +254,20 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
         <div className="flex items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-1.5 text-[11px] text-emerald-300">
           <span>حماية AES-256 · اتصال 24/7</span>
-          <span className="font-mono text-[10px]" dir="ltr">LOCKED</span>
+          <span className="font-mono text-[10px]" dir="ltr">
+            LOCKED
+          </span>
         </div>
+
+        {cloudSyncStatus === 'discord-session' && onLinkGoogle && (
+          <button
+            type="button"
+            onClick={onLinkGoogle}
+            className="w-full rounded-lg border border-white/20 bg-white/8 px-3 py-2 text-[11px] font-semibold text-white hover:bg-white/15 transition-colors"
+          >
+            ربط جوجل للمزامنة السحابية بين الأجهزة
+          </button>
+        )}
 
         <button
           type="button"

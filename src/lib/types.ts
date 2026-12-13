@@ -129,6 +129,8 @@ export interface PresenceConfig {
   keepAlive247?: boolean;
   customStatusText?: string;
   customStatusEmoji?: string;
+  lastBroadcastAt?: string | null;
+  lastBroadcastSummary?: string | null;
   activities: ActivityItem[];
   startedAt: string | null;
 }

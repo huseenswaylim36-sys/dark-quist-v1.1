@@ -84,6 +84,7 @@ interface PresenceStudioViewProps {
     activities: ActivityItem[];
   }) => Promise<{ assetWarnings?: string[] } | void>;
   onClearPresence: () => Promise<void>;
+  onBroadcastPresence?: () => Promise<void>;
   onGoConnect: () => void;
 }
 
@@ -266,6 +267,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   onCheckImages,
   onSetPresence,
   onClearPresence,
+  onBroadcastPresence,
   onGoConnect,
 }) => {
   const [selectedTab, setSelectedTab] = useState<ActivityType>(() => {
@@ -403,17 +405,20 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
       });
       localDirtyRef.current = false;
       const enabledCount = nextActivities.filter((a) => a.enabled && a.name.trim()).length;
+      const customCombined = [customStatusEmoji.trim(), customStatusText.trim()]
+        .filter(Boolean)
+        .join(' ');
       if (customSuccess) {
         setSavedMsg(customSuccess);
-      } else if (enabledCount === 0 && !customStatusText.trim()) {
-        setSavedMsg('تم إيقاف الحالة وتصفير المؤقت بنجاح.');
-      } else if (enabledCount === 0 && customStatusText.trim()) {
-        setSavedMsg(`تم تفعيل الحالة النصية «${customStatusText.trim()}» 24/7.`);
+      } else if (enabledCount === 0 && !customCombined) {
+        setSavedMsg(`تم تحديث وضع التواجد (${getStatusLabelAr(onlineStatus)}) وإيقاف الأنشطة.`);
+      } else if (enabledCount === 0 && customCombined) {
+        setSavedMsg(`تم تفعيل وبث الحالة الشخصية «${customCombined}» 24/7.`);
       } else {
         setSavedMsg(
           nextScheduleMode === 'simultaneous'
-            ? `تم التفعيل — تعمل (${enabledCount}) حالات متفاعلة معاً بعدّ تصاعدي حي.`
-            : `تم حفظ وتفعيل الجدول الزمني (${enabledCount} حالات).`
+            ? `تم التفعيل والبث — تعمل (${enabledCount}) حالات متفاعلة معاً بعدّ تصاعدي حي.`
+            : `تم حفظ وتفعيل وبث الجدول الزمني (${enabledCount} حالات).`
         );
       }
       if (res && res.assetWarnings && res.assetWarnings.length > 0) {
@@ -708,11 +713,6 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
 
   const handleSubmitAll = async (e: React.FormEvent) => {
     e.preventDefault();
-    const enabledCount = activities.filter((a) => a.enabled && a.name.trim()).length;
-    if (enabledCount === 0 && !customStatusText.trim()) {
-      setErrorMsg('فعّل خياراً واحداً على الأقل أو اكتب نص حالة شخصية ثم اضغط تفعيل.');
-      return;
-    }
     // Ensure newly enabled items without a startedAt start cleanly at minute 0
     const nowIso = new Date().toISOString();
     const stamped = activities.map((a) =>
@@ -720,6 +720,50 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
     );
     setActivities(stamped);
     await applyPresenceNow(stamped, scheduleMode);
+  };
+
+  const handleApplyQuickPreset = (preset: {
+    type: ActivityType;
+    name: string;
+    details: string;
+    stateText: string;
+    customEmoji: string;
+    customText: string;
+  }) => {
+    const nowIso = new Date().toISOString();
+    localDirtyRef.current = true;
+    setSelectedTab(preset.type);
+    setCustomStatusEmoji(preset.customEmoji);
+    setCustomStatusText(preset.customText);
+    setActivities((prev) =>
+      prev.map((a) =>
+        a.activityType === preset.type
+          ? {
+              ...a,
+              enabled: true,
+              name: preset.name,
+              details: preset.details,
+              stateText: preset.stateText,
+              startedAt: nowIso,
+            }
+          : a
+      )
+    );
+  };
+
+  const handleBroadcastNow = async () => {
+    if (!onBroadcastPresence) return;
+    setErrorMsg(null);
+    setSavedMsg(null);
+    setSaving(true);
+    try {
+      await onBroadcastPresence();
+      setSavedMsg('تمت إعادة بث الحالة والنشاط مباشرة إلى خوادم ديسكورد.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إعادة البث.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const enabledSlots = useMemo(
@@ -1082,9 +1126,71 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
               {saving
-                ? 'جاري الحفظ والتفعيل...'
-                : `حفظ وتفعيل المحددة (${enabledSlots.length})`}
+                ? 'جاري الحفظ والبث...'
+                : enabledSlots.length > 0
+                  ? `حفظ وبث الحالات (${enabledSlots.length})`
+                  : 'حفظ وبث الحالة لديسكورد'}
             </button>
+          </div>
+
+          <div className="w-full flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] text-zinc-400 ml-1">قوالب سريعة:</span>
+            {[
+              {
+                label: 'قيمر محترف',
+                type: 0 as ActivityType,
+                name: 'VALORANT',
+                details: 'Competitive Ranked',
+                stateText: 'In Lobby (1 of 5)',
+                customEmoji: '🎮',
+                customText: 'متفرغ للعب · Damnit',
+              },
+              {
+                label: 'تركيز وبرمجة',
+                type: 0 as ActivityType,
+                name: 'Visual Studio Code',
+                details: 'Building Next Project',
+                stateText: 'TypeScript Workspace',
+                customEmoji: '💻',
+                customText: 'مشغول بالتطوير 24/7',
+              },
+              {
+                label: 'استماع هادئ',
+                type: 2 as ActivityType,
+                name: 'كيفك أنت',
+                details: 'فيروز',
+                stateText: 'مختارات مسائية',
+                customEmoji: '🎧',
+                customText: 'في عالم الموسيقى',
+              },
+              {
+                label: 'مشاهدة أنمي',
+                type: 3 as ActivityType,
+                name: 'Attack on Titan',
+                details: 'الموسم الأخير',
+                stateText: 'جودة 4K',
+                customEmoji: '📺',
+                customText: 'وقت المشاهدة',
+              },
+              {
+                label: 'بث مباشر 24/7',
+                type: 1 as ActivityType,
+                name: 'بث مباشر على ديميت',
+                details: 'Just Chatting',
+                stateText: 'تعالوا الدردشة',
+                customEmoji: '🔴',
+                customText: 'مباشر الآن 24/7',
+              },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => handleApplyQuickPreset(preset)}
+                className="rounded-md border border-white/12 bg-black px-2.5 py-1 text-[11px] text-zinc-300 hover:border-white/40 hover:text-white transition-colors"
+              >
+                {preset.customEmoji} {preset.label}
+              </button>
+            ))}
           </div>
         </form>
 
@@ -2072,12 +2178,56 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               </p>
             </div>
 
-            <div className="mt-5 space-y-3 border-t border-white/12 pt-4">
+            {(customStatusText.trim() || customStatusEmoji.trim()) && (
+              <div className="mt-3 rounded-lg bg-black border border-white/15 px-3 py-2 flex items-center gap-2 text-xs text-zinc-100">
+                {customStatusEmoji.trim() && (
+                  <span className="text-sm shrink-0">{customStatusEmoji.trim()}</span>
+                )}
+                <span className="truncate">
+                  {customStatusText.trim() || 'حالة مخصصة بالرمز التعبيري'}
+                </span>
+              </div>
+            )}
+
+            <div className="mt-3 rounded-lg bg-black/70 border border-white/10 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+              <div className="min-w-0">
+                <span className="text-zinc-400 block truncate">
+                  {presence.lastBroadcastAt
+                    ? `آخر بث: ${new Date(presence.lastBroadcastAt).toLocaleTimeString('ar-EG', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}`
+                    : 'جاهز للبث عبر بوابة ديسكورد'}
+                </span>
+                {presence.lastBroadcastSummary && (
+                  <span className="text-emerald-400 truncate block">
+                    {presence.lastBroadcastSummary}
+                  </span>
+                )}
+              </div>
+              {onBroadcastPresence && accounts.length > 0 && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleBroadcastNow()}
+                  className="rounded-md bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-medium text-white whitespace-nowrap shrink-0"
+                >
+                  إعادة بث الآن
+                </button>
+              )}
+            </div>
+
+            <div className="mt-4 space-y-3 border-t border-white/12 pt-4">
               {previewActivities.length === 0 ? (
                 <div className="rounded-lg bg-black border border-white/10 p-4 text-center space-y-1.5 text-xs text-zinc-400">
-                  <p>لا توجد حالات مفعّلة حالياً.</p>
+                  <p>
+                    {customStatusText.trim() || customStatusEmoji.trim()
+                      ? 'الحالة الشخصية النصية نشطة بمفردها.'
+                      : 'لا توجد أنشطة إضافية مفعّلة حالياً.'}
+                  </p>
                   <p className="text-[11px] text-zinc-500">
-                    اختر أي نشاط بالأعلى واضغط «تفعيل والبدء من 00:00».
+                    اختر أي نشاط بالأعلى أو اضغط «حفظ وبث الحالة لديسكورد».
                   </p>
                 </div>
               ) : (

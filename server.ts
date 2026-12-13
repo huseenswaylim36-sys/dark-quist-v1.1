@@ -27,12 +27,14 @@ import {
   loadOwnerAccountTokens,
   loadOwnerBotToken,
   loadOwnerPreferences,
+  loadUploadedMediaFromDisk,
   normalizeOwnerKey,
   removeLegacyGlobalPreferencesFile,
   removeOwnerAccountToken,
   saveOwnerAccountToken,
   saveOwnerBotToken,
   saveOwnerPreferences,
+  saveUploadedMediaToDisk,
   loadProfileBackupsForOwnerAccount,
   saveProfileBackupsForOwnerAccount,
   verifyFirebaseIdToken,
@@ -206,6 +208,7 @@ interface GatewayHandle {
   ws: WebSocket | null;
   heartbeatTimer: NodeJS.Timeout | null;
   reconnectTimer: NodeJS.Timeout | null;
+  connectTimeoutTimer: NodeJS.Timeout | null;
   seq: number | null;
   sessionId: string | null;
   resumeGatewayUrl: string | null;
@@ -219,6 +222,7 @@ interface GatewayHandle {
   reconnectCount: number;
   consecutiveFailures: number;
   lastPresenceKeepAliveAt: number;
+  lastCloseCode: number | null;
 }
 
 function createGatewayHandle(): GatewayHandle {
@@ -226,6 +230,7 @@ function createGatewayHandle(): GatewayHandle {
     ws: null,
     heartbeatTimer: null,
     reconnectTimer: null,
+    connectTimeoutTimer: null,
     seq: null,
     sessionId: null,
     resumeGatewayUrl: null,
@@ -239,6 +244,7 @@ function createGatewayHandle(): GatewayHandle {
     reconnectCount: 0,
     consecutiveFailures: 0,
     lastPresenceKeepAliveAt: 0,
+    lastCloseCode: null,
   };
 }
 
@@ -253,6 +259,9 @@ interface AccountRuntime {
   lastQuestsFetchMs: number;
   questScanInFlight: boolean;
   lastPresenceSignature: string;
+  lastSettingsSignature: string;
+  lastSettingsSyncAt: number;
+  presenceResyncTimer: NodeJS.Timeout | null;
 }
 
 interface ServerSession {
@@ -260,6 +269,7 @@ interface ServerSession {
   ownerKey: string | null;
   createdAt: number;
   lastSeenAt: number;
+  lastPublicOrigin: string | null;
   state: AppEngineState;
   accounts: Map<string, AccountRuntime>;
   botToken: string | null; // Strictly in server RAM only
@@ -412,6 +422,7 @@ function createSession(ownerKey: string | null = null): ServerSession {
     ownerKey: normalizedOwner,
     createdAt: Date.now(),
     lastSeenAt: Date.now(),
+    lastPublicOrigin: null,
     state: initialState,
     accounts: new Map(),
     botToken: null,
@@ -474,14 +485,26 @@ function closeGatewayHandle(handle: GatewayHandle, resetResume = false) {
     clearTimeout(handle.reconnectTimer);
     handle.reconnectTimer = null;
   }
+  if (handle.connectTimeoutTimer) {
+    clearTimeout(handle.connectTimeoutTimer);
+    handle.connectTimeoutTimer = null;
+  }
   if (handle.ws) {
+    const oldWs = handle.ws;
+    handle.ws = null;
     try {
-      handle.ws.removeAllListeners();
-      handle.ws.close();
+      oldWs.removeAllListeners();
+      oldWs.on('error', () => {
+        // Prevent unhandled socket error when terminating CONNECTING WebSocket
+      });
+      if (oldWs.readyState === WebSocket.OPEN) {
+        oldWs.close(1000, 'Reset');
+      } else {
+        oldWs.terminate();
+      }
     } catch {
       // Ignore already closed socket
     }
-    handle.ws = null;
   }
   if (resetResume) {
     handle.seq = null;
@@ -505,7 +528,9 @@ function computePresenceSignature(
   const hasEnabled =
     session.state.presence.activities.some(
       (a) => a.enabled && a.name.trim().length > 0
-    ) || Boolean(session.state.presence.customStatusText?.trim());
+    ) ||
+    Boolean(session.state.presence.customStatusText?.trim()) ||
+    Boolean(session.state.presence.customStatusEmoji?.trim());
   const shouldUse =
     session.state.presence.active &&
     hasEnabled &&
@@ -525,6 +550,62 @@ function computePresenceSignature(
   return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${customSig}:${sig}`;
 }
 
+async function syncDiscordUserSettings(
+  session: ServerSession,
+  account: AccountRuntime,
+  force = false
+): Promise<void> {
+  const shouldApplyToAccount =
+    session.state.presence.applyToAllAccounts ||
+    account.id === session.state.selectedAccountId;
+  if (!shouldApplyToAccount) return;
+  if (Date.now() < account.rateLimitedUntilMs) return;
+
+  const status = session.state.presence.onlineStatus || 'online';
+  const customText = session.state.presence.active
+    ? (session.state.presence.customStatusText || '').trim().slice(0, 128)
+    : '';
+  const customEmoji = session.state.presence.active
+    ? (session.state.presence.customStatusEmoji || '').trim().slice(0, 16)
+    : '';
+
+  const settingsSig = `${status}|${customText}|${customEmoji}`;
+  const now = Date.now();
+  if (!force && settingsSig === account.lastSettingsSignature && now - account.lastSettingsSyncAt < 90_000) {
+    return;
+  }
+  if (!force && now - account.lastSettingsSyncAt < 8_000) {
+    return;
+  }
+
+  account.lastSettingsSyncAt = now;
+  account.lastSettingsSignature = settingsSig;
+
+  const customStatusPayload =
+    customText || customEmoji
+      ? {
+          text: customText || '',
+          ...(customEmoji ? { emoji_name: customEmoji } : {}),
+          expires_at: null,
+        }
+      : null;
+
+  try {
+    const headers = await buildDiscordUserHeaders(account.token);
+    await fetch(`${DISCORD_API_V9}/users/@me/settings`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        status,
+        custom_status: customStatusPayload,
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+  } catch {
+    // Non-fatal: Gateway OP 3 still broadcasts presence live
+  }
+}
+
 function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   if (account.summary.gatewayStatus !== 'ready') return;
 
@@ -535,7 +616,9 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   const hasEnabledActivities =
     session.state.presence.activities.some(
       (a) => a.enabled && a.name.trim().length > 0
-    ) || Boolean(session.state.presence.customStatusText?.trim());
+    ) ||
+    Boolean(session.state.presence.customStatusText?.trim()) ||
+    Boolean(session.state.presence.customStatusEmoji?.trim());
 
   const shouldUseCustomPresence =
     session.state.presence.active &&
@@ -544,6 +627,7 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
       account.id === session.state.selectedAccountId);
 
   const status = session.state.presence.onlineStatus || 'online';
+  const sinceVal = status === 'idle' ? nowMs : 0;
 
   if (shouldUseCustomPresence) {
     const activitiesPayload = buildGatewayActivitiesPayload(
@@ -551,26 +635,44 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
       (appId, imageUrl) => externalAssetCache.get(`${appId}::${imageUrl}`) ?? null,
       nowMs
     );
-    sendGatewayPayload(account.gw, 3, {
-      since: null,
+    const sent = sendGatewayPayload(account.gw, 3, {
+      since: sinceVal,
       status,
-      afk: false,
+      afk: status === 'idle',
       activities: activitiesPayload,
     });
+    if (sent) {
+      session.state.presence.lastBroadcastAt = new Date(nowMs).toISOString();
+      const parts: string[] = [];
+      if (session.state.presence.customStatusText?.trim() || session.state.presence.customStatusEmoji?.trim()) {
+        parts.push('حالة نصية');
+      }
+      const richCount = activitiesPayload.filter((a) => a.type !== 4).length;
+      if (richCount > 0) parts.push(`${richCount} نشاط`);
+      session.state.presence.lastBroadcastSummary =
+        parts.length > 0 ? `${parts.join(' + ')} · ${status}` : status;
+    }
     return;
   }
 
-  sendGatewayPayload(account.gw, 3, {
-    since: null,
+  const sentIdle = sendGatewayPayload(account.gw, 3, {
+    since: sinceVal,
     status,
-    afk: false,
+    afk: status === 'idle',
     activities: [],
   });
+  if (sentIdle) {
+    session.state.presence.lastBroadcastAt = new Date(nowMs).toISOString();
+    session.state.presence.lastBroadcastSummary = `حالة الاتصال: ${status}`;
+  }
 }
 
-function syncAllAccountsPresence(session: ServerSession) {
+function syncAllAccountsPresence(session: ServerSession, syncUserSettings = false) {
   for (const account of session.accounts.values()) {
     syncAccountPresence(session, account);
+    if (syncUserSettings) {
+      void syncDiscordUserSettings(session, account, true);
+    }
   }
 }
 
@@ -843,6 +945,7 @@ function connectAccountGateway(
 ) {
   closeGatewayHandle(account.gw, !useResume);
   account.gw.intentionalClose = false;
+  account.gw.lastCloseCode = null;
   account.summary.gatewayStatus = 'connecting';
   syncAccountsArray(session);
 
@@ -851,6 +954,17 @@ function connectAccountGateway(
 
   const ws = new WebSocket(gatewayUrl);
   account.gw.ws = ws;
+
+  // Handshake timeout guard (15s) so hung TLS/WS connects never stick forever in 'connecting'
+  account.gw.connectTimeoutTimer = setTimeout(() => {
+    if (account.gw.ws === ws && account.summary.gatewayStatus === 'connecting') {
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore terminate error
+      }
+    }
+  }, 15_000);
 
   ws.on('message', async (raw) => {
     try {
@@ -954,6 +1068,7 @@ function connectAccountGateway(
               Date.now()
             )
           : [];
+        const initStatus = session.state.presence.onlineStatus || 'online';
         ws.send(
           JSON.stringify({
             op: 2,
@@ -976,10 +1091,10 @@ function connectAccountGateway(
                 client_event_source: null,
               },
               presence: {
-                status: session.state.presence.onlineStatus || 'online',
-                since: 0,
+                status: initStatus,
+                since: initStatus === 'idle' ? Date.now() : 0,
                 activities: initialActivities,
-                afk: false,
+                afk: initStatus === 'idle',
               },
               compress: false,
             },
@@ -989,6 +1104,10 @@ function connectAccountGateway(
       }
 
       if (payload.op === 0 && payload.t === 'RESUMED') {
+        if (account.gw.connectTimeoutTimer) {
+          clearTimeout(account.gw.connectTimeoutTimer);
+          account.gw.connectTimeoutTimer = null;
+        }
         account.summary.gatewayStatus = 'ready';
         account.gw.consecutiveFailures = 0;
         if (!account.gw.connectedSince) {
@@ -1005,6 +1124,10 @@ function connectAccountGateway(
       }
 
       if (payload.op === 0 && payload.t === 'READY' && payload.d && typeof payload.d === 'object') {
+        if (account.gw.connectTimeoutTimer) {
+          clearTimeout(account.gw.connectTimeoutTimer);
+          account.gw.connectTimeoutTimer = null;
+        }
         const dObj = payload.d as Record<string, unknown>;
         account.summary.gatewayStatus = 'ready';
         account.gw.consecutiveFailures = 0;
@@ -1034,7 +1157,12 @@ function connectAccountGateway(
         syncAccountsArray(session);
         if (session.state.presence.active) {
           const activeItems = session.state.presence.activities.filter((a) => a.enabled && a.name.trim());
-          void resolveExternalAssetsForActivities(account.token, activeItems, session.botUserId, null)
+          void resolveExternalAssetsForActivities(
+            account.token,
+            activeItems,
+            session.botUserId,
+            session.lastPublicOrigin
+          )
             .catch(() => undefined)
             .finally(() => {
               syncAccountPresence(session, account);
@@ -1055,6 +1183,24 @@ function connectAccountGateway(
         );
       }
 
+      // Immediately re-assert Damnit 24/7 Presence if user's phone/desktop Discord wakes up and triggers SESSIONS_REPLACE
+      if (
+        payload.op === 0 &&
+        (payload.t === 'SESSIONS_REPLACE' || payload.t === 'USER_SETTINGS_UPDATE') &&
+        session.state.presence.active &&
+        session.state.presence.keepAlive247 !== false
+      ) {
+        if (account.presenceResyncTimer) {
+          clearTimeout(account.presenceResyncTimer);
+        }
+        account.presenceResyncTimer = setTimeout(() => {
+          account.presenceResyncTimer = null;
+          if (account.summary.gatewayStatus === 'ready' && session.state.presence.active) {
+            syncAccountPresence(session, account);
+          }
+        }, 1500);
+      }
+
       if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d && typeof payload.d === 'object') {
         const info = extractGuildInfoFromGateway(payload.d as Record<string, unknown>);
         if (info) {
@@ -1069,20 +1215,26 @@ function connectAccountGateway(
   });
 
   ws.on('close', (code) => {
+    if (account.gw.connectTimeoutTimer) {
+      clearTimeout(account.gw.connectTimeoutTimer);
+      account.gw.connectTimeoutTimer = null;
+    }
     if (account.gw.heartbeatTimer) {
       clearInterval(account.gw.heartbeatTimer);
       account.gw.heartbeatTimer = null;
     }
     account.gw.awaitingHeartbeatAck = false;
+    account.gw.lastCloseCode = code;
     if (account.gw.intentionalClose) {
       account.summary.gatewayStatus = 'disconnected';
       syncAccountsArray(session);
       return;
     }
-    // 4004 Authentication Failed / 4010-4014 Invalid Intent/Shard -> token invalid, do not spin
+    // 4004 Authentication Failed -> token invalid, do not spin
     if (code === 4004) {
       account.summary.gatewayStatus = 'error';
       account.summary.lastQuestsError = 'انتهت صلاحية توكن هذا الحساب في ديسكورد — أعد إضافته مرة أخرى.';
+      addLog(session, 'bot', `تم رفض توكن (${account.summary.username}) من ديسكورد (رمز 4004).`, 'error');
       syncAccountsArray(session);
       return;
     }
@@ -1100,14 +1252,23 @@ function connectAccountGateway(
     if (session.state.voiceSession.connected) {
       session.state.voiceSession.reconnectCount += 1;
     }
+    if (account.gw.consecutiveFailures === 1 || account.gw.consecutiveFailures % 3 === 0) {
+      addLog(
+        session,
+        'bot',
+        `انقطع الاتصال المؤقت لحساب (${account.summary.username}) [رمز ${code}] — جاري إعادة الوصل التلقائي 24/7...`,
+        'warning'
+      );
+    }
     syncAccountsArray(session);
 
     // Always auto-reconnect account Gateways 24/7 regardless of voice settings
     if (session.accounts.has(account.id)) {
       const delayMs = Math.min(
         25_000,
-        Math.round(2500 * Math.pow(1.35, Math.min(5, account.gw.consecutiveFailures - 1)))
+        Math.round(1800 * Math.pow(1.35, Math.min(5, account.gw.consecutiveFailures - 1)))
       );
+      if (account.gw.reconnectTimer) clearTimeout(account.gw.reconnectTimer);
       account.gw.reconnectTimer = setTimeout(() => {
         if (session.accounts.has(account.id)) {
           connectAccountGateway(session, account, true);
@@ -1117,6 +1278,13 @@ function connectAccountGateway(
   });
 
   ws.on('error', () => {
+    if (ws.readyState === WebSocket.CONNECTING) {
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore
+      }
+    }
     account.summary.gatewayStatus = 'connecting';
     syncAccountsArray(session);
   });
@@ -1125,6 +1293,7 @@ function connectAccountGateway(
 function connectBotGateway(session: ServerSession, token: string, useResume = true) {
   closeGatewayHandle(session.botGw, !useResume);
   session.botGw.intentionalClose = false;
+  session.botGw.lastCloseCode = null;
   session.state.bot.gatewayStatus = 'connecting';
 
   const canResume = Boolean(useResume && session.botGw.sessionId && session.botGw.seq !== null);
@@ -1132,6 +1301,16 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
 
   const ws = new WebSocket(gatewayUrl);
   session.botGw.ws = ws;
+
+  session.botGw.connectTimeoutTimer = setTimeout(() => {
+    if (session.botGw.ws === ws && session.state.bot.gatewayStatus === 'connecting') {
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore
+      }
+    }
+  }, 15_000);
 
   ws.on('message', (raw) => {
     try {
@@ -1224,6 +1403,10 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
       }
 
       if (payload.op === 0 && payload.t === 'RESUMED') {
+        if (session.botGw.connectTimeoutTimer) {
+          clearTimeout(session.botGw.connectTimeoutTimer);
+          session.botGw.connectTimeoutTimer = null;
+        }
         session.state.bot.gatewayStatus = 'ready';
         session.botGw.consecutiveFailures = 0;
         if (
@@ -1236,6 +1419,10 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
       }
 
       if (payload.op === 0 && payload.t === 'READY' && payload.d && typeof payload.d === 'object') {
+        if (session.botGw.connectTimeoutTimer) {
+          clearTimeout(session.botGw.connectTimeoutTimer);
+          session.botGw.connectTimeoutTimer = null;
+        }
         const dObj = payload.d as Record<string, unknown>;
         session.state.bot.gatewayStatus = 'ready';
         session.botGw.consecutiveFailures = 0;
@@ -1274,11 +1461,16 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
   });
 
   ws.on('close', (code) => {
+    if (session.botGw.connectTimeoutTimer) {
+      clearTimeout(session.botGw.connectTimeoutTimer);
+      session.botGw.connectTimeoutTimer = null;
+    }
     if (session.botGw.heartbeatTimer) {
       clearInterval(session.botGw.heartbeatTimer);
       session.botGw.heartbeatTimer = null;
     }
     session.botGw.awaitingHeartbeatAck = false;
+    session.botGw.lastCloseCode = code;
     if (session.botGw.intentionalClose) {
       session.state.bot.gatewayStatus = 'disconnected';
       return;
@@ -1297,7 +1489,8 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
     session.botGw.reconnectCount += 1;
     session.state.bot.gatewayReconnectCount = session.botGw.reconnectCount;
     if (session.botToken) {
-      const delayMs = Math.min(25_000, Math.round(2500 * Math.pow(1.35, Math.min(5, session.botGw.consecutiveFailures - 1))));
+      const delayMs = Math.min(25_000, Math.round(1800 * Math.pow(1.35, Math.min(5, session.botGw.consecutiveFailures - 1))));
+      if (session.botGw.reconnectTimer) clearTimeout(session.botGw.reconnectTimer);
       session.botGw.reconnectTimer = setTimeout(() => {
         if (session.botToken) connectBotGateway(session, session.botToken, true);
       }, delayMs);
@@ -1305,6 +1498,13 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
   });
 
   ws.on('error', () => {
+    if (ws.readyState === WebSocket.CONNECTING) {
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore
+      }
+    }
     session.state.bot.gatewayStatus = 'connecting';
   });
 }
@@ -1765,8 +1965,9 @@ async function resolveImageSourceToDataUri(source: string): Promise<string | nul
 
   if (trimmed.startsWith('/api/media/')) {
     const id = trimmed.slice('/api/media/'.length).split('.')[0];
-    const item = uploadedMediaMap.get(id);
+    const item = uploadedMediaMap.get(id) ?? loadUploadedMediaFromDisk(id);
     if (item) {
+      uploadedMediaMap.set(id, item);
       return `data:${item.mime};base64,${item.data.toString('base64')}`;
     }
     return null;
@@ -2324,6 +2525,9 @@ async function connectDiscordAccountToSession(
       lastQuestsFetchMs: existing?.lastQuestsFetchMs ?? 0,
       questScanInFlight: false,
       lastPresenceSignature: '',
+      lastSettingsSignature: '',
+      lastSettingsSyncAt: 0,
+      presenceResyncTimer: null,
     };
 
     session.accounts.set(user.id, runtime);
@@ -2563,7 +2767,7 @@ setInterval(() => {
             sel.token,
             updatedItems,
             session.botUserId,
-            null
+            session.lastPublicOrigin
           ).then(() => {
             syncAllAccountsPresence(session);
           }).catch(() => {
@@ -2583,6 +2787,24 @@ setInterval(() => {
         account.rateLimitedUntilMs = 0;
         account.summary.rateLimitedUntil = null;
       }
+
+      // Self-heal gateway if socket closed silently or dropped into disconnected unexpectedly
+      if (
+        account.summary.gatewayStatus === 'ready' &&
+        (!account.gw.ws || account.gw.ws.readyState !== WebSocket.OPEN) &&
+        !account.gw.reconnectTimer &&
+        !account.gw.intentionalClose
+      ) {
+        connectAccountGateway(session, account, true);
+      } else if (
+        account.summary.gatewayStatus === 'disconnected' &&
+        !account.gw.ws &&
+        !account.gw.reconnectTimer &&
+        !account.gw.intentionalClose
+      ) {
+        connectAccountGateway(session, account, true);
+      }
+
       if (now < account.rateLimitedUntilMs) {
         continue;
       }
@@ -2604,12 +2826,12 @@ setInterval(() => {
         }
       }
 
-      // Scheduled Presence Window Transition Check + 24/7 Gateway Keep-Alive Rebroadcast (every 4m)
+      // Scheduled Presence Window Transition Check + 24/7 Gateway Keep-Alive Rebroadcast (every 60s)
       if (account.summary.gatewayStatus === 'ready') {
         const nextSig = computePresenceSignature(session, account, now);
         const keepAliveDue =
           (session.state.presence.active || session.state.presence.keepAlive247 !== false) &&
-          now - account.gw.lastPresenceKeepAliveAt >= 240_000;
+          now - account.gw.lastPresenceKeepAliveAt >= 60_000;
 
         if (nextSig !== account.lastPresenceSignature) {
           syncAccountPresence(session, account);
@@ -2759,6 +2981,10 @@ function requireSession(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!session || !session.ownerKey) {
     res.status(401).json({ error: 'يرجى تسجيل الدخول للمتابعة (الجلسة غير موثقة).' });
     return;
+  }
+  const detectedOrigin = getPublicOriginFromRequest(req);
+  if (detectedOrigin) {
+    session.lastPublicOrigin = detectedOrigin;
   }
   session.lastSeenAt = Date.now();
   req.engineSession = session;
@@ -3005,30 +3231,87 @@ async function startServer() {
       const pr = body.presence as Partial<PresenceConfig>;
       const allowedTypes: ActivityType[] = [0, 2, 3, 1, 5];
       const incomingActs = Array.isArray(pr.activities) ? pr.activities : [];
+      const nextActs = allowedTypes.map((t) => {
+        const found = incomingActs.find((a) => a && Number(a.activityType) === t);
+        return found ? createDefaultActivityItem(t, found) : createDefaultActivityItem(t);
+      });
+      const nextCustomText =
+        typeof pr.customStatusText === 'string'
+          ? pr.customStatusText.trim().slice(0, 128)
+          : session.state.presence.customStatusText ?? '';
+      const nextCustomEmoji =
+        typeof pr.customStatusEmoji === 'string'
+          ? pr.customStatusEmoji.trim().slice(0, 16)
+          : session.state.presence.customStatusEmoji ?? '';
+      const hasEnabledActs = nextActs.some((a) => a.enabled && a.name.trim());
+      const hasCustom = Boolean(nextCustomText || nextCustomEmoji);
+      const nextActive =
+        typeof pr.active === 'boolean'
+          ? pr.active || hasEnabledActs || hasCustom
+          : session.state.presence.active || hasEnabledActs || hasCustom;
+
       session.state.presence = {
         ...session.state.presence,
+        active: nextActive,
         onlineStatus: pr.onlineStatus || session.state.presence.onlineStatus,
+        applyToAllAccounts:
+          typeof pr.applyToAllAccounts === 'boolean'
+            ? pr.applyToAllAccounts
+            : session.state.presence.applyToAllAccounts,
         scheduleMode: pr.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
-        timezone: typeof pr.timezone === 'string' && pr.timezone.trim() ? pr.timezone : session.state.presence.timezone,
+        timezone:
+          typeof pr.timezone === 'string' && pr.timezone.trim()
+            ? pr.timezone
+            : session.state.presence.timezone,
         keepAlive247:
           typeof pr.keepAlive247 === 'boolean'
             ? pr.keepAlive247
             : session.state.presence.keepAlive247 !== false,
-        customStatusText:
-          typeof pr.customStatusText === 'string'
-            ? pr.customStatusText.trim().slice(0, 128)
-            : session.state.presence.customStatusText ?? '',
-        customStatusEmoji:
-          typeof pr.customStatusEmoji === 'string'
-            ? pr.customStatusEmoji.trim().slice(0, 16)
-            : session.state.presence.customStatusEmoji ?? '',
-        activities: allowedTypes.map((t) => {
-          const found = incomingActs.find((a) => a && Number(a.activityType) === t);
-          return found ? createDefaultActivityItem(t, found) : createDefaultActivityItem(t);
-        }),
+        customStatusText: nextCustomText,
+        customStatusEmoji: nextCustomEmoji,
+        startedAt: nextActive
+          ? session.state.presence.startedAt || new Date().toISOString()
+          : null,
+        activities: nextActs,
       };
     }
+
+    if (
+      body.autoJoinVoice === true &&
+      validateSnowflake(session.state.voiceConfig.guildId) &&
+      validateSnowflake(session.state.voiceConfig.channelId) &&
+      (session.accounts.size > 0 || Boolean(session.botToken))
+    ) {
+      session.state.voiceSession = {
+        ...session.state.voiceSession,
+        connected: true,
+        accountInRoom: session.accounts.size > 0,
+      };
+    }
+
     persistSessionPreferences(session);
+    const selected = getSelectedAccount(session);
+    const activeActs = session.state.presence.activities.filter((a) => a.enabled && a.name.trim());
+    if (selected && activeActs.length > 0) {
+      void resolveExternalAssetsForActivities(
+        selected.token,
+        activeActs,
+        session.botUserId,
+        session.lastPublicOrigin
+      )
+        .then(() => syncAllAccountsPresence(session, true))
+        .catch(() => syncAllAccountsPresence(session, true));
+    } else if (session.accounts.size > 0) {
+      syncAllAccountsPresence(session, true);
+    }
+
+    if (
+      session.state.voiceSession.connected ||
+      Object.values(session.state.accountVoiceConfigs).some((c) => c.enabled)
+    ) {
+      syncVoiceAndStreamGateway(session);
+    }
+
     res.json({ state: session.state });
   });
 
@@ -3079,6 +3362,10 @@ async function startServer() {
       }
     }
 
+    const origin = getPublicOriginFromRequest(req);
+    if (origin) {
+      targetSession.lastPublicOrigin = origin;
+    }
     targetSession.lastSeenAt = Date.now();
     await restoreOwnerVaultIntoSession(targetSession);
     syncAccountsArray(targetSession);
@@ -3135,6 +3422,10 @@ async function startServer() {
       session.lastSeenAt = Date.now();
     }
 
+    const origin = getPublicOriginFromRequest(req);
+    if (origin) {
+      session.lastPublicOrigin = origin;
+    }
     syncAccountsArray(session);
     setSessionCookie(req, res, session.id);
     res.json({ sessionToken: session.id, state: session.state, authenticated: Boolean(session.ownerKey) });
@@ -3270,6 +3561,7 @@ async function startServer() {
             : 'jpg';
     const id = crypto.randomBytes(12).toString('hex');
     uploadedMediaMap.set(id, { mime: rawMime, data: buf, createdAt: Date.now() });
+    saveUploadedMediaToDisk(id, rawMime, buf);
     if (uploadedMediaMap.size > 120) {
       const oldestKey = uploadedMediaMap.keys().next().value;
       if (oldestKey) uploadedMediaMap.delete(oldestKey);
@@ -3308,7 +3600,14 @@ async function startServer() {
 
     if (rawUrl.startsWith('/api/media/')) {
       const id = rawUrl.slice('/api/media/'.length).split('.')[0];
-      const entry = /^[a-f0-9]{16,32}$/.test(id) ? uploadedMediaMap.get(id) : undefined;
+      let entry = /^[a-f0-9]{16,32}$/.test(id) ? uploadedMediaMap.get(id) : undefined;
+      if (!entry && /^[a-f0-9]{16,32}$/.test(id)) {
+        const disk = loadUploadedMediaFromDisk(id);
+        if (disk) {
+          entry = { mime: disk.mime, data: disk.data, createdAt: Date.now() };
+          uploadedMediaMap.set(id, entry);
+        }
+      }
       if (!entry) {
         res.status(404).json({ error: 'الصورة غير موجودة.' });
         return;
@@ -3372,7 +3671,14 @@ async function startServer() {
       res.status(404).end();
       return;
     }
-    const entry = uploadedMediaMap.get(id);
+    let entry = uploadedMediaMap.get(id);
+    if (!entry) {
+      const disk = loadUploadedMediaFromDisk(id);
+      if (disk) {
+        entry = { mime: disk.mime, data: disk.data, createdAt: Date.now() };
+        uploadedMediaMap.set(id, entry);
+      }
+    }
     if (!entry) {
       res.status(404).end();
       return;
@@ -4343,6 +4649,47 @@ async function startServer() {
     res.json({ state: session.state });
   });
 
+  app.post('/api/accounts/bulk-add', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const rawList = Array.isArray(req.body?.tokens) ? (req.body.tokens as unknown[]) : [];
+    const tokens = Array.from(
+      new Set(
+        rawList
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => t.trim().replace(/^"(.*)"$/, '$1'))
+          .filter(Boolean)
+      )
+    ).slice(0, 10);
+
+    if (tokens.length === 0) {
+      res.status(400).json({ error: 'يرجى إدخال توكن واحد على الأقل.' });
+      return;
+    }
+
+    let addedCount = 0;
+    const failed: Array<{ preview: string; error: string }> = [];
+    for (const token of tokens) {
+      const r = await connectDiscordAccountToSession(session, token, {
+        preserveSelection: session.accounts.size > 0,
+      });
+      if (r.ok) {
+        addedCount += 1;
+      } else {
+        failed.push({
+          preview: `${token.slice(0, 6)}...`,
+          error: r.error,
+        });
+      }
+    }
+
+    syncAccountsArray(session);
+    res.json({
+      state: session.state,
+      addedCount,
+      failed,
+    });
+  });
+
   app.post('/api/accounts/reconnect-all', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     if (session.accounts.size === 0 && !session.botToken) {
@@ -4383,14 +4730,14 @@ async function startServer() {
       customStatusEmoji: nextCustomEmoji,
       active:
         session.state.presence.active ||
-        Boolean(nextCustomText) ||
+        Boolean(nextCustomText || nextCustomEmoji) ||
         session.state.presence.activities.some((a) => a.enabled && a.name.trim()),
     };
 
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
     }
-    syncAllAccountsPresence(session);
+    syncAllAccountsPresence(session, true);
     persistSessionPreferences(session);
     addLog(session, 'presence', `تم تحديث حالة التواجد السريع (${onlineStatus}) وحفظها 24/7.`, 'success');
     res.json({ state: session.state });
@@ -5066,7 +5413,14 @@ async function startServer() {
         contentType = reachable ? 'image/jpeg' : null;
       } else if (rawUrl.startsWith('/api/media/')) {
         const id = rawUrl.slice('/api/media/'.length).split('.')[0];
-        const entry = uploadedMediaMap.get(id);
+        let entry = uploadedMediaMap.get(id);
+        if (!entry && /^[a-f0-9]{16,32}$/.test(id)) {
+          const disk = loadUploadedMediaFromDisk(id);
+          if (disk) {
+            entry = { mime: disk.mime, data: disk.data, createdAt: Date.now() };
+            uploadedMediaMap.set(id, entry);
+          }
+        }
         reachable = Boolean(entry);
         contentType = entry?.mime ?? null;
       } else if (checkUrl.startsWith('http://') || checkUrl.startsWith('https://')) {
@@ -5282,7 +5636,8 @@ async function startServer() {
     });
 
     const activeEnabled = sanitizedActivities.filter((a) => a.enabled && a.name.trim());
-    if (activeEnabled.length === 0 && !customStatusText) {
+    const hasCustomStatus = Boolean(customStatusText || customStatusEmoji);
+    if (activeEnabled.length === 0 && !hasCustomStatus) {
       session.state.presence = {
         ...session.state.presence,
         active: false,
@@ -5296,15 +5651,26 @@ async function startServer() {
         activities: sanitizedActivities,
         startedAt: null,
       };
+      for (const acc of session.accounts.values()) {
+        acc.lastPresenceSignature = '';
+      }
       persistSessionPreferences(session);
-      syncAllAccountsPresence(session);
-      addLog(session, 'presence', 'تم إيقاف وتصفير جميع مؤقتات الحالات المخصصة.', 'info');
+      syncAllAccountsPresence(session, true);
+      addLog(
+        session,
+        'presence',
+        `تم تحديث وضع التواجد (${onlineStatus}) وإيقاف الحالات المخصصة.`,
+        'info'
+      );
       res.json({ state: session.state, assetWarnings: [] });
       return;
     }
 
     const selected = getSelectedAccount(session);
     const publicOrigin = getPublicOriginFromRequest(req);
+    if (publicOrigin) {
+      session.lastPublicOrigin = publicOrigin;
+    }
     let assetWarnings: string[] = [];
     if (selected && activeEnabled.length > 0) {
       const resolution = await resolveExternalAssetsForActivities(
@@ -5317,6 +5683,7 @@ async function startServer() {
     }
 
     session.state.presence = {
+      ...session.state.presence,
       active: true,
       onlineStatus,
       applyToAllAccounts,
@@ -5329,13 +5696,17 @@ async function startServer() {
       startedAt: new Date().toISOString(),
     };
 
+    for (const acc of session.accounts.values()) {
+      acc.lastPresenceSignature = '';
+    }
     persistSessionPreferences(session);
-    syncAllAccountsPresence(session);
+    syncAllAccountsPresence(session, true);
 
     const activeNow = resolveActiveScheduledActivities(session.state.presence, Date.now());
+    const customLabel = [customStatusEmoji, customStatusText].filter(Boolean).join(' ');
     const summaryLabels =
-      activeEnabled.length === 0 && customStatusText
-        ? `حالة نصية: ${customStatusText}`
+      activeEnabled.length === 0 && customLabel
+        ? `حالة شخصية: ${customLabel}`
         : scheduleMode === 'scheduled'
           ? activeNow.length > 0
             ? `النشط الآن: ${activeNow[0].name}`
@@ -5347,7 +5718,7 @@ async function startServer() {
     addLog(
       session,
       'presence',
-      `تم تفعيل وحفظ الحالات (${scheduleMode === 'scheduled' ? 'حسب الوقت' : 'معاً في نفس الوقت'}): ${summaryLabels}${
+      `تم تفعيل وبث الحالات (${scheduleMode === 'scheduled' ? 'حسب الوقت' : 'معاً في نفس الوقت'}): ${summaryLabels}${
         applyToAllAccounts ? ' على جميع الحسابات' : ''
       }.${assetWarnings.length > 0 ? ` (تنبيه صور: ${assetWarnings.join('، ')})` : ''}`,
       assetWarnings.length > 0 ? 'warning' : 'success'
@@ -5373,8 +5744,37 @@ async function startServer() {
       acc.lastPresenceSignature = '';
     }
     persistSessionPreferences(session);
-    syncAllAccountsPresence(session);
+    syncAllAccountsPresence(session, true);
     addLog(session, 'presence', 'تم إيقاف الحالات المخصصة وإلغاء جميع المؤقتات فوراً.', 'info');
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/presence/broadcast', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    if (session.accounts.size === 0) {
+      res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً لإعادة البث.' });
+      return;
+    }
+    const origin = getPublicOriginFromRequest(req);
+    if (origin) {
+      session.lastPublicOrigin = origin;
+    }
+    const selected = getSelectedAccount(session);
+    const activeEnabled = session.state.presence.activities.filter((a) => a.enabled && a.name.trim());
+    if (selected && activeEnabled.length > 0) {
+      await resolveExternalAssetsForActivities(
+        selected.token,
+        activeEnabled,
+        session.botUserId,
+        origin
+      ).catch(() => undefined);
+    }
+    for (const acc of session.accounts.values()) {
+      acc.lastPresenceSignature = '';
+      acc.lastSettingsSignature = '';
+    }
+    syncAllAccountsPresence(session, true);
+    addLog(session, 'presence', 'تمت إعادة بث الحالة والنشاط المخصص إلى ديسكورد فوراً.', 'success');
     res.json({ state: session.state });
   });
 
@@ -5738,6 +6138,56 @@ async function startServer() {
     syncVoiceAndStreamGateway(session);
     addLog(session, 'voice', 'تم إخراج جميع الحسابات من كافة الرومات الصوتية.', 'warning');
     res.json({ state: session.state });
+  });
+
+  app.get('/api/uptime/ping', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (sessions.size === 0 && listSavedOwnerWorkspaces().length > 0) {
+      void bootSavedWorkspaces();
+    }
+
+    let connectedAccounts = 0;
+    let readyAccounts = 0;
+    let readyBots = 0;
+
+    for (const session of sessions.values()) {
+      for (const acc of session.accounts.values()) {
+        connectedAccounts += 1;
+        if (acc.summary.gatewayStatus === 'ready') {
+          readyAccounts += 1;
+        } else if (
+          acc.gw.lastCloseCode !== 4004 &&
+          !acc.gw.intentionalClose &&
+          (!acc.gw.ws || acc.gw.ws.readyState !== WebSocket.OPEN) &&
+          !acc.gw.reconnectTimer
+        ) {
+          connectAccountGateway(session, acc, true);
+        }
+      }
+      if (session.botToken) {
+        if (session.state.bot.gatewayStatus === 'ready') {
+          readyBots += 1;
+        } else if (
+          session.botGw.lastCloseCode !== 4004 &&
+          !session.botGw.intentionalClose &&
+          (!session.botGw.ws || session.botGw.ws.readyState !== WebSocket.OPEN) &&
+          !session.botGw.reconnectTimer
+        ) {
+          connectBotGateway(session, session.botToken, true);
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      status: 'alive',
+      uptimeSeconds: Math.floor(process.uptime()),
+      activeWorkspaces: sessions.size,
+      connectedAccounts,
+      readyAccounts,
+      readyBots,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {

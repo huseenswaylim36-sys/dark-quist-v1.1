@@ -12,15 +12,18 @@ import {
   where,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from './firebase';
-import type { DiscordOAuthUser } from './types';
+import { createInitialEngineState } from './questEngine';
 import type {
   AccountVoiceConfig,
   ActivityItem,
   AppEngineState,
+  DiscordOAuthUser,
   DiscordOnlineStatus,
   PresenceScheduleMode,
   VoiceAnchorConfig,
 } from './types';
+
+export const BOT_ACCOUNT_MARKER = '__DAMNIT_BOT__';
 
 export interface CloudWorkspacePayload {
   safeQuestMode: boolean;
@@ -31,10 +34,16 @@ export interface CloudWorkspacePayload {
   discordId?: string;
   discordUsername?: string;
   discordAvatarUrl?: string;
+  presenceActive?: boolean;
   presenceOnlineStatus?: DiscordOnlineStatus;
+  presenceApplyToAllAccounts?: boolean;
   presenceScheduleMode?: PresenceScheduleMode;
   presenceTimezone?: string;
+  presenceCustomStatusText?: string;
+  presenceCustomStatusEmoji?: string;
+  presenceKeepAlive247?: boolean;
   presenceActivities?: ActivityItem[];
+  voiceConnected?: boolean;
   voiceGuildId?: string;
   voiceGuildName?: string;
   voiceChannelId?: string;
@@ -56,7 +65,49 @@ export interface DecryptedSavedAccount {
   completedQuestsCount: number;
 }
 
+export interface LocalVaultTokenEntry {
+  discordId: string;
+  username: string;
+  globalName: string;
+  avatarUrl: string | null;
+  token: string;
+}
+
+export interface LocalVaultPayload {
+  version: 2;
+  updatedAt: string;
+  accountTokens: LocalVaultTokenEntry[];
+  botToken: string | null;
+  workspaceSnapshot?: CloudWorkspacePayload;
+}
+
+interface EmbeddedWorkspaceMeta {
+  presenceActive?: boolean;
+  presenceApplyToAllAccounts?: boolean;
+  presenceCustomStatusText?: string;
+  presenceCustomStatusEmoji?: string;
+  presenceKeepAlive247?: boolean;
+  includeDesktopPlayInAutoSolve?: boolean;
+  voiceConnected?: boolean;
+  accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+}
+
 const KEY_DERIVE_SALT = 'damnit-workspace-aes-gcm-v1';
+const LOCAL_VAULT_PREFIX = 'damnit_vault_v2_';
+
+export function extractDiscordIdFromToken(token: string): string | null {
+  try {
+    const clean = token.trim().replace(/^Bot\s+/i, '').replace(/^"(.*)"$/, '$1');
+    const firstPart = clean.split('.')[0];
+    if (!firstPart) return null;
+    const base64 = firstPart.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = base64.length % 4 === 0 ? '' : '='.repeat(4 - (base64.length % 4));
+    const decoded = atob(base64 + pad).trim();
+    return /^[0-9]{10,32}$/.test(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+}
 
 async function deriveUserAesKey(uid: string): Promise<CryptoKey> {
   const enc = new TextEncoder();
@@ -72,6 +123,32 @@ async function deriveUserAesKey(uid: string): Promise<CryptoKey> {
       name: 'PBKDF2',
       salt: enc.encode(KEY_DERIVE_SALT),
       iterations: 60000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function derivePassphraseAesKey(
+  passphrase: string,
+  saltBytes: Uint8Array
+): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: new Uint8Array(saltBytes),
+      iterations: 100000,
       hash: 'SHA-256',
     },
     baseKey,
@@ -125,6 +202,193 @@ export async function decryptAccountTokenForUser(
   } catch {
     return null;
   }
+}
+
+export async function saveLocalEncryptedVault(
+  ownerKey: string,
+  vaultData: Omit<LocalVaultPayload, 'version' | 'updatedAt'>
+): Promise<void> {
+  if (!ownerKey || typeof localStorage === 'undefined' || !crypto?.subtle) return;
+  try {
+    const payload: LocalVaultPayload = {
+      version: 2,
+      updatedAt: new Date().toISOString(),
+      accountTokens: vaultData.accountTokens ?? [],
+      botToken: vaultData.botToken ?? null,
+      workspaceSnapshot: vaultData.workspaceSnapshot,
+    };
+    const encrypted = await encryptAccountTokenForUser(
+      `vault:${ownerKey}`,
+      JSON.stringify(payload)
+    );
+    localStorage.setItem(`${LOCAL_VAULT_PREFIX}${ownerKey}`, encrypted);
+  } catch {
+    // Ignore browser storage quota or subtle crypto unavailability
+  }
+}
+
+export async function loadLocalEncryptedVault(
+  ownerKey: string
+): Promise<LocalVaultPayload | null> {
+  if (!ownerKey || typeof localStorage === 'undefined' || !crypto?.subtle) return null;
+  try {
+    const raw = localStorage.getItem(`${LOCAL_VAULT_PREFIX}${ownerKey}`);
+    if (!raw) return null;
+    const json = await decryptAccountTokenForUser(`vault:${ownerKey}`, raw);
+    if (!json) return null;
+    const parsed = JSON.parse(json) as Partial<LocalVaultPayload>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      version: 2,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+      accountTokens: Array.isArray(parsed.accountTokens)
+        ? parsed.accountTokens.filter(
+            (a) =>
+              Boolean(a) &&
+              typeof a.discordId === 'string' &&
+              typeof a.token === 'string' &&
+              a.token.length > 0
+          )
+        : [],
+      botToken: typeof parsed.botToken === 'string' && parsed.botToken ? parsed.botToken : null,
+      workspaceSnapshot: parsed.workspaceSnapshot,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearLocalEncryptedVault(ownerKey: string): void {
+  if (!ownerKey || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(`${LOCAL_VAULT_PREFIX}${ownerKey}`);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+export async function exportEncryptedDamnitBackup(
+  passphrase: string,
+  vaultData: Omit<LocalVaultPayload, 'version' | 'updatedAt'>
+): Promise<string> {
+  const cleanPass = passphrase.trim();
+  if (cleanPass.length < 4) {
+    throw new Error('يرجى إدخال كلمة مرور لا تقل عن 4 أحرف لحماية ملف النسخة الاحتياطية.');
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await derivePassphraseAesKey(cleanPass, salt);
+  const payload: LocalVaultPayload = {
+    version: 2,
+    updatedAt: new Date().toISOString(),
+    accountTokens: vaultData.accountTokens ?? [],
+    botToken: vaultData.botToken ?? null,
+    workspaceSnapshot: vaultData.workspaceSnapshot,
+  };
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+
+  return JSON.stringify(
+    {
+      format: 'DAMNIT_VAULT_V1',
+      cipher: 'AES-256-GCM',
+      kdf: 'PBKDF2-SHA256-100K',
+      exportedAt: payload.updatedAt,
+      salt: bytesToBase64(salt),
+      iv: bytesToBase64(iv),
+      ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+    },
+    null,
+    2
+  );
+}
+
+export async function importEncryptedDamnitBackup(
+  passphrase: string,
+  rawText: string
+): Promise<LocalVaultPayload> {
+  const cleanPass = passphrase.trim();
+  if (!cleanPass) {
+    throw new Error('يرجى إدخال كلمة مرور فك التشفير.');
+  }
+  let wrapper: {
+    format?: string;
+    salt?: string;
+    iv?: string;
+    ciphertext?: string;
+  };
+  try {
+    wrapper = JSON.parse(rawText) as typeof wrapper;
+  } catch {
+    throw new Error('صيغة ملف النسخة الاحتياطية غير صالحة.');
+  }
+  if (
+    wrapper.format !== 'DAMNIT_VAULT_V1' ||
+    !wrapper.salt ||
+    !wrapper.iv ||
+    !wrapper.ciphertext
+  ) {
+    throw new Error('هذا الملف لا يتبع صيغة خزنة Damnit المشفرة.');
+  }
+  try {
+    const salt = base64ToBytes(wrapper.salt);
+    const iv = base64ToBytes(wrapper.iv);
+    const data = base64ToBytes(wrapper.ciphertext);
+    const key = await derivePassphraseAesKey(cleanPass, salt);
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: new Uint8Array(iv) },
+      key,
+      new Uint8Array(data)
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as Partial<LocalVaultPayload>;
+    return {
+      version: 2,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+      accountTokens: Array.isArray(parsed.accountTokens)
+        ? parsed.accountTokens.filter(
+            (a) => Boolean(a) && typeof a.discordId === 'string' && typeof a.token === 'string'
+          )
+        : [],
+      botToken: typeof parsed.botToken === 'string' && parsed.botToken ? parsed.botToken : null,
+      workspaceSnapshot: parsed.workspaceSnapshot,
+    };
+  } catch {
+    throw new Error('كلمة المرور غير صحيحة أو الملف تالف.');
+  }
+}
+
+export function buildWorkspaceSnapshotFromState(state: AppEngineState): CloudWorkspacePayload {
+  const completedQuestsCount = state.accounts.reduce(
+    (sum, acc) => sum + acc.quests.filter((q) => q.status === 'completed').length,
+    0
+  );
+  return {
+    safeQuestMode: Boolean(state.safeQuestMode),
+    autoSolveNewQuests: Boolean(state.autoSolveNewQuests),
+    includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
+    badgeHoursTotal: Number(Math.max(0, state.voiceSession.badgeHoursTotal).toFixed(4)),
+    completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
+    presenceActive: Boolean(state.presence.active),
+    presenceOnlineStatus: state.presence.onlineStatus || 'online',
+    presenceApplyToAllAccounts: Boolean(state.presence.applyToAllAccounts),
+    presenceScheduleMode: state.presence.scheduleMode || 'simultaneous',
+    presenceTimezone: state.presence.timezone || 'Asia/Riyadh',
+    presenceCustomStatusText: state.presence.customStatusText ?? '',
+    presenceCustomStatusEmoji: state.presence.customStatusEmoji ?? '',
+    presenceKeepAlive247: state.presence.keepAlive247 !== false,
+    presenceActivities: state.presence.activities,
+    voiceConnected: Boolean(state.voiceSession.connected),
+    voiceGuildId: state.voiceConfig.guildId,
+    voiceGuildName: state.voiceConfig.guildName,
+    voiceChannelId: state.voiceConfig.channelId,
+    voiceChannelName: state.voiceConfig.channelName,
+    voiceSelfMute: Boolean(state.voiceConfig.selfMute),
+    voiceSelfDeaf: Boolean(state.voiceConfig.selfDeaf),
+    voiceAutoReconnect: state.voiceConfig.autoReconnect !== false,
+    voiceGoLiveEnabled: Boolean(state.voiceConfig.goLiveEnabled),
+    voiceWatcherEnabled: Boolean(state.voiceConfig.watcherEnabled),
+    accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
+  };
 }
 
 function sanitizeAccountVoiceConfigsForFirestore(
@@ -213,6 +477,102 @@ function sanitizeActivityForFirestore(item: ActivityItem): Record<string, unknow
   };
 }
 
+function buildPresenceActivitiesWithMeta(state: AppEngineState): Array<Record<string, unknown>> {
+  const baseActs =
+    state.presence.activities.length > 0
+      ? state.presence.activities.slice(0, 5)
+      : createInitialEngineState().presence.activities.slice(0, 5);
+  const serialized = baseActs.map(sanitizeActivityForFirestore);
+  if (serialized.length > 0) {
+    const meta: EmbeddedWorkspaceMeta = {
+      presenceActive: Boolean(state.presence.active),
+      presenceApplyToAllAccounts: Boolean(state.presence.applyToAllAccounts),
+      presenceCustomStatusText: String(state.presence.customStatusText || '').slice(0, 128),
+      presenceCustomStatusEmoji: String(state.presence.customStatusEmoji || '').slice(0, 16),
+      presenceKeepAlive247: state.presence.keepAlive247 !== false,
+      includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
+      voiceConnected: Boolean(state.voiceSession.connected),
+      accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
+    };
+    serialized[0] = {
+      ...serialized[0],
+      _workspaceMeta: meta,
+    };
+  }
+  return serialized;
+}
+
+function extractPresenceAndMeta(
+  rawList: unknown,
+  fallbackActivities: ActivityItem[]
+): {
+  activities: ActivityItem[];
+  meta: EmbeddedWorkspaceMeta;
+} {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return { activities: fallbackActivities, meta: {} };
+  }
+  let meta: EmbeddedWorkspaceMeta = {};
+  const cleaned: ActivityItem[] = [];
+  rawList.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const copy = { ...(entry as Record<string, unknown>) };
+    if (idx === 0 && copy._workspaceMeta && typeof copy._workspaceMeta === 'object') {
+      meta = copy._workspaceMeta as EmbeddedWorkspaceMeta;
+    }
+    delete copy._workspaceMeta;
+    cleaned.push(copy as unknown as ActivityItem);
+  });
+  return {
+    activities: cleaned.length > 0 ? cleaned : fallbackActivities,
+    meta,
+  };
+}
+
+async function ensureParentWorkspaceDoc(
+  uid: string,
+  fallbackState?: AppEngineState
+): Promise<void> {
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+  const snap = await getDoc(userRef);
+  if (snap.exists()) return;
+
+  const base = fallbackState ?? createInitialEngineState();
+  const completedCount = base.accounts.reduce(
+    (sum, acc) => sum + acc.quests.filter((q) => q.status === 'completed').length,
+    0
+  );
+  const initialDoc: Record<string, unknown> = {
+    ownerId: uid,
+    safeQuestMode: Boolean(base.safeQuestMode),
+    autoSolveNewQuests: Boolean(base.autoSolveNewQuests),
+    badgeHoursTotal: Number(Math.max(0, base.voiceSession.badgeHoursTotal).toFixed(4)),
+    completedQuestsCount: Math.max(0, Math.trunc(completedCount)),
+    presenceOnlineStatus: base.presence.onlineStatus || 'online',
+    presenceScheduleMode: base.presence.scheduleMode || 'simultaneous',
+    presenceTimezone: (base.presence.timezone || 'Asia/Riyadh').slice(0, 64),
+    presenceActivities: buildPresenceActivitiesWithMeta(base),
+    voiceGuildId: (base.voiceConfig.guildId || '').slice(0, 32),
+    voiceGuildName: (base.voiceConfig.guildName || '').slice(0, 100),
+    voiceChannelId: (base.voiceConfig.channelId || '').slice(0, 32),
+    voiceChannelName: (base.voiceConfig.channelName || '').slice(0, 100),
+    voiceSelfMute: Boolean(base.voiceConfig.selfMute),
+    voiceSelfDeaf: Boolean(base.voiceConfig.selfDeaf),
+    voiceAutoReconnect: Boolean(base.voiceConfig.autoReconnect),
+    voiceGoLiveEnabled: Boolean(base.voiceConfig.goLiveEnabled),
+    voiceWatcherEnabled: Boolean(base.voiceConfig.watcherEnabled),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(userRef, initialDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, userPath);
+  }
+}
+
 export async function ensureAndLoadCloudWorkspace(params: {
   uid: string;
   email: string | null;
@@ -223,6 +583,7 @@ export async function ensureAndLoadCloudWorkspace(params: {
 }): Promise<{
   workspace: CloudWorkspacePayload;
   savedAccounts: DecryptedSavedAccount[];
+  savedBotToken: string | null;
 }> {
   const { uid, email, displayName, photoUrl, discordUser, fallbackState } = params;
   const userPath = `users/${uid}`;
@@ -253,9 +614,7 @@ export async function ensureAndLoadCloudWorkspace(params: {
       presenceOnlineStatus: fallbackState.presence.onlineStatus,
       presenceScheduleMode: fallbackState.presence.scheduleMode,
       presenceTimezone: (fallbackState.presence.timezone || 'Asia/Riyadh').slice(0, 64),
-      presenceActivities: fallbackState.presence.activities
-        .slice(0, 5)
-        .map(sanitizeActivityForFirestore),
+      presenceActivities: buildPresenceActivitiesWithMeta(fallbackState),
       voiceGuildId: (fallbackState.voiceConfig.guildId || '').slice(0, 32),
       voiceGuildName: (fallbackState.voiceConfig.guildName || '').slice(0, 100),
       voiceChannelId: (fallbackState.voiceConfig.channelId || '').slice(0, 32),
@@ -320,11 +679,12 @@ export async function ensureAndLoadCloudWorkspace(params: {
 
   const accountsPath = `users/${uid}/accounts`;
   const savedAccounts: DecryptedSavedAccount[] = [];
+  let savedBotToken: string | null = null;
   try {
     const q = query(
       collection(db, 'users', uid, 'accounts'),
       where('ownerId', '==', uid),
-      limit(20)
+      limit(25)
     );
     const snap = await getDocs(q);
     for (const docSnap of snap.docs) {
@@ -339,6 +699,10 @@ export async function ensureAndLoadCloudWorkspace(params: {
       if (!data.discordId || !data.encryptedToken) continue;
       const token = await decryptAccountTokenForUser(uid, data.encryptedToken);
       if (!token) continue;
+      if (data.globalName === BOT_ACCOUNT_MARKER) {
+        savedBotToken = token;
+        continue;
+      }
       savedAccounts.push({
         discordId: data.discordId,
         username: data.username || 'discord_user',
@@ -352,6 +716,11 @@ export async function ensureAndLoadCloudWorkspace(params: {
     handleFirestoreError(error, OperationType.LIST, accountsPath);
   }
 
+  const { activities: cleanedActivities, meta } = extractPresenceAndMeta(
+    existingData.presenceActivities,
+    fallbackState.presence.activities
+  );
+
   const workspace: CloudWorkspacePayload = {
     safeQuestMode:
       typeof existingData.safeQuestMode === 'boolean'
@@ -362,8 +731,8 @@ export async function ensureAndLoadCloudWorkspace(params: {
         ? existingData.autoSolveNewQuests
         : fallbackState.autoSolveNewQuests,
     includeDesktopPlayInAutoSolve:
-      typeof existingData.includeDesktopPlayInAutoSolve === 'boolean'
-        ? existingData.includeDesktopPlayInAutoSolve
+      typeof meta.includeDesktopPlayInAutoSolve === 'boolean'
+        ? meta.includeDesktopPlayInAutoSolve
         : Boolean(fallbackState.includeDesktopPlayInAutoSolve),
     badgeHoursTotal:
       typeof existingData.badgeHoursTotal === 'number'
@@ -383,10 +752,18 @@ export async function ensureAndLoadCloudWorkspace(params: {
       typeof existingData.discordAvatarUrl === 'string'
         ? existingData.discordAvatarUrl
         : undefined,
+    presenceActive:
+      typeof meta.presenceActive === 'boolean'
+        ? meta.presenceActive
+        : fallbackState.presence.active,
     presenceOnlineStatus:
       typeof existingData.presenceOnlineStatus === 'string'
         ? (existingData.presenceOnlineStatus as DiscordOnlineStatus)
         : fallbackState.presence.onlineStatus,
+    presenceApplyToAllAccounts:
+      typeof meta.presenceApplyToAllAccounts === 'boolean'
+        ? meta.presenceApplyToAllAccounts
+        : fallbackState.presence.applyToAllAccounts,
     presenceScheduleMode:
       typeof existingData.presenceScheduleMode === 'string'
         ? (existingData.presenceScheduleMode as PresenceScheduleMode)
@@ -395,9 +772,23 @@ export async function ensureAndLoadCloudWorkspace(params: {
       typeof existingData.presenceTimezone === 'string'
         ? existingData.presenceTimezone
         : fallbackState.presence.timezone,
-    presenceActivities: Array.isArray(existingData.presenceActivities)
-      ? (existingData.presenceActivities as ActivityItem[])
-      : fallbackState.presence.activities,
+    presenceCustomStatusText:
+      typeof meta.presenceCustomStatusText === 'string'
+        ? meta.presenceCustomStatusText
+        : fallbackState.presence.customStatusText ?? '',
+    presenceCustomStatusEmoji:
+      typeof meta.presenceCustomStatusEmoji === 'string'
+        ? meta.presenceCustomStatusEmoji
+        : fallbackState.presence.customStatusEmoji ?? '',
+    presenceKeepAlive247:
+      typeof meta.presenceKeepAlive247 === 'boolean'
+        ? meta.presenceKeepAlive247
+        : fallbackState.presence.keepAlive247 !== false,
+    presenceActivities: cleanedActivities,
+    voiceConnected:
+      typeof meta.voiceConnected === 'boolean'
+        ? meta.voiceConnected
+        : Boolean(fallbackState.voiceSession.connected),
     voiceGuildId:
       typeof existingData.voiceGuildId === 'string'
         ? existingData.voiceGuildId
@@ -435,14 +826,12 @@ export async function ensureAndLoadCloudWorkspace(params: {
         ? existingData.voiceWatcherEnabled
         : fallbackState.voiceConfig.watcherEnabled,
     accountVoiceConfigs:
-      existingData.accountVoiceConfigs && typeof existingData.accountVoiceConfigs === 'object'
-        ? sanitizeAccountVoiceConfigsForFirestore(
-            existingData.accountVoiceConfigs as Record<string, AccountVoiceConfig>
-          )
+      meta.accountVoiceConfigs && typeof meta.accountVoiceConfigs === 'object'
+        ? sanitizeAccountVoiceConfigsForFirestore(meta.accountVoiceConfigs)
         : fallbackState.accountVoiceConfigs,
   };
 
-  return { workspace, savedAccounts };
+  return { workspace, savedAccounts, savedBotToken };
 }
 
 export async function syncWorkspaceProgressToCloud(
@@ -451,6 +840,7 @@ export async function syncWorkspaceProgressToCloud(
 ): Promise<void> {
   const userPath = `users/${uid}`;
   const userRef = doc(db, 'users', uid);
+  await ensureParentWorkspaceDoc(uid, state);
 
   const completedQuestsCount = state.accounts.reduce(
     (sum, acc) => sum + acc.quests.filter((q) => q.status === 'completed').length,
@@ -465,9 +855,7 @@ export async function syncWorkspaceProgressToCloud(
     presenceOnlineStatus: state.presence.onlineStatus || 'online',
     presenceScheduleMode: state.presence.scheduleMode || 'simultaneous',
     presenceTimezone: (state.presence.timezone || 'Asia/Riyadh').slice(0, 64),
-    presenceActivities: state.presence.activities
-      .slice(0, 5)
-      .map(sanitizeActivityForFirestore),
+    presenceActivities: buildPresenceActivitiesWithMeta(state),
     voiceGuildId: (state.voiceConfig.guildId || '').slice(0, 32),
     voiceGuildName: (state.voiceConfig.guildName || '').slice(0, 100),
     voiceChannelId: (state.voiceConfig.channelId || '').slice(0, 32),
@@ -493,6 +881,7 @@ export async function linkDiscordIdentityInCloud(
 ): Promise<void> {
   const userPath = `users/${uid}`;
   const userRef = doc(db, 'users', uid);
+  await ensureParentWorkspaceDoc(uid);
   const patch: Record<string, unknown> = {
     discordId: discordUser.id.slice(0, 32),
     discordUsername: discordUser.username.slice(0, 100),
@@ -516,10 +905,21 @@ export async function saveDiscordAccountToCloud(params: {
   avatarUrl: string | null;
   token: string;
   completedQuestsCount?: number;
+  fallbackState?: AppEngineState;
 }): Promise<void> {
-  const { uid, discordId, username, globalName, avatarUrl, token, completedQuestsCount = 0 } =
-    params;
+  const {
+    uid,
+    discordId,
+    username,
+    globalName,
+    avatarUrl,
+    token,
+    completedQuestsCount = 0,
+    fallbackState,
+  } = params;
   if (!/^[0-9]{10,32}$/.test(discordId)) return;
+  await ensureParentWorkspaceDoc(uid, fallbackState);
+
   const accountPath = `users/${uid}/accounts/${discordId}`;
   const accountRef = doc(db, 'users', uid, 'accounts', discordId);
   const encryptedToken = await encryptAccountTokenForUser(uid, token);
@@ -536,8 +936,8 @@ export async function saveDiscordAccountToCloud(params: {
     const payload: Record<string, unknown> = {
       ownerId: uid,
       discordId,
-      username: username.slice(0, 64),
-      globalName: (globalName || username).slice(0, 64),
+      username: (username || 'discord_user').slice(0, 64),
+      globalName: (globalName || username || 'Discord').slice(0, 64),
       encryptedToken: encryptedToken.slice(0, 2048),
       completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
       createdAt: serverTimestamp(),
@@ -551,8 +951,8 @@ export async function saveDiscordAccountToCloud(params: {
     }
   } else {
     const patch: Record<string, unknown> = {
-      username: username.slice(0, 64),
-      globalName: (globalName || username).slice(0, 64),
+      username: (username || 'discord_user').slice(0, 64),
+      globalName: (globalName || username || 'Discord').slice(0, 64),
       encryptedToken: encryptedToken.slice(0, 2048),
       completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
       updatedAt: serverTimestamp(),
@@ -563,6 +963,46 @@ export async function saveDiscordAccountToCloud(params: {
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, accountPath);
     }
+  }
+}
+
+export async function saveBotTokenToCloud(params: {
+  uid: string;
+  botToken: string;
+  botUsername: string | null;
+  fallbackState?: AppEngineState;
+}): Promise<void> {
+  const { uid, botToken, botUsername, fallbackState } = params;
+  const botId = extractDiscordIdFromToken(botToken);
+  if (!botId) return;
+  await saveDiscordAccountToCloud({
+    uid,
+    discordId: botId,
+    username: (botUsername || 'WatcherBot').slice(0, 64),
+    globalName: BOT_ACCOUNT_MARKER,
+    avatarUrl: null,
+    token: botToken,
+    completedQuestsCount: 0,
+    fallbackState,
+  });
+}
+
+export async function removeBotTokenFromCloud(uid: string): Promise<void> {
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'accounts'),
+      where('ownerId', '==', uid),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const data = d.data() as { globalName?: string };
+      if (data.globalName === BOT_ACCOUNT_MARKER) {
+        await deleteDoc(d.ref);
+      }
+    }
+  } catch {
+    // Ignore bot doc cleanup error
   }
 }
 
