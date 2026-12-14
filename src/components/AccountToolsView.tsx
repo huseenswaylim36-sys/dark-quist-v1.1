@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BellRing,
   Check,
   Clock,
   Copy,
+  Download,
   Eraser,
   Headphones,
   Link2,
@@ -19,8 +21,11 @@ import {
   Trash2,
   UserCheck,
   Users,
+  Zap,
 } from 'lucide-react';
+import { formatDmTranscriptText } from '../lib/discordTools';
 import { ChannelSchedulerPanel } from './tools/ChannelSchedulerPanel';
+import { DiscordPowerSuite } from './tools/DiscordPowerSuite';
 import { EmbedAndTimestampStudio } from './tools/EmbedAndTimestampStudio';
 import { InviteAndAssetsLab } from './tools/InviteAndAssetsLab';
 import type {
@@ -57,7 +62,7 @@ interface AccountToolsViewProps {
   onGoConnect: () => void;
 }
 
-type ToolsSection = 'inspector' | 'explorer' | 'scheduler' | 'embed' | 'invites' | 'automation' | 'cleaner';
+type ToolsSection = 'power' | 'inspector' | 'explorer' | 'scheduler' | 'embed' | 'invites' | 'automation' | 'cleaner';
 
 const HYPESQUAD_HOUSES: Array<{ id: 1 | 2 | 3 | 0; label: string; subtitle: string; badgeUrl?: string }> = [
   {
@@ -93,7 +98,7 @@ const NITRO_LABELS: Record<number, string> = {
 };
 
 const RELATION_TYPE_LABEL: Record<number, { label: string; tone: string }> = {
-  1: { label: 'صديق', tone: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' },
+  1: { label: 'صديق', tone: 'text-white border-white/25 bg-white/10' },
   2: { label: 'محظور', tone: 'text-red-400 border-red-500/30 bg-red-500/10' },
   3: { label: 'طلب وارد', tone: 'text-amber-300 border-amber-500/30 bg-amber-500/10' },
   4: { label: 'طلب مرسل', tone: 'text-sky-300 border-sky-500/30 bg-sky-500/10' },
@@ -112,7 +117,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   onStateUpdate,
   onGoConnect,
 }) => {
-  const [section, setSection] = useState<ToolsSection>('inspector');
+  const [section, setSection] = useState<ToolsSection>('power');
 
   // Inspector state
   const [inspector, setInspector] = useState<AccountInspectorDetails | null>(null);
@@ -585,6 +590,11 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
 
   const sectionTabs: Array<{ id: ToolsSection; label: string; icon: React.ReactNode }> = [
     {
+      id: 'power',
+      label: 'أدوات ديسكورد المتقدمة (+10)',
+      icon: <Zap className="h-3.5 w-3.5" aria-hidden="true" />,
+    },
+    {
       id: 'inspector',
       label: 'فحص الحساب و Nitro',
       icon: <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />,
@@ -620,6 +630,18 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
       icon: <Eraser className="h-3.5 w-3.5" aria-hidden="true" />,
     },
   ];
+
+  const handleExportDmTranscript = () => {
+    if (!selectedDm || dmMessages.length === 0) return;
+    const text = formatDmTranscriptText(selectedDm.name, dmMessages);
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `damnit-dm-${selectedDm.id}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
@@ -679,22 +701,48 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setSection(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`relative inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap overflow-hidden ${
                   active
-                    ? 'bg-white text-black'
+                    ? 'text-black'
                     : 'bg-black border border-white/12 text-zinc-300 hover:text-white hover:border-white/30'
                 }`}
               >
-                {tab.icon}
-                {tab.label}
+                {active && (
+                  <motion.span
+                    layoutId="toolsSectionTabBg"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-lg bg-white"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-2">
+                  {tab.icon}
+                  {tab.label}
+                </span>
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* SECTION A: Account Inspector & HypeSquad */}
-      {section === 'inspector' && (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={section}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        >
+          {/* SECTION POWER: 10 Advanced Discord Tools */}
+          {section === 'power' && (
+            <DiscordPowerSuite
+              selectedAccount={selectedAccount}
+              authorizedFetch={authorizedFetch}
+            />
+          )}
+
+          {/* SECTION A: Account Inspector & HypeSquad */}
+          {section === 'inspector' && (
         <div className="space-y-6">
           {!selectedAccount ? (
             <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-8 text-center space-y-3">
@@ -722,7 +770,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                       src={selectedAccount.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                       alt={selectedAccount.username}
                       referrerPolicy="no-referrer"
-                      className="h-12 w-12 rounded-xl object-cover border border-white/15 shrink-0"
+                      className="h-12 w-12 rounded-full object-cover border border-white/25 shrink-0"
                     />
                     <div className="min-w-0">
                       <h3 className="font-display text-base font-bold text-white truncate">
@@ -739,7 +787,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                         >
                           {selectedAccount.id}
                           {copiedId === selectedAccount.id ? (
-                            <Check className="h-3 w-3 text-emerald-400" />
+                            <Check className="h-3 w-3 text-white" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
@@ -752,7 +800,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                     <span
                       className={`rounded-md border px-2.5 py-1 font-medium ${
                         inspector?.mfaEnabled
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                          ? 'border-white/30 bg-white/10 text-white'
                           : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
                       }`}
                     >
@@ -826,7 +874,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                     </p>
                   </div>
                   {hypeToast && (
-                    <span className="text-xs font-medium text-emerald-400">{hypeToast}</span>
+                    <span className="text-xs font-medium text-white">{hypeToast}</span>
                   )}
                 </div>
 
@@ -897,7 +945,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                           src={selectedAccount.profile?.avatarUrl || selectedAccount.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                           alt={selectedAccount.username}
                           referrerPolicy="no-referrer"
-                          className="h-16 w-16 rounded-2xl object-cover border-4 border-[#0A0A0A] bg-black"
+                          className="h-16 w-16 rounded-full object-cover border-4 border-[#0A0A0A] bg-black"
                         />
                         <span
                           className={`absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[#0A0A0A] ${
@@ -907,7 +955,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                                 ? 'bg-amber-400'
                                 : presence?.onlineStatus === 'invisible'
                                   ? 'bg-zinc-500'
-                                  : 'bg-emerald-400'
+                                  : 'bg-white'
                           }`}
                         />
                       </div>
@@ -992,7 +1040,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                             <span
                               className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
                                 slot.guildId
-                                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                  ? 'border-white/30 bg-white/15 text-white'
                                   : 'border-white/15 bg-white/5 text-zinc-200'
                               }`}
                             >
@@ -1069,7 +1117,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
               </div>
 
               {explorerFeedback && (
-                <p className="text-xs font-medium text-emerald-400">{explorerFeedback}</p>
+                <p className="text-xs font-medium text-white">{explorerFeedback}</p>
               )}
 
               {explorerMode === 'guilds' ? (
@@ -1129,7 +1177,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                             className="rounded-lg border border-white/12 bg-[#0A0A0A] p-1.5 text-zinc-300 hover:text-white"
                           >
                             {copiedId === guild.id ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              <Check className="h-3.5 w-3.5 text-white" />
                             ) : (
                               <Copy className="h-3.5 w-3.5" />
                             )}
@@ -1215,7 +1263,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                               src={rel.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                               alt={rel.username}
                               referrerPolicy="no-referrer"
-                              className="h-9 w-9 rounded-lg object-cover border border-white/15 shrink-0"
+                              className="h-9 w-9 rounded-full object-cover border border-white/15 shrink-0"
                             />
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-white truncate">{rel.globalName}</p>
@@ -1236,7 +1284,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                               className="rounded-md border border-white/12 bg-[#0A0A0A] p-1 text-zinc-400 hover:text-white"
                             >
                               {copiedId === rel.id ? (
-                                <Check className="h-3 w-3 text-emerald-400" />
+                                <Check className="h-3 w-3 text-white" />
                               ) : (
                                 <Copy className="h-3 w-3" />
                               )}
@@ -1353,7 +1401,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
             </div>
 
             {rotatorErr && <p className="text-xs font-medium text-red-400">{rotatorErr}</p>}
-            {rotatorMsg && <p className="text-xs font-medium text-emerald-400">{rotatorMsg}</p>}
+            {rotatorMsg && <p className="text-xs font-medium text-white">{rotatorMsg}</p>}
 
             <button
               type="button"
@@ -1420,7 +1468,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
             </div>
 
             {alertsErr && <p className="text-xs font-medium text-red-400">{alertsErr}</p>}
-            {alertsMsg && <p className="text-xs font-medium text-emerald-400">{alertsMsg}</p>}
+            {alertsMsg && <p className="text-xs font-medium text-white">{alertsMsg}</p>}
 
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -1474,7 +1522,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
               </div>
 
               {dmsError && <p role="alert" className="text-xs font-medium text-red-400">{dmsError}</p>}
-              {cleanerFeedback && <p className="text-xs font-medium text-emerald-400">{cleanerFeedback}</p>}
+              {cleanerFeedback && <p className="text-xs font-medium text-white">{cleanerFeedback}</p>}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 {/* DM Channel List */}
@@ -1513,7 +1561,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                               src={dm.recipientAvatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                               alt={dm.name}
                               referrerPolicy="no-referrer"
-                              className="h-8 w-8 rounded-lg object-cover border border-white/15 shrink-0"
+                              className="h-8 w-8 rounded-full object-cover border border-white/15 shrink-0"
                             />
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-bold text-white truncate">{dm.name}</p>
@@ -1543,7 +1591,15 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                     </div>
 
                     {dmMessages.length > 0 && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleExportDmTranscript}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                        >
+                          <Download className="h-3 w-3" aria-hidden="true" />
+                          تصدير .txt
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1686,6 +1742,8 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           authorizedFetch={authorizedFetch}
         />
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 };

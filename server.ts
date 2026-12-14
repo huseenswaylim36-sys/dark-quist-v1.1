@@ -92,6 +92,7 @@ import type {
   DiscordOnlineStatus,
   DiscordProfileInfo,
   DiscordQuest,
+  DiscordUserLookupResult,
   EmbedStudioPayload,
   GatewayStatus,
   GuildAssetsResult,
@@ -106,6 +107,7 @@ import type {
   ProfileSearchCategory,
   QueueEpisodeItem,
   QueueTrackItem,
+  QuickWebhookPayload,
   ScheduledMessageTask,
   StatusRotatorConfig,
   VoiceAnchorConfig,
@@ -8134,6 +8136,127 @@ async function startServer() {
       res.json({ ok: true });
     } catch {
       res.status(502).json({ error: 'تعذر الإرسال إلى القناة في ديسكورد.' });
+    }
+  });
+
+  app.get('/api/tools/user-lookup', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
+    if (!validateSnowflake(userId)) {
+      res.status(400).json({ error: 'معرّف المستخدم (User ID) غير صالح — يجب أن يتكون من 17 إلى 20 رقماً.' });
+      return;
+    }
+
+    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
+    if (!account) {
+      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد واحد على الأقل لاستخدام فحص المستخدمين المباشر.' });
+      return;
+    }
+
+    try {
+      const userRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/users/${userId}`,
+        { signal: AbortSignal.timeout(8000) },
+        'فحص حساب عبر ID'
+      );
+      if (!userRes.ok) {
+        res.status(userRes.status === 404 ? 404 : userRes.status === 429 ? 429 : 502).json({
+          error:
+            userRes.status === 404
+              ? 'لم يتم العثور على مستخدم بهذا المعرّف في ديسكورد.'
+              : 'تعذر جلب بيانات المستخدم من ديسكورد حالياً.',
+        });
+        return;
+      }
+
+      const raw = (await userRes.json()) as {
+        id?: string;
+        username?: string;
+        global_name?: string | null;
+        discriminator?: string;
+        bot?: boolean;
+        avatar?: string | null;
+        banner?: string | null;
+        banner_color?: string | null;
+        accent_color?: number | null;
+        public_flags?: number;
+      };
+
+      const id = raw.id || userId;
+      const avatarHash = raw.avatar && /^[a-zA-Z0-9_-]+$/.test(raw.avatar) ? raw.avatar : null;
+      const bannerHash = raw.banner && /^[a-zA-Z0-9_-]+$/.test(raw.banner) ? raw.banner : null;
+      const created = decodeDiscordSnowflakeTimestamp(id);
+      const flags = typeof raw.public_flags === 'number' ? raw.public_flags : 0;
+      const badges = decodeDiscordPublicFlagsBadges(flags).map((b) => b.description);
+      const accentColorHex =
+        typeof raw.accent_color === 'number' && raw.accent_color >= 0
+          ? `#${raw.accent_color.toString(16).padStart(6, '0').toUpperCase()}`
+          : null;
+
+      const user: DiscordUserLookupResult = {
+        id,
+        username: raw.username || 'unknown',
+        globalName: raw.global_name || raw.username || 'مستخدم ديسكورد',
+        discriminator: raw.discriminator || '0',
+        bot: Boolean(raw.bot),
+        avatarUrl: avatarHash
+          ? `https://cdn.discordapp.com/avatars/${id}/${avatarHash}.${avatarHash.startsWith('a_') ? 'gif' : 'png'}?size=512`
+          : null,
+        bannerUrl: bannerHash
+          ? `https://cdn.discordapp.com/banners/${id}/${bannerHash}.${bannerHash.startsWith('a_') ? 'gif' : 'png'}?size=1024`
+          : null,
+        bannerColor: typeof raw.banner_color === 'string' ? raw.banner_color : null,
+        accentColorHex,
+        createdAtIso: created?.createdAtIso ?? null,
+        ageDays: created?.ageDays ?? null,
+        badges,
+      };
+      res.json({ user });
+    } catch {
+      res.status(502).json({ error: 'تعذر الاتصال بخوادم ديسكورد أثناء الفحص.' });
+    }
+  });
+
+  app.post('/api/tools/webhook-quick', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const body = (req.body ?? {}) as Partial<QuickWebhookPayload>;
+    const safeWebhook = isSafeDiscordWebhookUrl(body.webhookUrl);
+    if (!safeWebhook) {
+      res.status(400).json({ error: 'يرجى إدخال رابط Discord Webhook رسمي وصالح.' });
+      return;
+    }
+
+    const content = typeof body.content === 'string' ? body.content.trim().slice(0, 2000) : '';
+    if (!content) {
+      res.status(400).json({ error: 'اكتب نص الرسالة المراد إرسالها عبر الويبهوك.' });
+      return;
+    }
+
+    const username = typeof body.username === 'string' ? body.username.trim().slice(0, 80) : '';
+    const avatarUrl = sanitizeHttpUrl(typeof body.avatarUrl === 'string' ? body.avatarUrl : '');
+
+    try {
+      const whRes = await fetch(safeWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content,
+          ...(username ? { username } : {}),
+          ...(avatarUrl && avatarUrl.startsWith('https://') ? { avatar_url: avatarUrl } : {}),
+        }),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!whRes.ok) {
+        res.status(400).json({ error: `تعذر الإرسال عبر الويبهوك (HTTP ${whRes.status}).` });
+        return;
+      }
+      addLog(session, 'bot', `تم إرسال رسالة بهوية مخصصة عبر Webhook (${username || 'الافتراضي'}).`, 'success');
+      res.json({ ok: true });
+    } catch {
+      res.status(502).json({ error: 'فشل الاتصال برابط Discord Webhook.' });
     }
   });
 

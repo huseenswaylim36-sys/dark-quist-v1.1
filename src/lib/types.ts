@@ -528,4 +528,27 @@ export interface DiscordOAuthStatus {
   activeRedirectUri?: string;
 }
 
+export interface DiscordUserLookupResult {
+  id: string;
+  username: string;
+  globalName: string;
+  discriminator: string;
+  bot: boolean;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  bannerColor: string | null;
+  accentColorHex: string | null;
+  createdAtIso: string | null;
+  ageDays: number | null;
+  badges: string[];
+}
+
+export interface QuickWebhookPayload {
+  webhookUrl: string;
+  content: string;
+  username?: string;
+  avatarUrl?: string;
+}
+
+
 

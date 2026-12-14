@@ -186,7 +186,7 @@ function getTypeIcon(type: ActivityType) {
 function getStatusColorClass(status: DiscordOnlineStatus): string {
   switch (status) {
     case 'online':
-      return 'bg-emerald-500';
+      return 'bg-white';
     case 'idle':
       return 'bg-amber-400';
     case 'dnd':
@@ -849,7 +849,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               onClick={() => void handleCheckSlotOrAllImages()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-50 whitespace-nowrap"
             >
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <ShieldCheck className="h-3.5 w-3.5 text-white" aria-hidden="true" />
               {checkingImages ? 'جاري الفحص...' : 'فحص صور الحالات'}
             </button>
 
@@ -908,7 +908,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   isSelected
                     ? 'bg-white/20 border-white text-white shadow-sm'
                     : isEnabled
-                      ? 'bg-emerald-500/8 border-emerald-500/35 text-zinc-100 hover:border-emerald-400/60'
+                      ? 'bg-white/10 border-white/35 text-zinc-100 hover:border-white/60'
                       : 'bg-black border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
                 }`}
               >
@@ -918,7 +918,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       isSelected
                         ? 'bg-white border-white text-black'
                         : isEnabled
-                          ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                          ? 'bg-white/20 border-white/40 text-white'
                           : 'bg-[#0A0A0A] border-white/10 text-zinc-400'
                     }`}
                   >
@@ -927,7 +927,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   <span
                     className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
                       isLive
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        ? 'bg-white text-black border border-white'
                         : isEnabled
                           ? 'bg-white/25 text-zinc-200'
                           : 'bg-white/5 text-zinc-400'
@@ -1070,7 +1070,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               <span>كل الحسابات ({accounts.length})</span>
             </label>
 
-            <label className="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer whitespace-nowrap">
+            <label className="inline-flex items-center gap-2 text-xs text-zinc-200 cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={keepAlive247}
@@ -1078,7 +1078,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   localDirtyRef.current = true;
                   setKeepAlive247(e.target.checked);
                 }}
-                className="h-4 w-4 accent-emerald-400 rounded"
+                className="h-4 w-4 accent-white rounded"
               />
               <span>ثبات متصل 24/7 بلا فصل</span>
             </label>
@@ -1199,7 +1199,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
             {errorMsg}
           </p>
         )}
-        {savedMsg && <p className="text-xs text-emerald-400 font-medium">{savedMsg}</p>}
+        {savedMsg && <p className="text-xs text-white font-medium">{savedMsg}</p>}
         {assetWarningMsg && (
           <p role="status" className="text-xs text-amber-300 flex items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1234,7 +1234,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleStartSingleSlotFromZero(selectedMeta.type)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-zinc-200 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-black whitespace-nowrap"
               >
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
                 {selectedSlot.enabled ? 'تصفير والبدء من 00:00' : 'تفعيل والبدء من 00:00'}
@@ -1463,24 +1463,24 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                       </select>
                     </div>
                   )}
-                  <label className="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={Boolean(selectedSlot.autoAdvanceQueue)}
                       onChange={(e) => updateSlot(3, { autoAdvanceQueue: e.target.checked })}
-                      className="h-3.5 w-3.5 accent-emerald-400 rounded"
+                      className="h-3.5 w-3.5 accent-white rounded"
                     />
                     <span>انتقال تلقائي للحلقة التالية بعد نهاية مدتها</span>
                   </label>
                 </>
               )}
               {selectedMeta.type === 2 && (
-                <label className="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer">
+                <label className="inline-flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={Boolean(selectedSlot.autoAdvanceQueue)}
                     onChange={(e) => updateSlot(2, { autoAdvanceQueue: e.target.checked })}
-                    className="h-3.5 w-3.5 accent-emerald-400 rounded"
+                    className="h-3.5 w-3.5 accent-white rounded"
                   />
                   <span>انتقال تلقائي للأغنية التالية بنفس الفئة ({selectedSlot.tracksQueue?.length ?? 0})</span>
                 </label>
@@ -1674,7 +1674,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           }
                           className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] shrink-0 transition-colors ${
                             isCurrent
-                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                              ? 'bg-white/15 border-white/40 text-white'
                               : 'bg-[#0A0A0A] border-white/10 text-zinc-300 hover:border-white/30'
                           }`}
                         >
@@ -1911,7 +1911,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                   onClick={() => void handleCheckSlotOrAllImages(selectedMeta.type)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/35 bg-white/15 hover:bg-white/25 px-3 py-2 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   فحص الصورة
                 </button>
               </div>
@@ -1922,7 +1922,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 className={`rounded-md px-3 py-2 text-xs flex items-center justify-between gap-2 ${
                   selectedCheckResult.discordAssetReady ||
                   (selectedCheckResult.reachable && !selectedAccount)
-                    ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-300'
+                    ? 'bg-white/10 border border-white/30 text-white'
                     : 'bg-amber-500/10 border border-amber-500/25 text-amber-200'
                 }`}
               >
@@ -2201,7 +2201,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                     : 'جاهز للبث عبر بوابة ديسكورد'}
                 </span>
                 {presence.lastBroadcastSummary && (
-                  <span className="text-emerald-400 truncate block">
+                  <span className="text-white truncate block">
                     {presence.lastBroadcastSummary}
                   </span>
                 )}
@@ -2316,7 +2316,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                           {/* Live Count-Up Clock Display */}
                           {mode === 'countup_open' && (
                             <p
-                              className="text-[11px] font-mono-tabular text-emerald-400 pt-0.5"
+                              className="text-[11px] font-mono-tabular text-white pt-0.5"
                               dir="ltr"
                             >
                               {formatDuration(elapsedSecs)} elapsed
@@ -2329,7 +2329,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                         <div className="space-y-1 pt-0.5">
                           <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                             <div
-                              className="h-full bg-emerald-500 transition-all duration-500"
+                              className="h-full bg-white transition-all duration-500"
                               style={{ width: `${boundedPct}%` }}
                             />
                           </div>

@@ -120,7 +120,7 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
   const [content, setContent] = useState('');
   const [title, setTitle] = useState('إعلان جاهزية ديميت 24/7');
   const [description, setDescription] = useState('المتابعة التلقائية للمهام والرومات مفعّلة بنجاح.');
-  const [color, setColor] = useState('#10b981');
+  const [color, setColor] = useState('#ffffff');
   const [footerText, setFooterText] = useState('Damnit Embed Studio');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -203,7 +203,7 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
           <div>
             <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-              <Clock className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+              <Clock className="h-4 w-4 text-white" aria-hidden="true" />
               مولّد التوقيت الديناميكي لديسكورد (&lt;t:UNIX:R&gt;)
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
@@ -225,7 +225,7 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
             >
               {copiedTs ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 text-black" aria-hidden="true" />
                   تم النسخ
                 </>
               ) : (
@@ -274,7 +274,7 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
 
           <div className="lg:col-span-3 rounded-lg bg-black border border-white/12 p-3 space-y-1">
             <span className="block text-[10px] text-zinc-400">الكود والمعاينة:</span>
-            <code dir="ltr" className="block text-xs font-mono text-emerald-300 select-all">
+            <code dir="ltr" className="block text-xs font-mono text-white select-all">
               {discordTag}
             </code>
             <p className="text-xs text-zinc-200 truncate">{humanPreview}</p>
@@ -552,7 +552,7 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
               </p>
             )}
             {sendFeedback && (
-              <p role="status" className="text-xs font-medium text-emerald-400">
+              <p role="status" className="text-xs font-medium text-white">
                 {sendFeedback}
               </p>
             )}
@@ -577,10 +577,13 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
                 <p className="text-xs text-zinc-100 whitespace-pre-wrap break-words">{content}</p>
               )}
 
-              <div
-                className="rounded-lg bg-[#111214] border border-white/10 p-4 space-y-2.5 border-r-4"
-                style={{ borderRightColor: /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#10b981' }}
-              >
+              <div className="rounded-lg bg-[#111214] border border-white/10 p-4 flex items-stretch gap-3">
+                <span
+                  className="w-[3px] shrink-0 rounded-sm"
+                  style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#10b981' }}
+                  aria-hidden="true"
+                />
+                <div className="flex-1 min-w-0 space-y-2.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0 flex-1">
                     {title.trim() && (
@@ -622,6 +625,7 @@ export const EmbedAndTimestampStudio: React.FC<EmbedAndTimestampStudioProps> = (
                     {footerText}
                   </p>
                 )}
+                </div>
               </div>
             </div>
 

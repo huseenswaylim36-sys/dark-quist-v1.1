@@ -364,12 +364,12 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
       {/* 24/7 Server & Voice Keep-Alive Sentinel Banner */}
       <section
         aria-label="حماية بقاء الروم الصوتي 24/7 عند إغلاق الجهاز"
-        className="rounded-xl bg-[#0A0A0A] border border-emerald-500/25 p-5 space-y-3"
+        className="rounded-xl bg-[#0A0A0A] border border-white/15 p-5 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <span className="h-9 w-9 rounded-lg bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
-              <Globe className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+            <span className="h-9 w-9 rounded-lg bg-white/10 border border-white/25 flex items-center justify-center shrink-0 mt-0.5">
+              <Globe className="h-4 w-4 text-white" aria-hidden="true" />
             </span>
             <div>
               <h2 className="font-display text-sm font-bold text-white flex items-center gap-2">
@@ -390,7 +390,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
           >
             {copiedMonitorUrl ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                <Check className="h-3.5 w-3.5 text-black" aria-hidden="true" />
                 تم نسخ الرابط!
               </>
             ) : (
@@ -403,7 +403,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
         </div>
 
         <div className="rounded-lg bg-black border border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <code dir="ltr" className="font-mono text-emerald-300 truncate">
+          <code dir="ltr" className="font-mono text-white truncate">
             {monitorPingUrl}
           </code>
           <span className="text-zinc-400">
@@ -483,7 +483,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
             </p>
           )}
           {multiVoiceToast && (
-            <p className="text-xs font-medium text-emerald-400">{multiVoiceToast}</p>
+            <p className="text-xs font-medium text-white">{multiVoiceToast}</p>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -509,7 +509,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                   data-testid={`account-voice-card-${acc.id}`}
                   className={`rounded-xl border p-4 space-y-3.5 ${
                     acc.voiceConnected
-                      ? 'bg-emerald-500/5 border-emerald-500/35'
+                      ? 'bg-white/8 border-white/35'
                       : 'bg-black border-white/12'
                   }`}
                 >
@@ -519,12 +519,12 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                         src={acc.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                         alt={acc.username}
                         referrerPolicy="no-referrer"
-                        className="h-9 w-9 rounded-lg object-cover border border-white/15 shrink-0"
+                        className="h-9 w-9 rounded-full object-cover border border-white/20 shrink-0"
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-white truncate flex flex-wrap items-center gap-1.5">
                           <span>{acc.globalName || acc.username}</span>
-                          <span className={isPrimary ? 'text-emerald-400' : 'text-zinc-500'}>
+                          <span className={isPrimary ? 'text-white' : 'text-zinc-500'}>
                             · {isPrimary ? 'أساسي' : 'فرعي'}
                           </span>
                         </p>
@@ -541,7 +541,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                         className={`inline-block text-[11px] font-semibold ${
                           acc.voiceConnected
                             ? acc.voiceWsConnected
-                              ? 'text-emerald-400'
+                              ? 'text-white'
                               : 'text-amber-300'
                             : 'text-zinc-400'
                         }`}
@@ -753,8 +753,8 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               )}
             </div>
 
-            <div className="rounded-lg bg-emerald-500/8 border border-emerald-500/25 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-emerald-200">
-              <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            <div className="rounded-lg bg-white/6 border border-white/20 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-zinc-100">
+              <ShieldCheck className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
               <span>
                 حماية AFK 24/7 مفعّلة: يتصل الخادم مباشرة بـ Discord Voice WebSocket مع Heartbeat مستمر ويعيد إدخالك تلقائياً خلال 1.5 ثانية عند الطرد أو النقل لأي روم.
               </span>
@@ -964,7 +964,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               </p>
             )}
             {savedToast && (
-              <p className="text-xs text-emerald-400 font-medium">{savedToast}</p>
+              <p className="text-xs text-white font-medium">{savedToast}</p>
             )}
           </div>
 
@@ -1081,7 +1081,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                 className={`text-xs font-medium whitespace-nowrap shrink-0 ${
                   session.connected
                     ? selectedAccount?.voiceWsConnected
-                      ? 'text-emerald-400'
+                      ? 'text-white'
                       : 'text-amber-300'
                     : 'text-zinc-400'
                 }`}
@@ -1122,7 +1122,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                    session.isStreaming ? 'text-emerald-400' : 'text-zinc-400'
+                    session.isStreaming ? 'text-white' : 'text-zinc-400'
                   }`}
                 >
                   <MonitorPlay className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1137,7 +1137,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                       src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
                       alt="البوت"
                       referrerPolicy="no-referrer"
-                      className="h-9 w-9 rounded-lg object-cover border border-white/10 shrink-0"
+                      className="h-9 w-9 rounded-full object-cover border border-white/20 shrink-0"
                     />
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-white truncate">
@@ -1148,7 +1148,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-medium text-emerald-400 whitespace-nowrap shrink-0">
+                  <span className="text-xs font-medium text-white whitespace-nowrap shrink-0">
                     ثابت في الروم
                   </span>
                 </div>
@@ -1161,7 +1161,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                       src={acc.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                       alt={acc.username}
                       referrerPolicy="no-referrer"
-                      className="h-9 w-9 rounded-lg object-cover border border-white/10 shrink-0"
+                      className="h-9 w-9 rounded-full object-cover border border-white/20 shrink-0"
                     />
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-white truncate">

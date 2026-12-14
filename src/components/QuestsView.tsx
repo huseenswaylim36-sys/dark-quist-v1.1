@@ -237,7 +237,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <div className="flex items-center gap-2 text-xs text-zinc-400">
-                <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
                 <span>التوكن يُحفظ في ذاكرة الجلسة المؤقتة فقط مع حماية ضد حظر الكويستات.</span>
               </div>
 
@@ -317,7 +317,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       active
                         ? 'text-zinc-700'
                         : isPrimary
-                          ? 'text-emerald-400'
+                          ? 'text-white font-semibold'
                           : 'text-zinc-500'
                     }`}
                   >
@@ -344,7 +344,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/8 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                <Zap className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <Zap className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                 {startingAccountAll ? 'جاري البدء...' : 'تشغيل مهام هذا الحساب'}
               </button>
             )}
@@ -380,8 +380,8 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
         {/* Anti-Limit Safety Shield HUD */}
         <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2 text-emerald-300">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-2 text-zinc-200">
+            <ShieldCheck className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
             <span>
               درع منع الليميت مفعّل · طابور طلبات آمن وبصمة عميل موحدة لمنع تسجيل الخروج المفاجئ
             </span>
@@ -442,7 +442,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
 
         <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
           <p className="text-xs text-zinc-400">مهام منجزة</p>
-          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-emerald-400">
+          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
             {counts.completed}
           </p>
           <p className="mt-1 text-xs text-zinc-400">مكتملة على حسابك</p>
@@ -481,7 +481,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           <span
             className={`flex h-10 w-10 items-center justify-center rounded-lg border shrink-0 ${
               autoSolveNewQuests
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                ? 'bg-white border-white text-black'
                 : 'bg-white/15 border-white/35 text-white'
             }`}
           >
@@ -494,7 +494,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             <p className="text-[11px] text-zinc-400 mt-0.5 flex flex-wrap items-center gap-2">
               {autoSolveNewQuests ? (
                 <>
-                  <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                  <span className="inline-flex items-center gap-1 text-white font-semibold">
                     <Clock className="h-3 w-3" aria-hidden="true" />
                     مفعّل ·{' '}
                     {countdownSec !== null
@@ -530,7 +530,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             }}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
               autoSolveNewQuests
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                ? 'border border-white/35 bg-white/15 hover:bg-white/25 text-white'
                 : 'bg-white hover:bg-zinc-200 text-black'
             } disabled:opacity-50`}
           >
@@ -626,12 +626,12 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
             />
             <span>تضمين لعب الكمبيوتر (15 د) بالتلقائي</span>
           </label>
-          <label className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 cursor-pointer whitespace-nowrap shrink-0">
+          <label className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap shrink-0">
             <input
               type="checkbox"
               checked={safeQuestMode}
               onChange={(e) => void onToggleSafeMode(e.target.checked)}
-              className="h-3.5 w-3.5 accent-emerald-400"
+              className="h-3.5 w-3.5 accent-white"
             />
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
             <span>حماية الحساب ومنع الليميت (Anti-Ban)</span>
@@ -710,7 +710,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           </div>
           <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
             <div
-              className="h-full bg-emerald-500 transition-all duration-300"
+              className="h-full bg-white transition-all duration-300"
               style={{
                 width: `${counts.total > 0 ? Math.round((counts.completed / counts.total) * 100) : 0}%`,
               }}
@@ -802,9 +802,9 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       <span
                         className={`text-xs font-medium whitespace-nowrap shrink-0 ${
                           isCompleted
-                            ? 'text-emerald-400'
+                            ? 'text-white font-semibold'
                             : isRunning
-                              ? 'text-white'
+                              ? 'text-zinc-200'
                               : 'text-amber-300'
                         }`}
                       >
@@ -822,7 +822,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       <span
                         className={
                           isEmbeddedActivityQuestType(quest.type)
-                            ? 'text-emerald-300 font-semibold'
+                            ? 'text-white font-semibold'
                             : isDesktopPlayQuestType(quest.type)
                               ? 'text-zinc-300'
                               : undefined
@@ -863,9 +863,9 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                         <div
                           className={`h-full transition-all duration-300 ${
                             isCompleted
-                              ? 'bg-emerald-500'
+                              ? 'bg-white'
                               : isRunning
-                                ? 'bg-white'
+                                ? 'bg-zinc-200'
                                 : 'bg-zinc-500'
                           }`}
                           style={{ width: `${percent}%` }}
@@ -887,7 +887,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   </span>
 
                   {isCompleted ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 whitespace-nowrap shrink-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0">
                       <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                       مكتملة
                     </span>

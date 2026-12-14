@@ -165,7 +165,7 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
                     src={inviteResult.guildIconUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
                     alt={inviteResult.guildName}
                     referrerPolicy="no-referrer"
-                    className="h-14 w-14 rounded-xl object-cover border border-white/15 shrink-0"
+                    className="h-14 w-14 rounded-full object-cover border border-white/20 shrink-0"
                   />
                   <div className="min-w-0">
                     <h4 className="font-display text-base font-bold text-white truncate">
@@ -186,14 +186,14 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
                         >
                           ID: {inviteResult.guildId}
                           {copiedKey === `inv-gid-${inviteResult.guildId}` ? (
-                            <Check className="h-3 w-3 text-emerald-400" />
+                            <Check className="h-3 w-3 text-white" />
                           ) : (
                             <Copy className="h-3 w-3" />
                           )}
                         </button>
                       )}
                       {inviteResult.vanityUrlCode && (
-                        <span className="font-mono text-emerald-300" dir="ltr">
+                        <span className="font-mono text-zinc-200" dir="ltr">
                           discord.gg/{inviteResult.vanityUrlCode}
                         </span>
                       )}
@@ -233,7 +233,7 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
                 </div>
                 <div className="rounded-lg bg-[#0A0A0A] border border-white/10 p-3">
                   <span className="text-[11px] text-zinc-400 block">المتصلون الآن</span>
-                  <span className="mt-1 block font-mono-tabular text-sm font-bold text-emerald-400">
+                  <span className="mt-1 block font-mono-tabular text-sm font-bold text-white">
                     {inviteResult.onlineCount?.toLocaleString('en-US') ?? '—'}
                   </span>
                 </div>
@@ -350,7 +350,7 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
                                 className="flex-1 rounded border border-white/12 bg-[#0A0A0A] py-1 text-[10px] text-zinc-300 hover:text-white flex items-center justify-center gap-1"
                               >
                                 {copiedKey === `em-${emoji.id}` ? (
-                                  <Check className="h-3 w-3 text-emerald-400" />
+                                  <Check className="h-3 w-3 text-white" />
                                 ) : (
                                   <Copy className="h-3 w-3" />
                                 )}

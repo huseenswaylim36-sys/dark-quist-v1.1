@@ -204,7 +204,7 @@ export const ChannelSchedulerPanel: React.FC<ChannelSchedulerPanelProps> = ({
         </p>
       )}
       {feedback && (
-        <p className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
+        <p className="rounded-lg border border-white/25 bg-white/10 px-3.5 py-2.5 text-xs text-white font-medium">
           {feedback}
         </p>
       )}
@@ -253,7 +253,7 @@ export const ChannelSchedulerPanel: React.FC<ChannelSchedulerPanelProps> = ({
                       type="button"
                       disabled={triggeringId === task.id}
                       onClick={() => void handleTriggerNow(task.id)}
-                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45"
+                      className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 disabled:opacity-45"
                     >
                       <Play className="h-3 w-3" aria-hidden="true" />
                       {triggeringId === task.id ? 'جاري الإرسال...' : 'إرسال الآن'}

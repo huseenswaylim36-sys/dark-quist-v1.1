@@ -1,17 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDown,
   ArrowLeft,
+  Award,
   CheckCircle2,
   Clock,
+  Code2,
+  Download,
+  FileText,
+  Gauge,
   KeyRound,
   Layers,
   ListChecks,
   Lock,
+  Palette,
   Radio,
+  Shield,
   ShieldCheck,
   Sparkles,
+  Split,
+  Terminal,
+  UserSearch,
   Users,
+  Webhook,
+  X,
   Zap,
 } from 'lucide-react';
 import { isTrustedOAuthOrigin } from '../lib/oauthOrigin';
@@ -38,6 +51,15 @@ interface ExampleShowcaseItem {
   previewSubtitle: string;
   previewMeta: string;
   previewProgress?: number;
+}
+
+interface PowerToolFeatureCard {
+  id: string;
+  title: string;
+  tag: string;
+  summary: string;
+  details: string[];
+  icon: React.ReactNode;
 }
 
 const EXAMPLE_TABS: ExampleShowcaseItem[] = [
@@ -127,6 +149,153 @@ const EXAMPLE_TABS: ExampleShowcaseItem[] = [
   },
 ];
 
+const POWER_TOOLS_SHOWCASE: PowerToolFeatureCard[] = [
+  {
+    id: 'lookup',
+    title: 'فاحص المستخدم و Snowflake',
+    tag: 'ID + HD Grabber',
+    summary: 'جلب الأفاتار والبانر بجودة HD، شارات الحساب، وتاريخ الإنشاء الدقيق من أي معرّف.',
+    details: [
+      'استخراج تاريخ إنشاء الحساب والسيرفر والرسالة بدقة الثواني مع العمر بالأيام.',
+      'قراءة Worker ID و Process ID و Increment الداخلي لكل معرّف Snowflake.',
+      'تنزيل صورة الأفاتار والبانر المتحركة أو الثابتة مباشرة عبر روابط CDN الآمنة.',
+    ],
+    icon: <UserSearch className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'permissions',
+    title: 'حاسبة الصلاحيات ودعوة البوت',
+    tag: 'Bitfield + OAuth2',
+    summary: 'تحديد الصلاحيات وتوليد رقم Bitfield مع رابط OAuth2 رسمي لدعوة أي بوت.',
+    details: [
+      'تغطي 25 صلاحية أساسية مقسمة للإدارة، النصوص، الصوت، والإشراف.',
+      'فك شفرة أي رقم Bitfield جاهز لمعرفة الصلاحيات الممنوحة للرتبة أو البوت.',
+      'توليد رابط دعوة OAuth2 مع صلاحيات Slash Commands وتثبيت السيرفر اختيارياً.',
+    ],
+    icon: <Shield className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'ansi',
+    title: 'صانع النصوص الملونة (ANSI)',
+    tag: 'Colored Chat',
+    summary: 'كتابة إعلانات ورسائل ملونة بخلفية وخط عريض تظهر بألوان حقيقية داخل ديسكورد.',
+    details: [
+      'اختيار فوري من 8 ألوان نصية و5 خلفيات معتمدة داخل ديسكورد.',
+      'معاينة فورية مطابقة لثيم ديسكورد الداكن قبل نسخ الكود.',
+      'نسخ كود ```ansi بضغطة زر ولصقه مباشرة في أي قناة.',
+    ],
+    icon: <Terminal className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'webhook',
+    title: 'مرسل Webhook بهوية مخصصة',
+    tag: 'Custom Sender',
+    summary: 'إرسال رسائل عبر Discord Webhook مع تغيير اسم المرسل والأفاتار لحظياً.',
+    details: [
+      'تخصيص الاسم الظاهر وصورة البروفايل لكل إعلان دون إنشاء بوت جديد.',
+      'التحقق الأمني من روابط Discord Webhook الرسمية فقط.',
+      'مناسب لإعلانات الإدارة وتحديثات السيرفر السريعة.',
+    ],
+    icon: <Webhook className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'colors',
+    title: 'محول ألوان الرتب والبروفايل',
+    tag: 'Hex · Int · RGB',
+    summary: 'معاينة لون الرتبة على الدردشة الداكنة وتحويله لصيغة Integer الرسمية.',
+    details: [
+      'تحويل لحظي بين Hex Code والرقم العشري الخاص بواجهة Discord API و RGB.',
+      'معاينة حية لاسم العضو على خلفية المحادثة الداكنة لتجنب الألوان الباهتة.',
+      'نسخ سريع لأي صيغة بضغطة واحدة.',
+    ],
+    icon: <Palette className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'syntax',
+    title: 'مولّد المنشن والتنسيقات',
+    tag: 'Tags & Spoilers',
+    summary: 'توليد صيغ منشن الأعضاء والرتب والقنوات وأوامر السلاش والنصوص المخفية.',
+    details: [
+      'بناء أكواد <@ID> و <@&ROLE> و <#CHANNEL> و </cmd:ID> بدون أخطاء.',
+      'توليد الإيموجيات الثابتة والمتحركة والـ Subtext (-#) والاقتباسات والنص المخفي ||.',
+      'جاهز للنسخ مباشرة داخل الإيمبد أو رسائل الترحيب.',
+    ],
+    icon: <Code2 className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'splitter',
+    title: 'مقسم الرسائل الطويلة الذكي',
+    tag: '2000 / 4000 Chars',
+    summary: 'تقسيم الإعلانات والقوانين الطويلة لأجزاء متناسقة دون قطع الكلمات.',
+    details: [
+      'دعم حد الحساب العادي (2000 حرف) وحد النيترو (4000 حرف).',
+      'يفضل التقسيم عند نهاية الفقرات والأسطر للحفاظ على تنسيق Markdown.',
+      'نسخ كل جزء بشكل منفصل مع عداد الأحرف الدقيق.',
+    ],
+    icon: <Split className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'boosts',
+    title: 'حاسبة مستويات البوست',
+    tag: 'Level 1 — 3',
+    summary: 'معرفة عدد الإيموجي، الملصقات، جودة الصوت، وحجم الرفع المتاح لسيرفرك.',
+    details: [
+      'حساب فوري لمستوى السيرفر (0 حتى 3) بناءً على عدد الـ Boosts.',
+      'عرض جودة الصوت بالكيلوبت وحد رفع الملفات وموعد فتح البانر والرابط المخصص.',
+      'توضيح عدد البوستات المتبقية للانتقال للمستوى التالي.',
+    ],
+    icon: <Award className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'templates',
+    title: 'مكتبة قوالب السيرفر الجاهزة',
+    tag: 'Rules & Tickets',
+    summary: 'قوالب منسقة جاهزة للقوانين، بوابة التفعيل، التذاكر، الفعاليات، والتقديم.',
+    details: [
+      '5 قوالب احترافية منسقة بـ Markdown ديسكورد وتوقيت ديناميكي.',
+      'قابلة للنسخ الفوري أو التعديل داخل استوديو الإيمبد.',
+      'تصميم واضح يرفع ترتيب قنوات سيرفرك خلال ثوانٍ.',
+    ],
+    icon: <FileText className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'slowmode',
+    title: 'مخطط التباطؤ وحدود السيرفر',
+    tag: 'Slowmode & Caps',
+    summary: 'اختيار وقت التباطؤ الأنسب لكل قناة مع مرجع سريع لحدود ديسكورد القصوى.',
+    details: [
+      'إعدادات موصى بها من 5 ثوانٍ حتى 6 ساعات لقنوات الشات والدعم والترويج.',
+      'ملخص واضح لحدود القنوات (500)، الرتب (250)، وحقول الإيمبد (25).',
+      'يساعد المشرفين على ضبط الحماية ضد السبام بسرعة.',
+    ],
+    icon: <Gauge className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'transcript',
+    title: 'تصدير سجل محادثات الخاص (.txt)',
+    tag: 'DM Archive',
+    summary: 'حفظ رسائلك المرسلة في أي محادثة خاصة كملف نصي منظم قبل تنظيفها.',
+    details: [
+      'ترتيب زمني تصاعدي للرسائل مع الطابع الزمني ومعرّف كل رسالة.',
+      'تنزيل مباشر بصيغة UTF-8 متوافقة مع العربية بالكامل.',
+      'متكامل داخل منظف رسائل الخاص بضغطة زر واحدة.',
+    ],
+    icon: <Download className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'launcher',
+    title: 'نافذة الأوامر والانتقال السريع',
+    tag: 'Ctrl + K Popup',
+    summary: 'نافذة منبثقة تفاعلية للقفز بين أي قسم أو تشغيل إعادة الوصل فوراً.',
+    details: [
+      'تفتح من الزر العلوي أو باختصار لوحة المفاتيح Ctrl + K.',
+      'انتقال سلس برسوم Spring Pop-up إلى المهام، الصوت، البروفايل، أو الأدوات.',
+      'تشغيل فحص وإعادة وصل الحسابات 24/7 بضغطة واحدة.',
+    ],
+    icon: <Zap className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+];
+
 export const AuthGateView: React.FC<AuthGateViewProps> = ({
   googleLoading,
   authError,
@@ -136,9 +305,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [discordLoading, setDiscordLoading] = useState(false);
   const [discordNotice, setDiscordNotice] = useState<string | null>(null);
   const [activeExample, setActiveExample] = useState<ExampleTabId>('quests');
+  const [activePopupTool, setActivePopupTool] = useState<PowerToolFeatureCard | null>(null);
+  const [serverPopupOpen, setServerPopupOpen] = useState(false);
+
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const authPanelRef = useRef<HTMLDivElement | null>(null);
+  const serverSectionRef = useRef<HTMLElement | null>(null);
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -170,6 +343,17 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       stopPolling();
     };
   }, [onDiscordConnected]);
+
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActivePopupTool(null);
+        setServerPopupOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
 
   const handleDiscordLogin = async () => {
     setDiscordNotice(null);
@@ -235,11 +419,15 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     authPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const scrollToServerPreview = () => {
+    serverSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const currentExample =
     EXAMPLE_TABS.find((t) => t.id === activeExample) ?? EXAMPLE_TABS[0];
 
   return (
-    <div className="min-h-screen ambient-canvas text-white flex flex-col">
+    <div className="min-h-screen ambient-canvas text-white flex flex-col overflow-x-clip">
       {/* Sticky 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-black/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
@@ -254,203 +442,371 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             aria-label="التنقل التعريفي"
             className="hidden md:flex items-center gap-7 text-xs font-medium text-zinc-300"
           >
-            <a href="#features" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              المميزات
+            <a href="#server-preview" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+              حالة السيرفر
             </a>
             <a href="#examples" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               أمثلة حية
             </a>
-            <a href="#accounts" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              الحسابات
+            <a href="#power-tools" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+              الأدوات الجديدة
             </a>
             <a href="#security" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              الأمان
+              الأمان والحسابات
             </a>
           </nav>
 
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
             onClick={scrollToSignIn}
             data-testid="topbar-login-cta"
             className="inline-flex items-center gap-2 rounded-lg bg-white text-black hover:bg-zinc-200 px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <span>تسجيل الدخول للتحكم بحسابك</span>
             <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          </button>
+          </motion.button>
         </div>
       </header>
 
       <main className="flex-1">
-        {/* Hero Split Section */}
-        <section className="max-w-7xl mx-auto px-5 sm:px-8 pt-10 pb-14 lg:pt-14 lg:pb-18">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-            {/* Value Proposition + Direct Auth Access */}
+        {/* SECTION 1: Brand-First Animated Top Hero Face */}
+        <section className="relative max-w-7xl mx-auto px-5 sm:px-8 pt-10 pb-16 lg:pt-14 lg:pb-20">
+          <div className="flex flex-col items-center text-center max-w-4xl mx-auto space-y-8">
+            {/* Animated Brand Logo + Circular GIF Avatar Emblem Stage */}
             <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-6 flex flex-col justify-between gap-8"
+              initial={{ opacity: 0, scale: 0.88, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+              className="relative flex flex-col items-center gap-4"
             >
-              <div className="space-y-4">
-                <p
-                  className="text-[11px] font-mono tracking-widest uppercase text-emerald-400"
-                  data-testid="security-shield-badge"
+              <div className="relative flex items-center justify-center">
+                {/* White Rotating Dots Circular Ring */}
+                <svg
+                  viewBox="0 0 220 220"
+                  data-testid="hero-dots-ring"
+                  className="damnit-slow-spin h-48 w-48 sm:h-52 sm:w-52 text-white pointer-events-none"
+                  aria-hidden="true"
                 >
-                  DAMNIT · AES-256 VAULT · ANTI-LIMIT SHIELD
-                </p>
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="103"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.9)"
+                    strokeWidth="3"
+                    strokeDasharray="1 12"
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="92"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.18)"
+                    strokeWidth="1"
+                  />
+                </svg>
 
-                <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.16]">
-                  ديميت لإنجاز الكويستات والتحكم بحسابك بشكل مثالي.
-                </h1>
-
-                <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-xl">
-                  منصة تحكم متكاملة لحسابات ديسكورد: فحص وحل المهام كل 30 ثانية، تخصيص الحالات والأنشطة بالجدولة، تثبيت الروم الصوتي 24/7، وإدارة حساب أساسي مع حسابات فرعية بأمان تام.
-                </p>
+                {/* Floating Circular Animated GIF Avatar */}
+                <div className="damnit-float absolute inset-0 flex items-center justify-center">
+                  <div className="relative rounded-full p-1.5 bg-gradient-to-b from-white/45 via-white/15 to-transparent shadow-2xl">
+                    <img
+                      src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
+                      alt="شعار ديميت Damnit"
+                      data-testid="hero-brand-avatar"
+                      className="h-28 w-28 sm:h-32 sm:w-32 rounded-full object-cover border-2 border-white/60 bg-black"
+                    />
+                  </div>
+                </div>
               </div>
 
-              {/* Integrated Sign-In Box */}
-              <div
-                id="auth-access"
-                ref={authPanelRef}
-                className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 sm:p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-display text-base font-bold text-white">
-                      ابدأ الدخول إلى مساحتك الخاصة
-                    </h2>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      كل مستخدم يملك مساحة معزولة تُحفظ فيها التوكنات والإعدادات للأبد.
-                    </p>
-                  </div>
-                  <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" aria-hidden="true" />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    data-testid="login-discord-oauth"
-                    disabled={discordLoading || googleLoading}
-                    onClick={() => void handleDiscordLogin()}
-                    className="w-full flex items-center justify-between gap-2.5 rounded-xl bg-white text-black hover:bg-zinc-200 disabled:opacity-50 px-4 py-3 text-xs font-bold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <span className="flex items-center gap-2 min-w-0 truncate">
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="h-4 w-4 fill-current shrink-0"
-                        aria-hidden="true"
-                      >
-                        <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028z" />
-                      </svg>
-                      <span className="truncate">
-                        {discordLoading ? 'جاري فتح ديسكورد...' : 'دخول عبر ديسكورد'}
-                      </span>
-                    </span>
-                    <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="login-google-firebase"
-                    disabled={googleLoading || discordLoading}
-                    onClick={() => void onSignInGoogle()}
-                    className="w-full flex items-center justify-between gap-2.5 rounded-xl border border-white/20 bg-black text-white hover:bg-white/10 disabled:opacity-50 px-4 py-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <span className="flex items-center gap-2 min-w-0 truncate">
-                      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                        <path
-                          fill="currentColor"
-                          d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
-                        />
-                      </svg>
-                      <span className="truncate">
-                        {googleLoading ? 'جاري الربط...' : 'دخول عبر جوجل السحابي'}
-                      </span>
-                    </span>
-                    <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
-                  </button>
-                </div>
-
-                {authError && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
-                  >
-                    {authError}
-                  </div>
-                )}
-
-                {discordNotice && (
-                  <div
-                    role="status"
-                    className="rounded-lg border border-white/15 bg-black px-3.5 py-2.5 text-xs text-zinc-200"
-                  >
-                    {discordNotice}
-                  </div>
-                )}
+              <div className="space-y-1.5">
+                <p
+                  className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
+                  dir="ltr"
+                >
+                  Damnit
+                </p>
+                <p
+                  className="text-[11px] font-mono tracking-widest uppercase text-zinc-300"
+                  data-testid="security-shield-badge"
+                >
+                  AES-256 VAULT · ANTI-LIMIT SHIELD · 24/7 ENGINE
+                </p>
               </div>
             </motion.div>
 
-            {/* Live Workspace Visual Snapshot */}
+            {/* Primary Hero Headline & Concise Pitch */}
             <motion.div
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 sm:p-6 flex flex-col justify-between gap-5"
+              transition={{ duration: 0.42, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              className="space-y-4"
+            >
+              <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.18]">
+                ديميت لإنجاز الكويستات والتحكم بحسابك بشكل مثالي.
+              </h1>
+              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-2xl mx-auto">
+                فحص وحل المهام كل 30 ثانية، استوديو الحالات والأنشطة بالجدولة، ثبات الروم الصوتي 24/7، بالإضافة إلى أكثر من 12 أداة ذكية لإدارة حسابك الأساسي وحساباتك الفرعية بأمان تام.
+              </p>
+            </motion.div>
+
+            {/* Centered Direct Auth Access Card */}
+            <motion.div
+              id="auth-access"
+              ref={authPanelRef}
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.42, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full max-w-2xl rounded-2xl border border-white/18 bg-[#0B0B0B]/95 backdrop-blur-md p-5 sm:p-6 space-y-4 text-right shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-bold text-white">
+                    ابدأ الدخول إلى مساحتك الخاصة الآن
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    كل مستخدم يملك مساحة معزولة تُحفظ فيها التوكنات والإعدادات للأبد.
+                  </p>
+                </div>
+                <ShieldCheck className="h-5 w-5 text-white shrink-0" aria-hidden="true" />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -2, scale: 1.01 }}
+                  whileTap={{ scale: 0.98 }}
+                  data-testid="login-discord-oauth"
+                  disabled={discordLoading || googleLoading}
+                  onClick={() => void handleDiscordLogin()}
+                  className="w-full flex items-center justify-between gap-2.5 rounded-xl bg-white text-black hover:bg-zinc-200 disabled:opacity-50 px-4 py-3 text-xs font-bold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4 fill-current shrink-0"
+                      aria-hidden="true"
+                    >
+                      <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028z" />
+                    </svg>
+                    <span className="truncate">
+                      {discordLoading ? 'جاري فتح ديسكورد...' : 'دخول عبر ديسكورد'}
+                    </span>
+                  </span>
+                  <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -2, scale: 1.01 }}
+                  whileTap={{ scale: 0.98 }}
+                  data-testid="login-google-firebase"
+                  disabled={googleLoading || discordLoading}
+                  onClick={() => void onSignInGoogle()}
+                  className="w-full flex items-center justify-between gap-2.5 rounded-xl border border-white/22 bg-black text-white hover:bg-white/10 disabled:opacity-50 px-4 py-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
+                      />
+                    </svg>
+                    <span className="truncate">
+                      {googleLoading ? 'جاري الربط...' : 'دخول عبر جوجل السحابي'}
+                    </span>
+                  </span>
+                  <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+                </motion.button>
+              </div>
+
+              {authError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
+                >
+                  {authError}
+                </div>
+              )}
+
+              {discordNotice && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-white/15 bg-black px-3.5 py-2.5 text-xs text-zinc-200"
+                >
+                  {discordNotice}
+                </div>
+              )}
+            </motion.div>
+
+            {/* Quick Scroll Trigger to Server Status Showcase Below */}
+            <motion.button
+              type="button"
+              onClick={scrollToServerPreview}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.25 }}
+              whileHover={{ y: 2 }}
+              className="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
+            >
+              <span>استعرض حالة السيرفر والأدوات الـ 12 بالأسفل</span>
+              <ArrowDown className="h-3.5 w-3.5 text-white" aria-hidden="true" />
+            </motion.button>
+          </div>
+        </section>
+
+        {/* SECTION 2 (Moved Lower): Damnit Overview + Live Server Status Preview */}
+        <section
+          id="server-preview"
+          ref={serverSectionRef}
+          className="scroll-mt-16 border-t border-white/10 bg-[#080808] py-16"
+        >
+          <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+            {/* Right Column: Damnit Core Engine Summary */}
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0D0D0D] p-6 sm:p-7 flex flex-col justify-between gap-6"
+            >
+              <div className="space-y-3">
+                <p className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider">
+                  DAMNIT CORE ENGINE · ARCHITECTURE
+                </p>
+                <h2 className="font-display text-2xl font-bold text-white leading-snug">
+                  تشغيل متواصل 24/7 مع فصل تام بين الحساب الأساسي والفرعية
+                </h2>
+                <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                  يعمل محرك ديميت في الخلفية لإدارة مهامك، حضورك الصوتي، وجدول حالاتك بشكل مستمر حتى عند إغلاق المتصفح، مع طابور أمان يحمي حساباتك من الـ Rate Limit.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  {
+                    title: 'حماية Anti-Limit ذكية',
+                    desc: 'طابور طلبات متسلسل يقرأ ترويسات ديسكورد ويمنع تسجيل الخروج المفاجئ.',
+                    icon: <ShieldCheck className="h-4 w-4 text-white" aria-hidden="true" />,
+                  },
+                  {
+                    title: 'مزامنة سحابية للأبد',
+                    desc: 'تشفير AES-256 للتوكنات وربطها بحسابك السحابي في جوجل وديسكورد.',
+                    icon: <Lock className="h-4 w-4 text-white" aria-hidden="true" />,
+                  },
+                ].map((box) => (
+                  <div
+                    key={box.title}
+                    className="rounded-xl bg-black/80 border border-white/10 p-4 space-y-2"
+                  >
+                    <div className="flex items-center gap-2 text-white text-xs font-bold">
+                      {box.icon}
+                      <span>{box.title}</span>
+                    </div>
+                    <p className="text-xs text-zinc-400 leading-relaxed">{box.desc}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+                <span className="text-xs text-zinc-400">
+                  اضغط لمعاينة تفاصيل الاتصال الحي قبل تسجيل الدخول
+                </span>
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => setServerPopupOpen(true)}
+                  data-testid="open-server-popup-btn"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  معاينة حالة الخادم المنبثقة
+                </motion.button>
+              </div>
+            </motion.div>
+
+            {/* Left Column: Live Server & Workspace Preview Card */}
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.46, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{ y: -3 }}
+              onClick={() => setServerPopupOpen(true)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setServerPopupOpen(true);
+                }
+              }}
+              className="lg:col-span-6 cursor-pointer rounded-2xl border border-white/15 hover:border-white/45 bg-[#0D0D0D] p-6 sm:p-7 flex flex-col justify-between gap-5 transition-colors"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-white/10">
                 <div className="flex items-center gap-3 min-w-0">
                   <img
                     src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
                     alt="معاينة Damnit"
-                    className="h-11 w-11 rounded-xl object-cover border border-white/25 bg-black shrink-0"
+                    className="h-11 w-11 rounded-full object-cover border border-white/35 bg-black shrink-0"
                   />
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white">
-                      معاينة لوحة التحكم الحية
+                      حالة السيرفر ولوحة التحكم الحية
                     </p>
                     <p className="text-xs text-zinc-400">
                       الأساسي + الفرعية · مهام تلقائية · حماية الليميت
                     </p>
                   </div>
                 </div>
-                <span className="text-[11px] font-mono text-emerald-400 whitespace-nowrap shrink-0">
-                  AES-256 · READY
+                <span className="text-[11px] font-mono text-zinc-300 whitespace-nowrap shrink-0">
+                  AES-256 · ONLINE 24/7
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="rounded-xl bg-black border border-white/10 p-4 space-y-2">
+                <div className="rounded-xl bg-black/80 border border-white/10 p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs text-zinc-400">
                     <span>كويست تفاعلي قيد الحل</span>
-                    <ListChecks className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                    <ListChecks className="h-4 w-4 text-white" aria-hidden="true" />
                   </div>
                   <p className="text-sm font-bold text-white truncate">
                     Putt Party · PLAY_ACTIVITY
                   </p>
                   <div className="h-1.5 w-full rounded bg-white/10 overflow-hidden">
-                    <div className="h-full w-4/5 bg-emerald-500" />
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true }}
+                      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+                      style={{ transformOrigin: 'right' }}
+                      className="h-full w-4/5 bg-white"
+                    />
                   </div>
                   <p className="text-[11px] font-mono-tabular text-zinc-400">
                     80% · فحص دوري كل 30ث
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-black border border-white/10 p-4 space-y-2">
+                <div className="rounded-xl bg-black/80 border border-white/10 p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs text-zinc-400">
-                    <span>درع منع التقييد</span>
-                    <ShieldCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                    <span>الروم الصوتي والبث</span>
+                    <Radio className="h-4 w-4 text-white" aria-hidden="true" />
                   </div>
                   <p className="text-sm font-bold text-white">
-                    موازن طلبات ذكي
+                    Voice WS + Go-Live
                   </p>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    بصمة عميل موحدة وقراءة حدود ديسكورد قبل كل طلب لمنع الخروج المفاجئ.
+                    إعادة اتصال ذاتية في حال الفصل مع احتساب ساعات شارة البث تلقائياً.
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-xl bg-black border border-white/10 p-4 space-y-3">
+              <div className="rounded-xl bg-black/80 border border-white/10 p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-white">توزيع الحسابات المربوطة</span>
                   <span className="text-zinc-400 font-mono-tabular">بالتوازي</span>
@@ -458,7 +814,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 <div className="divide-y divide-white/10 text-xs">
                   <div className="py-2 flex items-center justify-between gap-2">
                     <span className="text-white font-medium">حساب القيادة · أساسي</span>
-                    <span className="text-emerald-400">الحالة + الروم + المهام</span>
+                    <span className="text-zinc-200">الحالة + الروم + المهام</span>
                   </div>
                   <div className="py-2 flex items-center justify-between gap-2">
                     <span className="text-zinc-300">حساب إضافي #2 · فرعي</span>
@@ -470,19 +826,25 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           </div>
         </section>
 
-        {/* Interactive Feature Examples */}
+        {/* SECTION 3: Interactive Feature Examples */}
         <section
           id="examples"
-          className="border-t border-white/10 bg-[#060606] py-14"
+          className="scroll-mt-16 border-t border-white/10 bg-[#050505] py-16"
         >
           <div className="max-w-7xl mx-auto px-5 sm:px-8 space-y-8">
-            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.36 }}
+              className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4"
+            >
               <div className="space-y-2 max-w-2xl">
-                <p className="text-xs font-mono text-emerald-400 uppercase tracking-wider">
+                <p className="text-xs font-mono text-zinc-400 uppercase tracking-wider">
                   أمثلة حية على ما يمكنك فعله داخل Damnit
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  جرّب استكشاف الأدوات قبل تسجيل الدخول
+                  جرّب استكشاف المنصة بحركة سلسة قبل الدخول
                 </h2>
               </div>
 
@@ -490,7 +852,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <div
                 role="tablist"
                 aria-label="أمثلة خصائص المنصة"
-                className="inline-flex flex-wrap gap-1.5 rounded-xl bg-black border border-white/12 p-1.5"
+                className="inline-flex flex-wrap gap-1.5 rounded-xl bg-black border border-white/15 p-1.5"
               >
                 {EXAMPLE_TABS.map((tab) => {
                   const active = tab.id === activeExample;
@@ -518,16 +880,16 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   );
                 })}
               </div>
-            </div>
+            </motion.div>
 
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentExample.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-2xl border border-white/12 bg-[#0A0A0A] p-6 sm:p-8"
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-2xl border border-white/14 bg-[#0D0D0D] p-6 sm:p-8"
               >
                 <div className="lg:col-span-7 space-y-5">
                   <div className="space-y-2">
@@ -543,7 +905,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     {currentExample.highlights.map((line) => (
                       <li key={line} className="flex items-start gap-2.5">
                         <CheckCircle2
-                          className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5"
+                          className="h-4 w-4 text-white shrink-0 mt-0.5"
                           aria-hidden="true"
                         />
                         <span>{line}</span>
@@ -552,7 +914,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   </ul>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4 rounded-xl bg-black border border-white/12 p-5">
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4 rounded-xl bg-black/85 border border-white/12 p-5">
                   <div className="grid grid-cols-3 gap-2.5 text-right border-b border-white/10 pb-4">
                     {currentExample.metrics.map((m) => (
                       <div key={m.label}>
@@ -574,7 +936,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     {typeof currentExample.previewProgress === 'number' && (
                       <div className="h-2 w-full rounded bg-white/10 overflow-hidden">
                         <div
-                          className="h-full bg-emerald-500 transition-all duration-300"
+                          className="h-full bg-white transition-all duration-300"
                           style={{ width: `${currentExample.previewProgress}%` }}
                         />
                       </div>
@@ -589,132 +951,365 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           </div>
         </section>
 
-        {/* Core Capabilities Grid */}
-        <section id="features" className="max-w-7xl mx-auto px-5 sm:px-8 py-14 space-y-8">
-          <div className="space-y-2">
-            <h2 className="font-display text-2xl font-bold text-white">
-              أدوات كاملة في مكان واحد
-            </h2>
-            <p className="text-sm text-zinc-400">
-              كل ما تحتاجه لإدارة حسابك الأساسي وحساباتك الفرعية بسرعة، ثبات، وبدون تعقيد.
-            </p>
-          </div>
+        {/* SECTION 4: 12 New Discord Power Tools Grid with Scroll Pop-ups & Clickable Preview Modal */}
+        <section id="power-tools" className="scroll-mt-16 border-t border-white/10 bg-[#080808] py-16">
+          <div className="max-w-7xl mx-auto px-5 sm:px-8 space-y-8">
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.35 }}
+              className="flex flex-wrap items-end justify-between gap-4"
+            >
+              <div className="space-y-2 max-w-2xl">
+                <p className="text-xs font-mono text-zinc-400 tracking-wider" dir="ltr">
+                  DAMNIT POWER SUITE · +12 TOOLS
+                </p>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                  أكثر من 12 أداة ديسكورد جديدة مدمجة بالكامل
+                </h2>
+                <p className="text-sm text-zinc-400">
+                  اضغط على أي أداة لفتح نافذة منبثقة تستعرض إمكانياتها بالتفصيل قبل الدخول لحسابك.
+                </p>
+              </div>
+              <span className="text-xs text-zinc-400">
+                اضغط على أي بطاقة للمعاينة الفورية ↓
+              </span>
+            </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[
-              {
-                icon: <Zap className="h-4 w-4 text-emerald-400" aria-hidden="true" />,
-                title: 'حماية Anti-Limit ومنع الخروج',
-                desc: 'طابور طلبات متسلسل لكل حساب يقرأ حدود ديسكورد ويحفظ بصمة عميل موحدة لمنع التسجيل المفاجئ.',
-              },
-              {
-                icon: <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />,
-                title: 'استوديو الحالات والأنشطة',
-                desc: 'تشغيل حالات اللعب والاستماع والمشاهدة والبث والمنافسة مع جدولة بالساعة وطوابير تلقائية.',
-              },
-              {
-                icon: <Radio className="h-4 w-4 text-white" aria-hidden="true" />,
-                title: 'رومات صوتية متوازية 24/7',
-                desc: 'ثبّت عدة حسابات في رومات مختلفة بنفس الوقت مع بث شاشة ورفع ساعات الشارة تلقائياً.',
-              },
-              {
-                icon: <Clock className="h-4 w-4 text-white" aria-hidden="true" />,
-                title: 'مجدول القنوات + الإيمبد والتوقيت',
-                desc: 'إرسال رسائل مجدولة، تصميم رسائل Embed احترافية، وتوليد أكواد التوقيت التفاعلية <t:UNIX:R>.',
-              },
-              {
-                icon: <Layers className="h-4 w-4 text-white" aria-hidden="true" />,
-                title: 'البروفايل، الشارات، والنسخ الاحتياطي',
-                desc: 'استعراض شاراتك وتعديل الاسم والبايو والأفاتار مع حفظ نسخة احتياطية قبل أي تغيير.',
-              },
-              {
-                icon: <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />,
-                title: 'تصدير استضافة Java مستقلة',
-                desc: 'احصل على مشروع Java 17 كامل مع لوحة تحكم لتشغيل بوتك وحساباتك على أي VPS.',
-              },
-            ].map((card) => (
-              <article
-                key={card.title}
-                className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2.5"
-              >
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/8 border border-white/12">
-                  {card.icon}
-                </div>
-                <h3 className="font-display text-sm font-bold text-white">{card.title}</h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">{card.desc}</p>
-              </article>
-            ))}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {POWER_TOOLS_SHOWCASE.map((tool, index) => (
+                <motion.button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => setActivePopupTool(tool)}
+                  data-testid={`landing-tool-card-${tool.id}`}
+                  initial={{ opacity: 0, y: index % 2 === 0 ? 24 : -12, scale: 0.95 }}
+                  whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                  viewport={{ once: true, amount: 0.12 }}
+                  transition={{
+                    duration: 0.34,
+                    delay: Math.min(index * 0.035, 0.24),
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  whileHover={{ y: -4, scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  className="surface-card text-right rounded-xl bg-[#0D0D0D] border border-white/12 hover:border-white/45 p-5 space-y-3 flex flex-col justify-between transition-colors"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/8 border border-white/12">
+                        {tool.icon}
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-400" dir="ltr">
+                        {tool.tag}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-sm font-bold text-white">{tool.title}</h3>
+                    <p className="text-xs text-zinc-400 leading-relaxed">{tool.summary}</p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-white pt-1">
+                    معاينة التفاصيل
+                    <ArrowLeft className="h-3 w-3 text-white" aria-hidden="true" />
+                  </span>
+                </motion.button>
+              ))}
+            </div>
           </div>
         </section>
 
-        {/* Primary vs Sub-Accounts + Security & Uptime Guarantee */}
-        <section className="border-t border-white/10 bg-[#060606] py-14">
-          <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div
-              id="accounts"
-              className="rounded-2xl border border-white/12 bg-[#0A0A0A] p-6 space-y-4"
-            >
-              <div className="flex items-center gap-2.5 text-white">
-                <Users className="h-5 w-5 text-emerald-400 shrink-0" aria-hidden="true" />
-                <h2 className="font-display text-lg font-bold">
-                  نظام الحساب الأساسي والحسابات الفرعية
-                </h2>
-              </div>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                عند إضافة أول حساب يصبح تلقائياً الحساب الأساسي (Primary) للواجهة والحالة الرئيسية، وعند إضافة حسابات أخرى تبقى فرعية (Secondary) لإنجاز الكويستات أو دخول الرومات دون تغيير حسابك الأساسي إلا بقرارك.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
-                <div className="rounded-xl bg-black border border-white/10 p-3.5 space-y-1">
-                  <p className="font-bold text-emerald-400">الحساب الأساسي</p>
-                  <p className="text-zinc-400">
-                    يتحكم بالبروفايل الرئيسي، البث، الروم الأساسي، ويشارك مع البقية في الكويستات.
-                  </p>
-                </div>
-                <div className="rounded-xl bg-black border border-white/10 p-3.5 space-y-1">
-                  <p className="font-bold text-white">الحسابات الفرعية</p>
-                  <p className="text-zinc-400">
-                    تنجز مهامها وتبقى بالرومات الصوتية بالتوازي أو كمراقب بث لحسابك الأساسي.
-                  </p>
-                </div>
-              </div>
+        {/* SECTION 5: Core Capabilities + Accounts & Security */}
+        <section id="security" className="scroll-mt-16 border-t border-white/10 bg-[#050505] py-16">
+          <div className="max-w-7xl mx-auto px-5 sm:px-8 space-y-10">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[
+                {
+                  icon: <Clock className="h-4 w-4 text-white" aria-hidden="true" />,
+                  title: 'مجدول القنوات + الإيمبد والتوقيت',
+                  desc: 'إرسال رسائل مجدولة 24/7، تصميم رسائل Embed احترافية، وتوليد أكواد التوقيت التفاعلية <t:UNIX:R>.',
+                },
+                {
+                  icon: <Layers className="h-4 w-4 text-white" aria-hidden="true" />,
+                  title: 'البروفايل، الشارات، والنسخ الاحتياطي',
+                  desc: 'استعراض شاراتك وتعديل الاسم والبايو والأفاتار مع حفظ نسخة احتياطية قبل أي تغيير.',
+                },
+                {
+                  icon: <KeyRound className="h-4 w-4 text-white" aria-hidden="true" />,
+                  title: 'تصدير استضافة Java مستقلة',
+                  desc: 'احصل على مشروع Java 17 كامل مع لوحة تحكم لتشغيل بوتك وحساباتك على أي VPS.',
+                },
+              ].map((card, i) => (
+                <motion.article
+                  key={card.title}
+                  initial={{ opacity: 0, y: 20, scale: 0.96 }}
+                  whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{ duration: 0.34, delay: i * 0.06 }}
+                  className="surface-card rounded-xl bg-[#0D0D0D] border border-white/12 p-5 space-y-2.5"
+                >
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/8 border border-white/12">
+                    {card.icon}
+                  </div>
+                  <h3 className="font-display text-sm font-bold text-white">{card.title}</h3>
+                  <p className="text-xs text-zinc-400 leading-relaxed">{card.desc}</p>
+                </motion.article>
+              ))}
             </div>
 
-            <div
-              id="security"
-              className="rounded-2xl border border-white/12 bg-[#0A0A0A] p-6 space-y-4"
-            >
-              <div className="flex items-center gap-2.5 text-white">
-                <Lock className="h-5 w-5 text-emerald-400 shrink-0" aria-hidden="true" />
-                <h2 className="font-display text-lg font-bold">
-                  خزنة AES-256 وحفظ دائم على حسابك
-                </h2>
-              </div>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                تُشفَّر جميع التوكنات بمعيار AES-256-GCM وتُعزل داخل مساحة مخصصة لهويتك فقط، كما تُحفظ إعداداتك وتقدمك سحابياً عند الدخول بجوجل وتستمر بالعمل حتى مع إغلاق المتصفح عند ربط رابط الفحص بـ UptimeRobot.
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10 text-xs text-zinc-400">
-                <span>مزامنة فورية بين جلسة ديسكورد وجوجل</span>
-                <button
-                  type="button"
-                  onClick={scrollToSignIn}
-                  className="font-bold text-white hover:underline whitespace-nowrap"
-                >
-                  الانتقال لتسجيل الدخول ↑
-                </button>
-              </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <motion.div
+                id="accounts"
+                initial={{ opacity: 0, y: 24 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.38 }}
+                className="rounded-2xl border border-white/12 bg-[#0D0D0D] p-6 space-y-4"
+              >
+                <div className="flex items-center gap-2.5 text-white">
+                  <Users className="h-5 w-5 text-white shrink-0" aria-hidden="true" />
+                  <h2 className="font-display text-lg font-bold">
+                    نظام الحساب الأساسي والحسابات الفرعية
+                  </h2>
+                </div>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  عند إضافة أول حساب يصبح تلقائياً الحساب الأساسي (Primary) للواجهة والحالة الرئيسية، وعند إضافة حسابات أخرى تبقى فرعية (Secondary) لإنجاز الكويستات أو دخول الرومات دون تغيير حسابك الأساسي إلا بقرارك.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
+                  <div className="rounded-xl bg-black/80 border border-white/10 p-3.5 space-y-1">
+                    <p className="font-bold text-white">الحساب الأساسي</p>
+                    <p className="text-zinc-400">
+                      يتحكم بالبروفايل الرئيسي، البث، الروم الأساسي، ويشارك مع البقية في الكويستات.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-black/80 border border-white/10 p-3.5 space-y-1">
+                    <p className="font-bold text-zinc-200">الحسابات الفرعية</p>
+                    <p className="text-zinc-400">
+                      تنجز مهامها وتبقى بالرومات الصوتية بالتوازي أو كمراقب بث لحسابك الأساسي.
+                    </p>
+                  </div>
+                </div>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 24 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.38, delay: 0.08 }}
+                className="rounded-2xl border border-white/12 bg-[#0D0D0D] p-6 space-y-4 flex flex-col justify-between"
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2.5 text-white">
+                    <Lock className="h-5 w-5 text-white shrink-0" aria-hidden="true" />
+                    <h2 className="font-display text-lg font-bold">
+                      خزنة AES-256 وحفظ دائم على حسابك
+                    </h2>
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    تُشفَّر جميع التوكنات بمعيار AES-256-GCM وتُعزل داخل مساحة مخصصة لهويتك فقط، كما تُحفظ إعداداتك وتقدمك سحابياً عند الدخول بجوجل وتستمر بالعمل حتى مع إغلاق المتصفح عند ربط رابط الفحص بـ UptimeRobot.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10 text-xs text-zinc-400">
+                  <span>مزامنة فورية بين جلسة ديسكورد وجوجل</span>
+                  <button
+                    type="button"
+                    onClick={scrollToSignIn}
+                    className="font-bold text-white hover:underline whitespace-nowrap"
+                  >
+                    الانتقال لتسجيل الدخول ↑
+                  </button>
+                </div>
+              </motion.div>
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-white/10 bg-black py-6">
+      <footer className="border-t border-white/10 bg-[#050505] py-6">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
           <span className="font-display font-bold text-zinc-300" dir="ltr">
             Damnit
           </span>
-          <span>حماية AES-256-GCM · درع منع الليميت · استمرارية 24/7</span>
+          <span>حماية AES-256-GCM · درع منع الليميت · +12 أداة ديسكورد · استمرارية 24/7</span>
         </div>
       </footer>
+
+      {/* Interactive Tool Details Pop-Up Modal */}
+      <AnimatePresence>
+        {activePopupTool && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setActivePopupTool(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          >
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label={activePopupTool.title}
+              initial={{ opacity: 0, scale: 0.9, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+              onClick={(e) => e.stopPropagation()}
+              data-testid="tool-detail-popup"
+              className="w-full max-w-lg rounded-2xl border border-white/25 bg-[#0D0D0D] p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/8 border border-white/15">
+                    {activePopupTool.icon}
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-mono text-zinc-400" dir="ltr">
+                      {activePopupTool.tag}
+                    </p>
+                    <h3 className="font-display text-base font-bold text-white">
+                      {activePopupTool.title}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActivePopupTool(null)}
+                  aria-label="إغلاق المعاينة"
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                {activePopupTool.summary}
+              </p>
+
+              <ul className="space-y-2.5 text-xs text-zinc-200">
+                {activePopupTool.details.map((line) => (
+                  <li key={line} className="flex items-start gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-white shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setActivePopupTool(null)}
+                  className="rounded-lg border border-white/15 px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white"
+                >
+                  إغلاق
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePopupTool(null);
+                    scrollToSignIn();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200"
+                >
+                  <span>تسجيل الدخول لاستخدام الأداة</span>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Interactive Live Server Status Pop-Up Modal */}
+      <AnimatePresence>
+        {serverPopupOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setServerPopupOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          >
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="حالة خادم ديميت المباشرة"
+              initial={{ opacity: 0, scale: 0.9, y: 18 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+              onClick={(e) => e.stopPropagation()}
+              data-testid="server-detail-popup"
+              className="w-full max-w-lg rounded-2xl border border-white/25 bg-[#0D0D0D] p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
+                    alt="Damnit"
+                    className="h-10 w-10 rounded-full object-cover border border-white/30"
+                  />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      حالة محرك Damnit والاتصال 24/7
+                    </h3>
+                    <p className="text-[11px] font-mono text-zinc-400" dir="ltr">
+                      GATEWAY · VOICE WS · ANTI-LIMIT
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setServerPopupOpen(false)}
+                  aria-label="إغلاق"
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl bg-black border border-white/10 p-3.5">
+                  <span className="text-zinc-400 block">فحص الكويستات</span>
+                  <span className="font-bold text-white mt-1 block">كل 30 ثانية تلقائياً</span>
+                </div>
+                <div className="rounded-xl bg-black border border-white/10 p-3.5">
+                  <span className="text-zinc-400 block">حماية الحساب</span>
+                  <span className="font-bold text-white mt-1 block">AES-256 + Anti-Limit</span>
+                </div>
+                <div className="rounded-xl bg-black border border-white/10 p-3.5">
+                  <span className="text-zinc-400 block">استمرارية الروم</span>
+                  <span className="font-bold text-white mt-1 block">إعادة دخول فورية 24/7</span>
+                </div>
+                <div className="rounded-xl bg-black border border-white/10 p-3.5">
+                  <span className="text-zinc-400 block">الأدوات المتقدمة</span>
+                  <span className="font-bold text-white mt-1 block">+12 أداة مدمجة</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setServerPopupOpen(false)}
+                  className="rounded-lg border border-white/15 px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white"
+                >
+                  إغلاق
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setServerPopupOpen(false);
+                    scrollToSignIn();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200"
+                >
+                  <span>دخول للتحكم الآن</span>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

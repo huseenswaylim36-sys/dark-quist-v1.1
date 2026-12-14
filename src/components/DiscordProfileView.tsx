@@ -500,7 +500,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 whitespace-nowrap shrink-0"
                 >
-                  <Download className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  <Download className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   {downloadingKey === 'hero-banner' ? 'جاري التحميل...' : 'تحميل البنر'}
                 </button>
               )}
@@ -566,7 +566,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             </p>
           )}
           {profileMsg && (
-            <p className="mb-4 text-xs text-emerald-400 font-medium">{profileMsg}</p>
+            <p className="mb-4 text-xs text-white font-medium">{profileMsg}</p>
           )}
           {profileWarning && (
             <p className="mb-4 text-xs text-amber-300 font-medium">{profileWarning}</p>
@@ -664,8 +664,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               </div>
 
               <div className="rounded-xl bg-black border border-white/10 p-4 flex items-center gap-3.5">
-                <div className="h-11 w-11 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                  <Gamepad2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+                <div className="h-11 w-11 rounded-lg bg-white/15 border border-white/30 flex items-center justify-center shrink-0">
+                  <Gamepad2 className="h-5 w-5 text-white" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs text-zinc-400">شارة الألعاب وساعات اللعب</p>
@@ -699,7 +699,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               <div className="rounded-xl bg-black border border-white/10 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-white flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                    <CheckCircle2 className="h-4 w-4 text-white" aria-hidden="true" />
                     شارات حسابك الفعلية كما يرجعها ديسكورد ({badges.length})
                   </h3>
                   <span className="text-[11px] text-zinc-400">
@@ -716,7 +716,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     {badges.map((b) => (
                       <div
                         key={b.id}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#0A0A0A] border border-emerald-500/35 px-3 py-1.5"
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#0A0A0A] border border-white/30 px-3 py-1.5"
                       >
                         {b.iconUrl ? (
                           <img
@@ -726,7 +726,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                             className="h-5 w-5 object-contain shrink-0"
                           />
                         ) : (
-                          <Award className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                          <Award className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
                         )}
                         <span className="text-xs font-medium text-white">{b.description}</span>
                       </div>
@@ -786,7 +786,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               {extraAccountBadges.map((badge) => (
                 <div
                   key={badge.id}
-                  className="flex items-start gap-3 rounded-lg bg-black border border-emerald-500/35 p-3"
+                  className="flex items-start gap-3 rounded-lg bg-black border border-white/30 p-3"
                 >
                   {badge.iconUrl ? (
                     <img
@@ -796,16 +796,16 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                       className="h-8 w-8 object-contain shrink-0"
                     />
                   ) : (
-                    <Award className="h-7 w-7 text-emerald-400 shrink-0" aria-hidden="true" />
+                    <Award className="h-7 w-7 text-white shrink-0" aria-hidden="true" />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-white truncate">
                         {badge.description}
                       </p>
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
                     </div>
-                    <p className="text-xs text-emerald-400 mt-0.5">مفتوحة في حسابك</p>
+                    <p className="text-xs text-zinc-200 mt-0.5">مفتوحة في حسابك</p>
                   </div>
                 </div>
               ))}
@@ -818,7 +818,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     key={item.id}
                     className={`flex items-start gap-3 rounded-lg bg-black border p-3 transition-colors ${
                       item.unlocked
-                        ? 'border-emerald-500/35'
+                        ? 'border-white/30'
                         : 'border-white/12 opacity-75'
                     }`}
                   >
@@ -839,7 +839,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                           {item.titleAr}
                         </p>
                         {item.unlocked ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
                         ) : (
                           <Lock className="h-3.5 w-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
                         )}
@@ -1008,7 +1008,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           {(profileError || profileMsg || profileWarning) && (
             <div className="rounded-lg bg-black border border-white/10 p-3 space-y-1 text-xs">
               {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
-              {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
+              {profileMsg && <p className="text-white font-medium">{profileMsg}</p>}
               {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
             </div>
           )}
@@ -1072,7 +1072,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white"
                 >
                   {copiedId === v.id ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <Check className="h-3.5 w-3.5 text-white" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
@@ -1131,7 +1131,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         {(profileError || profileMsg || profileWarning) && (
           <div className="rounded-lg bg-black border border-white/10 p-3 space-y-1 text-xs">
             {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
-            {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
+            {profileMsg && <p className="text-white font-medium">{profileMsg}</p>}
             {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
           </div>
         )}
@@ -1237,7 +1237,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     }
                     className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
                   >
-                    <Download className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                    <Download className="h-3 w-3 text-white" aria-hidden="true" />
                     تحميل البنر
                   </button>
                 </div>
@@ -1330,7 +1330,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
         {(profileError || profileMsg || profileWarning) && (
           <div className="rounded-lg bg-black border border-white/10 p-3 space-y-1 text-xs">
             {profileError && <p role="alert" className="text-red-400 font-medium">{profileError}</p>}
-            {profileMsg && <p className="text-emerald-400 font-medium">{profileMsg}</p>}
+            {profileMsg && <p className="text-white font-medium">{profileMsg}</p>}
             {profileWarning && <p className="text-amber-300 font-medium">{profileWarning}</p>}
           </div>
         )}
@@ -1455,7 +1455,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                           }
                           className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
                         >
-                          <Download className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                          <Download className="h-3 w-3 text-white" aria-hidden="true" />
                           تحميل البنر
                         </button>
                       ) : (

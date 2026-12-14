@@ -314,13 +314,13 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
       <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start gap-3">
-            <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <ShieldCheck className="h-5 w-5 text-white shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-sm font-bold text-white">
                   خزنة الأمان والتشفير الدائم واتصال 24/7
                 </h2>
-                <span className="text-[11px] font-mono text-emerald-300">
+                <span className="text-[11px] font-mono text-zinc-200">
                   · {security?.cipherSuite || 'AES-256-GCM'}
                 </span>
               </div>
@@ -375,7 +375,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
           </div>
           <div className="rounded-lg bg-black border border-white/10 px-3 py-2">
             <span className="text-[11px] text-zinc-400 block">حماية الخزنة</span>
-            <span className="font-semibold text-emerald-400">مشفّر ومعزول</span>
+            <span className="font-semibold text-white">مشفّر ومعزول</span>
           </div>
           <div className="rounded-lg bg-black border border-white/10 px-3 py-2">
             <span className="text-[11px] text-zinc-400 block">وضع الثبات الدائم</span>
@@ -397,7 +397,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
         </div>
 
         {vaultBanner && (
-          <p className="text-xs text-emerald-300 font-medium">{vaultBanner}</p>
+          <p className="text-xs text-white font-medium">{vaultBanner}</p>
         )}
 
         {/* 24/7 Keep-Alive Endpoint + Portable Encrypted .damnit Vault */}
@@ -405,7 +405,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
           <div className="rounded-lg bg-black border border-white/10 p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                <Globe className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <Globe className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                 رابط الثبات الدائم 24/7 (Keep-Alive Ping)
               </span>
               <button
@@ -415,7 +415,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
               >
                 {copiedPingUrl ? (
                   <>
-                    <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                    <Check className="h-3 w-3 text-white" aria-hidden="true" />
                     تم النسخ
                   </>
                 ) : (
@@ -440,7 +440,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
           <div className="rounded-lg bg-black border border-white/10 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                <Lock className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <Lock className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                 نسخة احتياطية مشفرة محمولة (.damnit)
               </span>
               {showLinkGoogle && onLinkGoogle && (
@@ -491,7 +491,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 </label>
               )}
             </div>
-            {backupMsg && <p className="text-[11px] text-emerald-300">{backupMsg}</p>}
+            {backupMsg && <p className="text-[11px] text-white">{backupMsg}</p>}
             {backupError && <p className="text-[11px] text-red-400">{backupError}</p>}
           </div>
         </div>
@@ -562,7 +562,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
               </p>
             )}
             {userSuccess && (
-              <p className="text-xs text-emerald-300 font-medium">{userSuccess}</p>
+              <p className="text-xs text-white font-medium">{userSuccess}</p>
             )}
           </div>
           <button
@@ -590,7 +590,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
               </h3>
               <span
                 className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                  bot.connected ? 'text-emerald-400' : 'text-zinc-400'
+                  bot.connected ? 'text-white' : 'text-zinc-400'
                 }`}
               >
                 {bot.connected ? bot.username : 'اختياري'}
@@ -690,14 +690,14 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                       }
                       alt={acc.username}
                       referrerPolicy="no-referrer"
-                      className="h-10 w-10 rounded-lg object-cover border border-white/10 shrink-0"
+                      className="h-10 w-10 rounded-full object-cover border border-white/15 shrink-0"
                     />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white truncate flex flex-wrap items-center gap-2">
                         <span>{acc.globalName || acc.username}</span>
                         <span
                           className={`text-[11px] font-semibold ${
-                            isPrimary ? 'text-emerald-400' : 'text-zinc-400'
+                            isPrimary ? 'text-white' : 'text-zinc-400'
                           }`}
                         >
                           · {isPrimary ? 'حساب أساسي (القيادة والحالة)' : 'حساب فرعي (مهام وصوت)'}
@@ -709,7 +709,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                         <span
                           className={
                             acc.gatewayStatus === 'ready'
-                              ? 'text-emerald-400 font-medium inline-flex items-center gap-1'
+                              ? 'text-white font-medium inline-flex items-center gap-1'
                               : acc.gatewayStatus === 'error'
                                 ? 'text-red-400'
                                 : 'text-amber-300'
@@ -723,7 +723,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                               : 'جاري المزامنة'}
                         </span>
                         {(acc.safePacingActive || acc.rateLimitedUntil) && (
-                          <span className={acc.rateLimitedUntil ? 'text-amber-300' : 'text-emerald-300'}>
+                          <span className={acc.rateLimitedUntil ? 'text-amber-300' : 'text-zinc-200'}>
                             · {acc.rateLimitedUntil ? 'تبريد حماية نشط' : 'درع الليميت نشط'}
                           </span>
                         )}
@@ -744,7 +744,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                             setPromotingId(null);
                           }
                         }}
-                        className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap"
+                        className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 whitespace-nowrap"
                       >
                         {promotingId === acc.id ? 'جاري الترقية...' : 'تعيين كأساسي'}
                       </button>
@@ -827,7 +827,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
             >
               {copied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                   تم النسخ
                 </>
               ) : (
@@ -896,7 +896,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
             });
             const levelColor =
               entry.level === 'success'
-                ? 'text-emerald-400'
+                ? 'text-white'
                 : entry.level === 'warning'
                   ? 'text-amber-400'
                   : entry.level === 'error'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { Menu, Play, Radio } from 'lucide-react';
+import { Command, LayoutDashboard, ListChecks, Menu, Play, PlugZap, Radio, RefreshCw, Sparkles, UserCheck, Wrench, X } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AccountToolsView } from './components/AccountToolsView';
 import { AuthGateView } from './components/AuthGateView';
@@ -84,6 +84,7 @@ function writeLocalOwnerMirror(
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('quests');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [quickPopupOpen, setQuickPopupOpen] = useState(false);
   const [engineState, setEngineState] = useState<AppEngineState | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
@@ -115,6 +116,19 @@ export default function App() {
   useEffect(() => {
     latestStateRef.current = engineState;
   }, [engineState]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickPopupOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setQuickPopupOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const persistLocalVault = useCallback(
     async (ownerKey: string | null, state: AppEngineState | null) => {
@@ -1688,7 +1702,16 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setQuickPopupOpen(true)}
+                data-testid="quick-launcher-btn"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/6 hover:bg-white/12 px-3 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <Command className="h-3.5 w-3.5 text-white" aria-hidden="true" />
+                <span className="hidden sm:inline">انتقال سريع</span>
+              </button>
               {activeTab === 'quests' ? (
                 selectedAccount ? (
                   <button
@@ -1919,6 +1942,86 @@ export default function App() {
             </AnimatePresence>
           </main>
         </div>
+
+        {/* Animated Quick Command Pop-Up Modal */}
+        <AnimatePresence>
+          {quickPopupOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+              onClick={() => setQuickPopupOpen(false)}
+            >
+              <motion.div
+                role="dialog"
+                aria-modal="true"
+                aria-label="الانتقال والأوامر السريعة"
+                initial={{ opacity: 0, scale: 0.93, y: 14 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-xl rounded-2xl border border-white/20 bg-[#0A0B0D] p-5 sm:p-6 space-y-5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2.5">
+                    <Command className="h-4 w-4 text-white" aria-hidden="true" />
+                    <h2 className="font-display text-sm font-bold text-white">
+                      نافذة الانتقال والأدوات السريعة
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuickPopupOpen(false)}
+                    aria-label="إغلاق النافذة"
+                    className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {[
+                    { id: 'overview' as const, label: 'النظرة الشاملة والقيادة', icon: <LayoutDashboard className="h-4 w-4 text-white" /> },
+                    { id: 'quests' as const, label: 'مهام وكويستات ديسكورد', icon: <ListChecks className="h-4 w-4 text-white" /> },
+                    { id: 'presence' as const, label: 'استوديو الحالات والأنشطة', icon: <Sparkles className="h-4 w-4 text-white" /> },
+                    { id: 'profile' as const, label: 'البروفايل والشارات', icon: <UserCheck className="h-4 w-4 text-white" /> },
+                    { id: 'voice' as const, label: 'الروم الصوتي 24/7 والبث', icon: <Radio className="h-4 w-4 text-white" /> },
+                    { id: 'tools' as const, label: 'الأدوات الذكية (+10 أدوات جديدة)', icon: <Wrench className="h-4 w-4 text-white" /> },
+                    { id: 'connect' as const, label: 'إدارة الحسابات واستضافة Java', icon: <PlugZap className="h-4 w-4 text-white" /> },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setQuickPopupOpen(false);
+                      }}
+                      className="flex items-center gap-3 rounded-xl border border-white/12 bg-black p-3 text-right text-xs font-semibold text-white hover:border-white/30 hover:bg-white/8 transition-colors"
+                    >
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleReconnectAll();
+                      setQuickPopupOpen(false);
+                    }}
+                    className="flex items-center gap-3 rounded-xl border border-white/30 bg-white text-black p-3 text-right text-xs font-bold hover:bg-zinc-200 transition-colors"
+                  >
+                    <RefreshCw className="h-4 w-4 shrink-0" />
+                    <span>إعادة وصل جميع الحسابات 24/7</span>
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

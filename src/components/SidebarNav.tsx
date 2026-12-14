@@ -166,7 +166,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <img
               src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
               alt="Damnit"
-              className="h-10 w-10 rounded-xl object-cover border border-white/25 bg-black shrink-0"
+              className="h-10 w-10 rounded-full object-cover border border-white/30 bg-black shrink-0"
             />
             <div>
               <span
@@ -252,7 +252,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             }
             alt={authUserLabel}
             referrerPolicy="no-referrer"
-            className="h-9 w-9 rounded-lg object-cover border border-white/20 shrink-0 bg-black"
+            className="h-9 w-9 rounded-full object-cover border border-white/25 shrink-0 bg-black"
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-white truncate">
@@ -270,9 +270,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-1.5 text-[11px] text-emerald-300">
+        <div className="flex items-center justify-between rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-zinc-200">
           <span>حماية AES-256 · اتصال 24/7</span>
-          <span className="font-mono text-[10px]" dir="ltr">
+          <span className="font-mono text-[10px] text-white" dir="ltr">
             LOCKED
           </span>
         </div>

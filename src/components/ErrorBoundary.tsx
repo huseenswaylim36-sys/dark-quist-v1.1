@@ -29,7 +29,7 @@ export class ErrorBoundary extends React.Component<
             <img
               src="/assets/aistudio/damnit_avatar_3_4048e908.gif"
               alt="Damnit"
-              className="h-14 w-14 rounded-xl object-cover border border-white/20 mx-auto"
+              className="h-14 w-14 rounded-full object-cover border border-white/30 mx-auto"
             />
             <h1 className="font-display text-lg font-bold text-white">
               تعذر تحميل لوحة Damnit
