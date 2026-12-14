@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   formatDuration,
@@ -31,6 +33,7 @@ import type {
 interface QuestsViewProps {
   accounts: ManagedAccountSummary[];
   selectedAccount: ManagedAccountSummary | null;
+  primaryAccount?: ManagedAccountSummary | null;
   presence: PresenceConfig;
   safeQuestMode: boolean;
   autoSolveNewQuests: boolean;
@@ -44,6 +47,9 @@ interface QuestsViewProps {
   onToggleAutoSolveQuests: (enabled: boolean) => Promise<void>;
   onToggleIncludeDesktopPlay: (enabled: boolean) => Promise<void>;
   onToggleQuest: (questId: string) => void;
+  onToggleAccountQuest?: (accountId: string, questId: string) => void;
+  onStartAllAccountQuests?: (accountId: string) => Promise<void>;
+  onStartAllAccountsQuests?: () => Promise<void>;
   onGoPresence: () => void;
 }
 
@@ -52,6 +58,7 @@ type FilterTab = 'all' | 'incomplete' | QuestStatus;
 export const QuestsView: React.FC<QuestsViewProps> = ({
   accounts,
   selectedAccount,
+  primaryAccount,
   presence,
   safeQuestMode,
   autoSolveNewQuests,
@@ -65,6 +72,9 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   onToggleAutoSolveQuests,
   onToggleIncludeDesktopPlay,
   onToggleQuest,
+  onToggleAccountQuest,
+  onStartAllAccountQuests,
+  onStartAllAccountsQuests,
   onGoPresence,
 }) => {
   const [tokenInput, setTokenInput] = useState('');
@@ -73,6 +83,8 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   const [connecting, setConnecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [togglingAuto, setTogglingAuto] = useState(false);
+  const [startingAccountAll, setStartingAccountAll] = useState(false);
+  const [startingAllAccounts, setStartingAllAccounts] = useState(false);
   const [countdownSec, setCountdownSec] = useState<number | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('all');
@@ -262,18 +274,32 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
     { id: 'completed', label: 'المنجزة', count: counts.completed },
   ];
 
+  const totalRunningAllAccounts = useMemo(
+    () =>
+      accounts.reduce(
+        (sum, acc) => sum + acc.quests.filter((q) => q.status === 'running').length,
+        0
+      ),
+    [accounts]
+  );
+
   return (
-    <div className="space-y-7">
-      {/* Multi-Account Switcher & Quick Add */}
+    <div className="space-y-6">
+      {/* Multi-Account Switcher, Concurrent Actions & Quick Add */}
       <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 ml-1">
               <Users className="h-3.5 w-3.5 text-white" aria-hidden="true" />
-              الحسابات المربوطة ({accounts.length}):
+              الحسابات ({accounts.length}):
             </span>
             {accounts.map((acc) => {
               const active = acc.id === selectedAccount.id;
+              const isPrimary =
+                acc.id === primaryAccount?.id ||
+                acc.role === 'primary' ||
+                (!primaryAccount && accounts[0]?.id === acc.id);
+              const accRunning = acc.quests.filter((q) => q.status === 'running').length;
               return (
                 <button
                   key={acc.id}
@@ -281,34 +307,88 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   onClick={() => void onSelectAccount(acc.id)}
                   className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-white/20 border-white/60 text-white'
-                      : 'bg-black border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                      ? 'bg-white text-black border-white font-semibold'
+                      : 'bg-black border-white/12 text-zinc-300 hover:border-white/30 hover:text-white'
                   }`}
                 >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      acc.gatewayStatus === 'ready'
-                        ? 'bg-emerald-400'
-                        : acc.gatewayStatus === 'connecting'
-                          ? 'bg-amber-400'
-                          : 'bg-zinc-500'
-                    }`}
-                    aria-hidden="true"
-                  />
                   <span>{acc.globalName || acc.username}</span>
+                  <span
+                    className={`text-[10px] ${
+                      active
+                        ? 'text-zinc-700'
+                        : isPrimary
+                          ? 'text-emerald-400'
+                          : 'text-zinc-500'
+                    }`}
+                  >
+                    {isPrimary ? 'أساسي' : 'فرعي'}
+                    {accRunning > 0 ? ` · ${accRunning} نشط` : ''}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowAddAccountBox((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            إضافة حساب آخر
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onStartAllAccountQuests && counts.incomplete > 0 && (
+              <button
+                type="button"
+                disabled={startingAccountAll}
+                onClick={async () => {
+                  setStartingAccountAll(true);
+                  try {
+                    await onStartAllAccountQuests(selectedAccount.id);
+                  } finally {
+                    setStartingAccountAll(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/8 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Zap className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                {startingAccountAll ? 'جاري البدء...' : 'تشغيل مهام هذا الحساب'}
+              </button>
+            )}
+            {onStartAllAccountsQuests && accounts.length > 1 && (
+              <button
+                type="button"
+                disabled={startingAllAccounts}
+                data-testid="start-all-accounts-quests"
+                onClick={async () => {
+                  setStartingAllAccounts(true);
+                  try {
+                    await onStartAllAccountsQuests();
+                  } finally {
+                    setStartingAllAccounts(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                {startingAllAccounts ? 'جاري التشغيل للجميع...' : 'تشغيل المهام لجميع الحسابات معاً'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAddAccountBox((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-black px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              إضافة حساب
+            </button>
+          </div>
+        </div>
+
+        {/* Anti-Limit Safety Shield HUD */}
+        <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+            <span>
+              درع منع الليميت مفعّل · طابور طلبات آمن وبصمة عميل موحدة لمنع تسجيل الخروج المفاجئ
+            </span>
+          </div>
+          <span className="font-mono-tabular text-zinc-400">
+            قيد الإنجاز بجميع الحسابات: {totalRunningAllAccounts}
+          </span>
         </div>
 
         {showAddAccountBox && (
@@ -321,7 +401,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               autoComplete="off"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="الصق توكن الحساب الإضافي هنا..."
+              placeholder="الصق توكن الحساب الإضافي (يُضاف كحساب فرعي)..."
               className="flex-1 rounded-lg bg-black border border-white/12 px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
             />
             <button
@@ -658,17 +738,20 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           aria-label="مهام حساب ديسكورد"
           className="grid grid-cols-1 md:grid-cols-2 gap-5"
         >
-          {filteredQuests.map((quest) => {
+          {filteredQuests.map((quest, idx) => {
             const percent = getQuestProgressPercent(quest);
             const remaining = Math.max(0, quest.targetSeconds - quest.progressSeconds);
             const isCompleted = quest.status === 'completed';
             const isRunning = quest.status === 'running';
 
             return (
-              <article
+              <motion.article
                 key={quest.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, delay: Math.min(idx * 0.03, 0.18) }}
                 data-testid={`quest-card-${quest.id}`}
-                className="rounded-xl bg-[#0A0A0A] border border-white/12 overflow-hidden flex flex-col justify-between transition-colors hover:border-white/15"
+                className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 overflow-hidden flex flex-col justify-between"
               >
                 <div>
                   <div className="relative h-44 w-full bg-[#141414] overflow-hidden">
@@ -811,7 +894,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onToggleQuest(quest.id)}
+                      onClick={() =>
+                        onToggleAccountQuest
+                          ? onToggleAccountQuest(selectedAccount.id, quest.id)
+                          : onToggleQuest(quest.id)
+                      }
                       className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                         isRunning
                           ? 'bg-white/10 text-white hover:bg-white/15'
@@ -832,7 +919,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                     </button>
                   )}
                 </div>
-              </article>
+              </motion.article>
             );
           })}
         </section>

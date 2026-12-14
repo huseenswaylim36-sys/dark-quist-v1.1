@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { ChannelSchedulerPanel } from './tools/ChannelSchedulerPanel';
+import { EmbedAndTimestampStudio } from './tools/EmbedAndTimestampStudio';
 import { InviteAndAssetsLab } from './tools/InviteAndAssetsLab';
 import type {
   AccountGuildInspectorEntry,
@@ -56,7 +57,7 @@ interface AccountToolsViewProps {
   onGoConnect: () => void;
 }
 
-type ToolsSection = 'inspector' | 'explorer' | 'automation' | 'scheduler' | 'invites' | 'cleaner';
+type ToolsSection = 'inspector' | 'explorer' | 'scheduler' | 'embed' | 'invites' | 'automation' | 'cleaner';
 
 const HYPESQUAD_HOUSES: Array<{ id: 1 | 2 | 3 | 0; label: string; subtitle: string; badgeUrl?: string }> = [
   {
@@ -599,6 +600,11 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
       icon: <Clock className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
+      id: 'embed',
+      label: 'الإيمبد والتوقيت',
+      icon: <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />,
+    },
+    {
       id: 'invites',
       label: 'فاحص الدعوات والإيموجيات',
       icon: <Link2 className="h-3.5 w-3.5" aria-hidden="true" />,
@@ -623,10 +629,10 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
-              مركز حساب ديسكورد المتكامل والأدوات الذكية
+              مركز حساب ديسكورد والأدوات الذكية
             </h2>
             <p className="text-xs text-zinc-400">
-              مفتش هوية الحساب الكامل، تبديل شارة HypeSquad، مستكشف السيرفرات والأصدقاء، تدوير الحالة التلقائي، تنبيهات Webhook، ومنظف رسائل الخاص.
+              فحص الحساب، إدارة السيرفرات، الجدولة التلقائية، استوديو الإيمبد والتوقيت، وتنظيف الخاص.
             </p>
           </div>
 
@@ -1661,6 +1667,15 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           tasks={scheduledMessages}
           authorizedFetch={authorizedFetch}
           onStateUpdate={onStateUpdate}
+        />
+      )}
+
+      {/* SECTION E2: Rich Embed & Dynamic Timestamp Studio */}
+      {section === 'embed' && (
+        <EmbedAndTimestampStudio
+          accounts={accounts}
+          selectedAccount={selectedAccount}
+          authorizedFetch={authorizedFetch}
         />
       )}
 

@@ -1630,10 +1630,49 @@ export function advanceStatusRotatorIfNeeded(
   };
 }
 
+export function resolveAccountRole(
+  accountId: string,
+  primaryAccountId: string | null | undefined,
+  accountIds: string[]
+): 'primary' | 'secondary' {
+  if (primaryAccountId && accountIds.includes(primaryAccountId)) {
+    return accountId === primaryAccountId ? 'primary' : 'secondary';
+  }
+  return accountIds[0] === accountId ? 'primary' : 'secondary';
+}
+
+export function getNextPrimaryAccountId(
+  currentPrimaryId: string | null | undefined,
+  accountIds: string[]
+): string | null {
+  if (accountIds.length === 0) return null;
+  if (currentPrimaryId && accountIds.includes(currentPrimaryId)) {
+    return currentPrimaryId;
+  }
+  return accountIds[0];
+}
+
+export function computeRateLimitBackoffMs(
+  remainingHeader: string | null | undefined,
+  resetAfterHeader: string | null | undefined,
+  retryAfterSeconds?: number | null
+): number {
+  if (typeof retryAfterSeconds === 'number' && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+    return Math.min(300_000, Math.max(5_000, Math.ceil((retryAfterSeconds + 2) * 1000)));
+  }
+  const rem = remainingHeader !== null && remainingHeader !== undefined ? Number(remainingHeader) : NaN;
+  const resetSec = resetAfterHeader !== null && resetAfterHeader !== undefined ? Number(resetAfterHeader) : NaN;
+  if (Number.isFinite(rem) && rem <= 0 && Number.isFinite(resetSec) && resetSec > 0) {
+    return Math.min(120_000, Math.max(1_200, Math.ceil((resetSec + 0.6) * 1000)));
+  }
+  return 0;
+}
+
 export function createInitialEngineState(): AppEngineState {
   return {
     accounts: [],
     selectedAccountId: null,
+    primaryAccountId: null,
     bot: {
       connected: false,
       username: null,

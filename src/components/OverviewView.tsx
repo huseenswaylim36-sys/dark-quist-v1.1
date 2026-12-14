@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   ArrowUpLeft,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
+  Globe,
   ListChecks,
   PlugZap,
   Radio,
@@ -33,6 +37,7 @@ import type { ActiveTab } from './SidebarNav';
 interface OverviewViewProps {
   accounts: ManagedAccountSummary[];
   selectedAccount: ManagedAccountSummary | null;
+  primaryAccount?: ManagedAccountSummary | null;
   bot: BotConnectionSummary;
   presence: PresenceConfig;
   voiceConfig: VoiceAnchorConfig;
@@ -43,21 +48,23 @@ interface OverviewViewProps {
   logs: AutomationLogEntry[];
   onSelectTab: (tab: ActiveTab) => void;
   onSelectAccount: (accountId: string) => Promise<void>;
+  onSetPrimaryAccount?: (accountId: string) => Promise<void>;
   onReconnectAll: () => Promise<void>;
   onBroadcastPresence: () => Promise<void>;
   onQuickStatus: (status: DiscordOnlineStatus) => Promise<void>;
 }
 
-const STATUS_LABELS: Record<DiscordOnlineStatus, { label: string; dot: string }> = {
-  online: { label: 'متصل (Online)', dot: 'bg-emerald-500' },
-  idle: { label: 'بالخارج (Idle)', dot: 'bg-amber-400' },
-  dnd: { label: 'مشغول (DND)', dot: 'bg-red-500' },
-  invisible: { label: 'مخفي (Invisible)', dot: 'bg-zinc-500' },
+const STATUS_LABELS: Record<DiscordOnlineStatus, { label: string }> = {
+  online: { label: 'متصل (Online)' },
+  idle: { label: 'بالخارج (Idle)' },
+  dnd: { label: 'مشغول (DND)' },
+  invisible: { label: 'مخفي (Invisible)' },
 };
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   accounts,
   selectedAccount,
+  primaryAccount,
   bot,
   presence,
   voiceConfig,
@@ -68,13 +75,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   logs,
   onSelectTab,
   onSelectAccount,
+  onSetPrimaryAccount,
   onReconnectAll,
   onBroadcastPresence,
   onQuickStatus,
 }) => {
   const [reconnecting, setReconnecting] = useState(false);
   const [broadcasting, setBroadcasting] = useState(false);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [copiedPing, setCopiedPing] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+
+  const uptimePingUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/uptime/ping` : '/api/uptime/ping';
 
   const readyAccounts = accounts.filter((a) => a.gatewayStatus === 'ready');
   const pingValues = readyAccounts
@@ -202,15 +215,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display text-base font-bold text-white">
-              مركز قيادة ديميت (Damnit Command Overview)
+              مركز قيادة ديميت
             </h2>
-            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-              خزنة مشفرة AES-256 · حماية 24/7
+            <span className="text-[11px] font-medium text-emerald-300">
+              · خزنة {security?.cipherSuite || 'AES-256'} · درع الليميت نشط
             </span>
           </div>
           <p className="text-xs text-zinc-400">
-            مراقبة حية لاتصال حساباتك، بث الحالة في ديسكورد، تقدم المهام التلقائي، وجلسات الروم الصوتي من شاشة واحدة.
+            متابعة اتصال حساباتك، بث الحالة، مهام 30 ثانية، والرومات الصوتية من شاشة واحدة.
           </p>
         </div>
 
@@ -292,7 +304,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>الحالة والبث الشخصي</span>
-            <span className={`h-2.5 w-2.5 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
+            <Sparkles className="h-4 w-4 text-emerald-400" aria-hidden="true" />
           </div>
           <p className="text-sm font-bold text-white truncate">
             {customStatusDisplay || activePresence[0]?.name || statusMeta.label}
@@ -374,6 +386,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div className="divide-y divide-white/10">
               {accounts.map((acc) => {
                 const isSelected = selectedAccount?.id === acc.id;
+                const isPrimary =
+                  acc.id === primaryAccount?.id ||
+                  acc.role === 'primary' ||
+                  (!primaryAccount && accounts[0]?.id === acc.id);
                 const done = acc.quests.filter((q) => q.status === 'completed').length;
                 return (
                   <div
@@ -388,8 +404,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         className="h-9 w-9 rounded-lg object-cover border border-white/15 bg-black shrink-0"
                       />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-white truncate">
-                          {acc.globalName || acc.username}
+                        <p className="text-xs font-bold text-white truncate flex flex-wrap items-center gap-1.5">
+                          <span>{acc.globalName || acc.username}</span>
+                          <span className={isPrimary ? 'text-emerald-400' : 'text-zinc-500'}>
+                            · {isPrimary ? 'أساسي' : 'فرعي'}
+                          </span>
                         </p>
                         <p className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-2">
                           <span dir="ltr">@{acc.username}</span>
@@ -418,17 +437,36 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void onSelectAccount(acc.id)}
-                      className={`rounded-lg px-3 py-1.5 text-[11px] font-medium whitespace-nowrap ${
-                        isSelected
-                          ? 'bg-white text-black'
-                          : 'border border-white/12 bg-black text-zinc-300 hover:text-white'
-                      }`}
-                    >
-                      {isSelected ? 'الحساب النشط' : 'تحديد'}
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!isPrimary && onSetPrimaryAccount && (
+                        <button
+                          type="button"
+                          disabled={promotingId === acc.id}
+                          onClick={async () => {
+                            setPromotingId(acc.id);
+                            try {
+                              await onSetPrimaryAccount(acc.id);
+                            } finally {
+                              setPromotingId(null);
+                            }
+                          }}
+                          className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {promotingId === acc.id ? 'ترقية...' : 'تعيين كأساسي'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void onSelectAccount(acc.id)}
+                        className={`rounded-lg px-3 py-1.5 text-[11px] font-medium whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-white text-black'
+                            : 'border border-white/12 bg-black text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {isSelected ? 'الحساب النشط' : 'عرض'}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -478,12 +516,57 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </section>
       </div>
 
+      {/* Honest 24/7 Server Wake & Sleep Protection Strip */}
+      <section className="rounded-xl bg-[#0A0A0A] border border-emerald-500/25 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <Globe className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-white">
+              تشغيل 24/7 حتى بعد إطفاء المتصفح أو سكون جهازك
+            </p>
+            <p className="text-[11px] text-zinc-400">
+              يستمر الخادم بالعمل بعد إغلاق المتصفح، لكن سحابة Cloud Run تدخل في وضع السكون بعد ~20 دقيقة دون طلبات خارجية. أضف رابط{' '}
+              <code dir="ltr" className="font-mono text-emerald-300">/api/uptime/ping</code> في{' '}
+              <span dir="ltr" className="text-white font-medium">UptimeRobot</span> كل 5 دقائق لإبقائه مستيقظاً للأبد.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(uptimePingUrl);
+              setCopiedPing(true);
+              setTimeout(() => setCopiedPing(false), 1800);
+            } catch {
+              // ignore clipboard fail
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-black hover:bg-zinc-200 whitespace-nowrap shrink-0"
+        >
+          {copiedPing ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              تم النسخ
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              نسخ رابط الفحص
+            </>
+          )}
+        </button>
+      </section>
+
       {/* Quick Module Shortcuts */}
       <section aria-label="أقسام المنصة" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {moduleCards.map((card) => (
-          <button
+        {moduleCards.map((card, idx) => (
+          <motion.button
             key={card.tab}
             type="button"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, delay: Math.min(idx * 0.04, 0.2) }}
             onClick={() => onSelectTab(card.tab)}
             className="surface-card group rounded-xl bg-[#0A0A0A] border border-white/12 p-5 text-right hover:border-white/40 flex flex-col justify-between gap-4"
           >
@@ -491,7 +574,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 border border-white/15">
                 {card.icon}
               </span>
-              <span className="rounded-md bg-black border border-white/12 px-2.5 py-1 text-[11px] text-zinc-300 font-medium">
+              <span className="text-[11px] text-zinc-300 font-medium">
                 {card.badge}
               </span>
             </div>
@@ -506,7 +589,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">{card.desc}</p>
             </div>
-          </button>
+          </motion.button>
         ))}
       </section>
     </div>

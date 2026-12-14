@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import {
   LayoutDashboard,
   ListChecks,
@@ -32,6 +33,7 @@ interface SidebarNavProps {
   onSelectTab: (tab: ActiveTab) => void;
   accounts: ManagedAccountSummary[];
   selectedAccount: ManagedAccountSummary | null;
+  primaryAccount: ManagedAccountSummary | null;
   bot: BotConnectionSummary;
   presence: PresenceConfig;
   voiceConnected: boolean;
@@ -52,6 +54,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onSelectTab,
   accounts,
   selectedAccount,
+  primaryAccount,
   bot,
   presence,
   voiceConnected,
@@ -136,7 +139,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     {
       id: 'tools',
       label: 'مركز الحساب والأدوات',
-      subtitle: 'المجدول 24/7 · الدعوات · الإيموجيات · التدوير',
+      subtitle: 'المجدول · الإيمبد والتوقيت · المنظف',
       icon: <Wrench className="h-4 w-4 shrink-0" />,
     },
     {
@@ -202,16 +205,24 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 type="button"
                 onClick={() => handleSelect(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-right transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                className={`relative w-full flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-right transition-colors overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                   active
-                    ? 'bg-white text-black font-semibold border border-white'
-                    : 'text-zinc-300 hover:bg-white/8 hover:text-white border border-transparent'
+                    ? 'text-black font-semibold'
+                    : 'text-zinc-300 hover:bg-white/8 hover:text-white'
                 }`}
               >
-                <span className={active ? 'text-black' : 'text-zinc-400'}>
+                {active && (
+                  <motion.span
+                    layoutId="sidebarActiveBg"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 rounded-lg bg-white"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className={`relative z-10 ${active ? 'text-black' : 'text-zinc-400'}`}>
                   {item.icon}
                 </span>
-                <span className="min-w-0 flex-1">
+                <span className="relative z-10 min-w-0 flex-1">
                   <span className="block text-sm font-medium whitespace-nowrap truncate">
                     {item.label}
                   </span>
@@ -234,6 +245,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           <img
             src={
               selectedAccount?.avatarUrl ||
+              primaryAccount?.avatarUrl ||
               discordOAuthUser?.avatarUrl ||
               authUserAvatar ||
               '/assets/aistudio/damnit_avatar_3_4048e908.gif'
@@ -249,10 +261,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 : authUserLabel}
             </p>
             <p className="text-[11px] text-zinc-400 truncate">
-              {selectedAccount
-                ? `${accounts.length} حساب مربوط · ${
-                    selectedAccount.gatewayStatus === 'ready' ? 'متصل 24/7' : 'مزامنة'
-                  }`
+              {primaryAccount
+                ? `الأساسي: @${primaryAccount.username} · ${accounts.length} مربوط`
                 : discordOAuthUser
                   ? `@${discordOAuthUser.username} · بانتظار التوكن`
                   : 'بانتظار وضع توكن ديسكورد'}

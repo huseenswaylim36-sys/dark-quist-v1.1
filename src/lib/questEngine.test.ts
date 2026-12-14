@@ -10,6 +10,7 @@ import {
   buildGatewayActivitiesPayload,
   computeActivityTimestamps,
   computeGamingAndStreamingSummary,
+  computeRateLimitBackoffMs,
   computeStreamingBadgeState,
   createDefaultActivityItem,
   createInitialEngineState,
@@ -22,6 +23,7 @@ import {
   getDefaultActivityButtonLabel,
   getDiscordAchievementCatalog,
   getEffectiveDurationSeconds,
+  getNextPrimaryAccountId,
   getNextScheduledMessageRun,
   isActivityTimerExpired,
   isDesktopPlayQuestType,
@@ -30,6 +32,7 @@ import {
   isQuestAutoSolveEligible,
   parseDiscordInviteCode,
   parseDiscordQuestsResponse,
+  resolveAccountRole,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
   startAllIncompleteQuests,
@@ -1024,3 +1027,25 @@ test('saveLastPublicOrigin and loadLastPublicOrigin persist public server origin
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('resolveAccountRole and getNextPrimaryAccountId preserve primary account and treat additional accounts as secondary', () => {
+  const ids = ['111', '222', '333'];
+  assert.equal(resolveAccountRole('111', null, ids), 'primary');
+  assert.equal(resolveAccountRole('222', null, ids), 'secondary');
+  assert.equal(resolveAccountRole('222', '222', ids), 'primary');
+  assert.equal(resolveAccountRole('111', '222', ids), 'secondary');
+
+  assert.equal(getNextPrimaryAccountId(null, []), null);
+  assert.equal(getNextPrimaryAccountId('999', ids), '111');
+  assert.equal(getNextPrimaryAccountId('222', ids), '222');
+});
+
+test('computeRateLimitBackoffMs calculates proactive header backoff and 429 retry-after bounds safely', () => {
+  assert.equal(computeRateLimitBackoffMs('5', '1.2'), 0);
+  assert.equal(computeRateLimitBackoffMs('0', '2'), 2600);
+  assert.equal(computeRateLimitBackoffMs('0', '0.1'), 1200);
+  assert.equal(computeRateLimitBackoffMs(null, null, 1), 5000);
+  assert.equal(computeRateLimitBackoffMs(null, null, 12.5), 14500);
+  assert.equal(computeRateLimitBackoffMs(null, null, 999), 300000);
+});
+

@@ -20,6 +20,7 @@ import type {
   DiscordOAuthUser,
   DiscordOnlineStatus,
   PresenceScheduleMode,
+  ScheduledMessageTask,
   StatusRotatorConfig,
   VoiceAnchorConfig,
   WebhookAlertConfig,
@@ -55,9 +56,11 @@ export interface CloudWorkspacePayload {
   voiceAutoReconnect?: boolean;
   voiceGoLiveEnabled?: boolean;
   voiceWatcherEnabled?: boolean;
+  primaryAccountId?: string | null;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
   statusRotator?: StatusRotatorConfig;
   alertConfig?: WebhookAlertConfig;
+  scheduledMessages?: ScheduledMessageTask[];
 }
 
 export interface DecryptedSavedAccount {
@@ -86,6 +89,7 @@ export interface LocalVaultPayload {
 }
 
 interface EmbeddedWorkspaceMeta {
+  primaryAccountId?: string | null;
   presenceActive?: boolean;
   presenceApplyToAllAccounts?: boolean;
   presenceCustomStatusText?: string;
@@ -96,6 +100,7 @@ interface EmbeddedWorkspaceMeta {
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
   statusRotator?: StatusRotatorConfig;
   alertConfig?: WebhookAlertConfig;
+  scheduledMessages?: ScheduledMessageTask[];
 }
 
 const KEY_DERIVE_SALT = 'damnit-workspace-aes-gcm-v1';
@@ -372,8 +377,9 @@ export function buildWorkspaceSnapshotFromState(state: AppEngineState): CloudWor
     safeQuestMode: Boolean(state.safeQuestMode),
     autoSolveNewQuests: Boolean(state.autoSolveNewQuests),
     includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
-    badgeHoursTotal: Number(Math.max(0, state.voiceSession.badgeHoursTotal).toFixed(4)),
-    completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
+    badgeHoursTotal: Number(Math.min(100000, Math.max(0, state.voiceSession.badgeHoursTotal)).toFixed(4)),
+    completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedQuestsCount))),
+    primaryAccountId: state.primaryAccountId ?? null,
     presenceActive: Boolean(state.presence.active),
     presenceOnlineStatus: state.presence.onlineStatus || 'online',
     presenceApplyToAllAccounts: Boolean(state.presence.applyToAllAccounts),
@@ -396,7 +402,38 @@ export function buildWorkspaceSnapshotFromState(state: AppEngineState): CloudWor
     accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
     statusRotator: state.statusRotator,
     alertConfig: state.alertConfig,
+    scheduledMessages: sanitizeScheduledMessagesForFirestore(state.scheduledMessages),
   };
+}
+
+function sanitizeScheduledMessagesForFirestore(
+  tasks: ScheduledMessageTask[] | undefined
+): ScheduledMessageTask[] {
+  if (!Array.isArray(tasks)) return [];
+  const out: ScheduledMessageTask[] = [];
+  for (const t of tasks.slice(0, 15)) {
+    if (!t || typeof t !== 'object') continue;
+    if (!/^[0-9]{10,32}$/.test(String(t.accountId || '')) || !/^[0-9]{10,32}$/.test(String(t.channelId || ''))) {
+      continue;
+    }
+    const content = String(t.content || '').trim().slice(0, 1500);
+    if (!content) continue;
+    out.push({
+      id: String(t.id || '').slice(0, 64),
+      accountId: String(t.accountId),
+      guildId: String(t.guildId || '').slice(0, 32),
+      guildName: String(t.guildName || 'سيرفر ديسكورد').slice(0, 100),
+      channelId: String(t.channelId),
+      channelName: String(t.channelName || 'قناة نصية').slice(0, 100),
+      content,
+      intervalMinutes: Math.max(2, Math.min(10080, Math.round(Number(t.intervalMinutes) || 120))),
+      enabled: Boolean(t.enabled),
+      lastSentAt: typeof t.lastSentAt === 'string' ? t.lastSentAt.slice(0, 64) : null,
+      sentCount: Math.max(0, Math.round(Number(t.sentCount) || 0)),
+      lastError: typeof t.lastError === 'string' ? t.lastError.slice(0, 200) : null,
+    });
+  }
+  return out;
 }
 
 function sanitizeAccountVoiceConfigsForFirestore(
@@ -492,7 +529,9 @@ function buildPresenceActivitiesWithMeta(state: AppEngineState): Array<Record<st
       : createInitialEngineState().presence.activities.slice(0, 5);
   const serialized = baseActs.map(sanitizeActivityForFirestore);
   if (serialized.length > 0) {
+    const safeScheduled = sanitizeScheduledMessagesForFirestore(state.scheduledMessages);
     const meta: EmbeddedWorkspaceMeta = {
+      primaryAccountId: state.primaryAccountId ?? null,
       presenceActive: Boolean(state.presence.active),
       presenceApplyToAllAccounts: Boolean(state.presence.applyToAllAccounts),
       presenceCustomStatusText: String(state.presence.customStatusText || '').slice(0, 128),
@@ -503,6 +542,7 @@ function buildPresenceActivitiesWithMeta(state: AppEngineState): Array<Record<st
       accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
       ...(state.statusRotator ? { statusRotator: state.statusRotator } : {}),
       ...(state.alertConfig ? { alertConfig: state.alertConfig } : {}),
+      ...(safeScheduled.length > 0 ? { scheduledMessages: safeScheduled } : {}),
     };
     serialized[0] = {
       ...serialized[0],
@@ -557,8 +597,8 @@ async function ensureParentWorkspaceDoc(
     ownerId: uid,
     safeQuestMode: Boolean(base.safeQuestMode),
     autoSolveNewQuests: Boolean(base.autoSolveNewQuests),
-    badgeHoursTotal: Number(Math.max(0, base.voiceSession.badgeHoursTotal).toFixed(4)),
-    completedQuestsCount: Math.max(0, Math.trunc(completedCount)),
+    badgeHoursTotal: Number(Math.min(100000, Math.max(0, base.voiceSession.badgeHoursTotal)).toFixed(4)),
+    completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedCount))),
     presenceOnlineStatus: base.presence.onlineStatus || 'online',
     presenceScheduleMode: base.presence.scheduleMode || 'simultaneous',
     presenceTimezone: (base.presence.timezone || 'Asia/Riyadh').slice(0, 64),
@@ -619,8 +659,8 @@ export async function ensureAndLoadCloudWorkspace(params: {
       ownerId: uid,
       safeQuestMode: fallbackState.safeQuestMode,
       autoSolveNewQuests: fallbackState.autoSolveNewQuests,
-      badgeHoursTotal: Number(fallbackState.voiceSession.badgeHoursTotal.toFixed(4)),
-      completedQuestsCount: Math.max(0, Math.trunc(completedCount)),
+      badgeHoursTotal: Number(Math.min(100000, Math.max(0, fallbackState.voiceSession.badgeHoursTotal)).toFixed(4)),
+      completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedCount))),
       presenceOnlineStatus: fallbackState.presence.onlineStatus,
       presenceScheduleMode: fallbackState.presence.scheduleMode,
       presenceTimezone: (fallbackState.presence.timezone || 'Asia/Riyadh').slice(0, 64),
@@ -835,12 +875,19 @@ export async function ensureAndLoadCloudWorkspace(params: {
       typeof existingData.voiceWatcherEnabled === 'boolean'
         ? existingData.voiceWatcherEnabled
         : fallbackState.voiceConfig.watcherEnabled,
+    primaryAccountId:
+      typeof meta.primaryAccountId === 'string'
+        ? meta.primaryAccountId
+        : fallbackState.primaryAccountId ?? null,
     accountVoiceConfigs:
       meta.accountVoiceConfigs && typeof meta.accountVoiceConfigs === 'object'
         ? sanitizeAccountVoiceConfigsForFirestore(meta.accountVoiceConfigs)
         : fallbackState.accountVoiceConfigs,
     statusRotator: meta.statusRotator ?? fallbackState.statusRotator,
     alertConfig: meta.alertConfig ?? fallbackState.alertConfig,
+    scheduledMessages: sanitizeScheduledMessagesForFirestore(
+      meta.scheduledMessages ?? fallbackState.scheduledMessages
+    ),
   };
 
   return { workspace, savedAccounts, savedBotToken };
@@ -862,8 +909,8 @@ export async function syncWorkspaceProgressToCloud(
   const patch: Record<string, unknown> = {
     safeQuestMode: Boolean(state.safeQuestMode),
     autoSolveNewQuests: Boolean(state.autoSolveNewQuests),
-    badgeHoursTotal: Number(Math.max(0, state.voiceSession.badgeHoursTotal).toFixed(4)),
-    completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
+    badgeHoursTotal: Number(Math.min(100000, Math.max(0, state.voiceSession.badgeHoursTotal)).toFixed(4)),
+    completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedQuestsCount))),
     presenceOnlineStatus: state.presence.onlineStatus || 'online',
     presenceScheduleMode: state.presence.scheduleMode || 'simultaneous',
     presenceTimezone: (state.presence.timezone || 'Asia/Riyadh').slice(0, 64),
@@ -951,7 +998,7 @@ export async function saveDiscordAccountToCloud(params: {
       username: (username || 'discord_user').slice(0, 64),
       globalName: (globalName || username || 'Discord').slice(0, 64),
       encryptedToken: encryptedToken.slice(0, 2048),
-      completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
+      completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedQuestsCount))),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -966,7 +1013,7 @@ export async function saveDiscordAccountToCloud(params: {
       username: (username || 'discord_user').slice(0, 64),
       globalName: (globalName || username || 'Discord').slice(0, 64),
       encryptedToken: encryptedToken.slice(0, 2048),
-      completedQuestsCount: Math.max(0, Math.trunc(completedQuestsCount)),
+      completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedQuestsCount))),
       updatedAt: serverTimestamp(),
     };
     if (avatarUrl) patch.avatarUrl = avatarUrl.slice(0, 500);

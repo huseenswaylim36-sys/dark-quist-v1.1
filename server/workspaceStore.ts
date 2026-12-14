@@ -26,6 +26,7 @@ export interface EncryptedAccountVaultEntry {
 export interface PersistedPreferences {
   ownerKey?: string;
   selectedAccountId?: string | null;
+  primaryAccountId?: string | null;
   voiceConfig?: VoiceAnchorConfig;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
   voiceConnectedActive?: boolean;
@@ -309,6 +310,7 @@ export function saveOwnerPreferences(
     ...existing,
     ownerKey: normalized,
     selectedAccountId: state.selectedAccountId,
+    primaryAccountId: state.primaryAccountId ?? state.selectedAccountId ?? null,
     voiceConfig: state.voiceConfig,
     accountVoiceConfigs: state.accountVoiceConfigs,
     voiceConnectedActive: Boolean(state.voiceSession?.connected),

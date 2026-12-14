@@ -32,6 +32,7 @@ import type {
 interface VoiceStreamViewProps {
   accounts: ManagedAccountSummary[];
   selectedAccount: ManagedAccountSummary | null;
+  primaryAccount?: ManagedAccountSummary | null;
   bot: BotConnectionSummary;
   config: VoiceAnchorConfig;
   accountVoiceConfigs: Record<string, AccountVoiceConfig>;
@@ -60,6 +61,7 @@ interface PerAccountVoiceDraft {
 export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   accounts,
   selectedAccount,
+  primaryAccount,
   bot,
   config,
   accountVoiceConfigs,
@@ -187,9 +189,10 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   const selectedGuild = availableGuilds.find((g) => g.id === draft.guildId);
   const badgeInfo = computeStreamingBadgeState(session.badgeHoursTotal);
 
+  const primaryId = primaryAccount?.id ?? selectedAccount?.id ?? accounts[0]?.id ?? null;
   const secondaryAccounts = useMemo(
-    () => accounts.filter((a) => a.id !== selectedAccount?.id),
-    [accounts, selectedAccount?.id]
+    () => accounts.filter((a) => a.id !== primaryId),
+    [accounts, primaryId]
   );
 
   const connectedVoiceCount = accounts.filter((a) => a.voiceConnected).length;
@@ -498,6 +501,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               };
               const curGuildObj = accGuilds.find((g) => g.id === accDraft.guildId);
               const isBusy = busyAccountId === acc.id;
+              const isPrimary = acc.id === primaryId || acc.role === 'primary';
 
               return (
                 <div
@@ -518,8 +522,11 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                         className="h-9 w-9 rounded-lg object-cover border border-white/15 shrink-0"
                       />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-white truncate">
-                          {acc.globalName || acc.username}
+                        <p className="text-xs font-bold text-white truncate flex flex-wrap items-center gap-1.5">
+                          <span>{acc.globalName || acc.username}</span>
+                          <span className={isPrimary ? 'text-emerald-400' : 'text-zinc-500'}>
+                            · {isPrimary ? 'أساسي' : 'فرعي'}
+                          </span>
                         </p>
                         <p className="text-[11px] text-zinc-400 truncate">
                           {acc.voiceConnected

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { Menu, Play, Radio } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AccountToolsView } from './components/AccountToolsView';
 import { AuthGateView } from './components/AuthGateView';
 import { ConnectExportView } from './components/ConnectExportView';
@@ -284,13 +284,25 @@ export default function App() {
         hydratedOwnerKeyRef.current = activeOwnerKey;
 
         const localMirror = readLocalOwnerMirror(activeOwnerKey);
-        const localVault = await loadLocalEncryptedVault(activeOwnerKey);
+        let localVault = await loadLocalEncryptedVault(activeOwnerKey);
+        if (cancelled) return;
+
+        // If user linked both Google and Discord, also reconcile any tokens saved under dc:<discordId>
+        const extraDiscordVault =
+          firebaseUser && discordStatus.user?.id
+            ? await loadLocalEncryptedVault(`dc:${discordStatus.user.id}`)
+            : null;
         if (cancelled) return;
 
         localTokensRef.current = new Map(
           (localVault?.accountTokens ?? []).map((t) => [t.discordId, t])
         );
-        localBotTokenRef.current = localVault?.botToken ?? null;
+        for (const extraToken of extraDiscordVault?.accountTokens ?? []) {
+          if (!localTokensRef.current.has(extraToken.discordId)) {
+            localTokensRef.current.set(extraToken.discordId, extraToken);
+          }
+        }
+        localBotTokenRef.current = localVault?.botToken ?? extraDiscordVault?.botToken ?? null;
 
         if (firebaseUser) {
           const { workspace, savedAccounts, savedBotToken } = await ensureAndLoadCloudWorkspace({
@@ -303,6 +315,7 @@ export default function App() {
           });
           if (cancelled) return;
 
+          const cloudSavedIds = new Set(savedAccounts.map((acc) => acc.discordId));
           for (const acc of savedAccounts) {
             localTokensRef.current.set(acc.discordId, {
               discordId: acc.discordId,
@@ -314,6 +327,28 @@ export default function App() {
           }
           if (savedBotToken) {
             localBotTokenRef.current = savedBotToken;
+          }
+          // Push any local/extra Discord vault tokens missing from Firestore right away
+          for (const localTok of localTokensRef.current.values()) {
+            if (!cloudSavedIds.has(localTok.discordId)) {
+              await saveDiscordAccountToCloud({
+                uid: firebaseUser.uid,
+                discordId: localTok.discordId,
+                username: localTok.username,
+                globalName: localTok.globalName,
+                avatarUrl: localTok.avatarUrl,
+                token: localTok.token,
+                fallbackState: boundState,
+              }).catch(() => undefined);
+            }
+          }
+          if (!savedBotToken && localBotTokenRef.current) {
+            await saveBotTokenToCloud({
+              uid: firebaseUser.uid,
+              botToken: localBotTokenRef.current,
+              botUsername: boundState.bot.username,
+              fallbackState: boundState,
+            }).catch(() => undefined);
           }
 
           const baseVoice = boundState.voiceConfig;
@@ -363,6 +398,9 @@ export default function App() {
             if (workspace.alertConfig) {
               hydratePayload.alertConfig = workspace.alertConfig;
             }
+            if (Array.isArray(workspace.scheduledMessages) && workspace.scheduledMessages.length > 0) {
+              hydratePayload.scheduledMessages = workspace.scheduledMessages;
+            }
           }
 
           if (!serverHasPresence && cloudHasPresence) {
@@ -395,7 +433,7 @@ export default function App() {
           for (const saved of savedAccounts) {
             mergedSavedTokens.set(saved.discordId, saved.token);
           }
-          for (const lv of localVault?.accountTokens ?? []) {
+          for (const lv of localTokensRef.current.values()) {
             if (!mergedSavedTokens.has(lv.discordId)) {
               mergedSavedTokens.set(lv.discordId, lv.token);
             }
@@ -419,6 +457,26 @@ export default function App() {
               }
             } catch {
               // Keep loading remaining saved accounts
+            }
+          }
+
+          // Apply saved primaryAccountId once all saved accounts have finished loading
+          if (
+            workspace.primaryAccountId &&
+            latestBound.primaryAccountId !== workspace.primaryAccountId &&
+            latestBound.accounts.some((a) => a.id === workspace.primaryAccountId) &&
+            !cancelled
+          ) {
+            const primRes = await authorizedFetch('/api/workspace/hydrate', {
+              method: 'POST',
+              body: JSON.stringify({ primaryAccountId: workspace.primaryAccountId }),
+            });
+            if (primRes.ok && !cancelled) {
+              const primData = (await primRes.json()) as { state?: AppEngineState };
+              if (primData.state) {
+                latestBound = primData.state;
+                setEngineState(primData.state);
+              }
             }
           }
 
@@ -489,6 +547,9 @@ export default function App() {
             if (snap.alertConfig) {
               hydratePayload.alertConfig = snap.alertConfig;
             }
+            if (Array.isArray(snap.scheduledMessages) && snap.scheduledMessages.length > 0) {
+              hydratePayload.scheduledMessages = snap.scheduledMessages;
+            }
           }
 
           if (
@@ -542,6 +603,25 @@ export default function App() {
               }
             } catch {
               // Continue restoring remaining accounts
+            }
+          }
+
+          if (
+            snap?.primaryAccountId &&
+            latestBound.primaryAccountId !== snap.primaryAccountId &&
+            latestBound.accounts.some((a) => a.id === snap.primaryAccountId) &&
+            !cancelled
+          ) {
+            const primRes = await authorizedFetch('/api/workspace/hydrate', {
+              method: 'POST',
+              body: JSON.stringify({ primaryAccountId: snap.primaryAccountId }),
+            });
+            if (primRes.ok && !cancelled) {
+              const primData = (await primRes.json()) as { state?: AppEngineState };
+              if (primData.state) {
+                latestBound = primData.state;
+                setEngineState(primData.state);
+              }
             }
           }
 
@@ -622,6 +702,7 @@ export default function App() {
       0
     );
     const sig = JSON.stringify({
+      primaryAccountId: engineState.primaryAccountId ?? null,
       safeQuestMode: engineState.safeQuestMode,
       autoSolveNewQuests: engineState.autoSolveNewQuests,
       includeDesktopPlayInAutoSolve: Boolean(engineState.includeDesktopPlayInAutoSolve),
@@ -643,6 +724,7 @@ export default function App() {
       accountVoiceConfigs: engineState.accountVoiceConfigs,
       statusRotator: engineState.statusRotator,
       alertConfig: engineState.alertConfig,
+      scheduledMessages: engineState.scheduledMessages ?? [],
     });
 
     if (!lastSyncedSignatureRef.current) {
@@ -674,7 +756,18 @@ export default function App() {
   }, [firebaseUser, engineState]);
 
   useEffect(() => {
+    const flushOnLeave = () => {
+      if (cloudSyncTimerRef.current !== null && pendingCloudUidRef.current && latestStateRef.current) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+        void syncWorkspaceProgressToCloud(pendingCloudUidRef.current, latestStateRef.current).catch(
+          () => undefined
+        );
+      }
+    };
+    window.addEventListener('pagehide', flushOnLeave);
     return () => {
+      window.removeEventListener('pagehide', flushOnLeave);
       if (cloudSyncTimerRef.current !== null) {
         window.clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
@@ -717,6 +810,15 @@ export default function App() {
     if (!engineState || engineState.accounts.length === 0) return null;
     return (
       engineState.accounts.find((a) => a.id === engineState.selectedAccountId) ??
+      engineState.accounts[0]
+    );
+  }, [engineState]);
+
+  const primaryAccount = useMemo(() => {
+    if (!engineState || engineState.accounts.length === 0) return null;
+    return (
+      engineState.accounts.find((a) => a.id === engineState.primaryAccountId) ??
+      engineState.accounts.find((a) => a.role === 'primary') ??
       engineState.accounts[0]
     );
   }, [engineState]);
@@ -1009,12 +1111,16 @@ export default function App() {
 
   const handleAddAccount = async (userToken: string) => {
     const cleanToken = userToken.trim().replace(/^"(.*)"$/, '$1');
-    const data = await postMutation<{ state?: AppEngineState; error?: string }>(
-      '/api/accounts/add',
-      { userToken: cleanToken }
-    );
+    const data = await postMutation<{
+      state?: AppEngineState;
+      addedAccountId?: string;
+      error?: string;
+    }>('/api/accounts/add', { userToken: cleanToken });
     if (data.state) {
       const added =
+        (data.addedAccountId
+          ? data.state.accounts.find((a) => a.id === data.addedAccountId)
+          : null) ??
         data.state.accounts.find((a) => a.id === data.state?.selectedAccountId) ??
         data.state.accounts[0];
       if (added) {
@@ -1038,10 +1144,11 @@ export default function App() {
               completedQuestsCount: added.quests.filter((q) => q.status === 'completed').length,
               fallbackState: data.state,
             });
+            await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state);
             setCloudSyncError(null);
           } catch (err) {
             console.error('Firestore save account error:', err);
-            setCloudSyncError('تم الحفظ في الخزنة المشفرة المحلية، وتعذر الوصول للسحابة مؤقتاً.');
+            setCloudSyncError('تم الحفظ بالخزنة المشفرة المحلية، وتعذر الوصول للسحابة مؤقتاً.');
           }
         }
       }
@@ -1099,6 +1206,15 @@ export default function App() {
     await postMutation(`/api/accounts/${encodeURIComponent(accountId)}/select`);
   };
 
+  const handleSetPrimaryAccount = async (accountId: string) => {
+    const data = await postMutation<{ state?: AppEngineState }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/set-primary`
+    );
+    if (data.state && firebaseUser) {
+      await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state).catch(() => undefined);
+    }
+  };
+
   const handleRemoveAccount = async (accountId: string) => {
     const data = await postMutation<{ state?: AppEngineState }>(
       `/api/accounts/${encodeURIComponent(accountId)}/remove`
@@ -1106,8 +1222,11 @@ export default function App() {
     localTokensRef.current.delete(accountId);
     if (data.state) {
       await persistLocalVault(activeOwnerKey, data.state);
-    }
-    if (firebaseUser) {
+      if (firebaseUser) {
+        await removeDiscordAccountFromCloud(firebaseUser.uid, accountId).catch(() => undefined);
+        await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state).catch(() => undefined);
+      }
+    } else if (firebaseUser) {
       await removeDiscordAccountFromCloud(firebaseUser.uid, accountId).catch(() => undefined);
     }
   };
@@ -1183,6 +1302,32 @@ export default function App() {
       await postMutation(`/api/quests/${encodeURIComponent(questId)}/toggle`);
     } catch (err) {
       setActionBanner(err instanceof Error ? err.message : 'حدث خطأ.');
+    }
+  };
+
+  const handleToggleAccountQuest = async (accountId: string, questId: string) => {
+    try {
+      await postMutation(
+        `/api/accounts/${encodeURIComponent(accountId)}/quests/${encodeURIComponent(questId)}/toggle`
+      );
+    } catch (err) {
+      setActionBanner(err instanceof Error ? err.message : 'حدث خطأ.');
+    }
+  };
+
+  const handleStartAllAccountQuests = async (accountId: string) => {
+    try {
+      await postMutation(`/api/accounts/${encodeURIComponent(accountId)}/quests/start-all`);
+    } catch (err) {
+      setActionBanner(err instanceof Error ? err.message : 'تعذر بدء مهام الحساب.');
+    }
+  };
+
+  const handleStartAllAccountsQuests = async () => {
+    try {
+      await postMutation('/api/quests/start-all-accounts');
+    } catch (err) {
+      setActionBanner(err instanceof Error ? err.message : 'تعذر تشغيل المهام لجميع الحسابات.');
     }
   };
 
@@ -1386,6 +1531,8 @@ export default function App() {
           },
           ...(s.statusRotator ? { statusRotator: s.statusRotator } : {}),
           ...(s.alertConfig ? { alertConfig: s.alertConfig } : {}),
+          ...(Array.isArray(s.scheduledMessages) ? { scheduledMessages: s.scheduledMessages } : {}),
+          ...(s.primaryAccountId ? { primaryAccountId: s.primaryAccountId } : {}),
         }),
       });
       if (res.ok) {
@@ -1457,18 +1604,23 @@ export default function App() {
   // Strictly gate ALL controls behind Authentication (Discord OAuth or Google Sign-In)
   if (!isAuthenticated) {
     return (
-      <AuthGateView
-        googleLoading={googleLoading}
-        authError={authError}
-        discordStatus={discordStatus}
-        onSignInGoogle={handleSignInGoogle}
-        onDiscordConnected={handleDiscordConnected}
-      />
+      <MotionConfig reducedMotion="user">
+        <AuthGateView
+          googleLoading={googleLoading}
+          authError={authError}
+          discordStatus={discordStatus}
+          onSignInGoogle={handleSignInGoogle}
+          onDiscordConnected={handleDiscordConnected}
+        />
+      </MotionConfig>
     );
   }
 
   const quests = selectedAccount?.quests ?? [];
-  const runningQuestsCount = quests.filter((q) => q.status === 'running').length;
+  const runningQuestsCount = engineState.accounts.reduce(
+    (sum, acc) => sum + acc.quests.filter((q) => q.status === 'running').length,
+    0
+  );
   const anyVoiceConnected =
     engineState.voiceSession.connected ||
     engineState.accounts.some((acc) => acc.voiceConnected);
@@ -1492,268 +1644,282 @@ export default function App() {
     discordStatus.user?.avatarUrl || firebaseUser?.photoURL || null;
 
   return (
-    <div className="min-h-screen ambient-canvas text-white flex">
-      <SidebarNav
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        accounts={engineState.accounts}
-        selectedAccount={selectedAccount}
-        bot={engineState.bot}
-        presence={engineState.presence}
-        voiceConnected={anyVoiceConnected}
-        runningQuestsCount={runningQuestsCount}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-        authUserLabel={authUserLabel}
-        authUserAvatar={authUserAvatar}
-        discordOAuthUser={discordStatus.user}
-        cloudSyncStatus={firebaseUser ? cloudSyncStatus : 'discord-session'}
-        cloudSyncError={cloudSyncError}
-        onLinkGoogle={!firebaseUser ? () => void handleSignInGoogle() : undefined}
-        onSignOut={handleSignOut}
-      />
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen ambient-canvas text-white flex">
+        <SidebarNav
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          accounts={engineState.accounts}
+          selectedAccount={selectedAccount}
+          primaryAccount={primaryAccount}
+          bot={engineState.bot}
+          presence={engineState.presence}
+          voiceConnected={anyVoiceConnected}
+          runningQuestsCount={runningQuestsCount}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          authUserLabel={authUserLabel}
+          authUserAvatar={authUserAvatar}
+          discordOAuthUser={discordStatus.user}
+          cloudSyncStatus={firebaseUser ? cloudSyncStatus : 'discord-session'}
+          cloudSyncError={cloudSyncError}
+          onLinkGoogle={!firebaseUser ? () => void handleSignInGoogle() : undefined}
+          onSignOut={handleSignOut}
+        />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="border-b border-white/12 bg-black/95 px-5 lg:px-8 py-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="فتح قائمة التنقل"
-              className="lg:hidden rounded-lg border border-white/15 bg-[#0A0A0A] p-2 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-            <div className="min-w-0">
-              <p className="hidden sm:block text-xs text-zinc-400 truncate">
-                <span dir="ltr">Damnit</span> / {pageTitleMap[activeTab]}
-              </p>
-              <h1 className="font-display text-base sm:text-lg font-bold text-white truncate">
-                {pageTitleMap[activeTab]}
-              </h1>
+        <div className="flex-1 min-w-0 flex flex-col">
+          <header className="border-b border-white/12 bg-black/95 px-5 lg:px-8 py-4 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="فتح قائمة التنقل"
+                className="lg:hidden rounded-lg border border-white/15 bg-[#0A0A0A] p-2 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+              <div className="min-w-0">
+                <p className="hidden sm:block text-xs text-zinc-400 truncate">
+                  <span dir="ltr">Damnit</span> / {pageTitleMap[activeTab]}
+                </p>
+                <h1 className="font-display text-base sm:text-lg font-bold text-white truncate">
+                  {pageTitleMap[activeTab]}
+                </h1>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {activeTab === 'quests' ? (
-              selectedAccount ? (
+            <div className="flex items-center gap-3 shrink-0">
+              {activeTab === 'quests' ? (
+                selectedAccount ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAutoSolveQuests(true)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    {engineState.autoSolveNewQuests
+                      ? 'فحص وتفعيل الكويستات فوراً'
+                      : 'تفعيل أي كويست تلقائياً'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('connect')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/15 whitespace-nowrap shrink-0"
+                  >
+                    إدارة الحسابات والبوت
+                  </button>
+                )
+              ) : activeTab === 'voice' ? (
                 <button
                   type="button"
-                  onClick={() => void handleToggleAutoSolveQuests(true)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  onClick={() =>
+                    void (engineState.voiceSession.connected
+                      ? handleLeaveVoice()
+                      : handleJoinVoice())
+                  }
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    engineState.voiceSession.connected
+                      ? 'bg-black text-white border border-white/30 hover:bg-white/10'
+                      : 'bg-white text-black hover:bg-zinc-200'
+                  }`}
                 >
-                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  {engineState.autoSolveNewQuests
-                    ? 'فحص وتفعيل الكويستات فوراً'
-                    : 'تفعيل أي كويست تلقائياً'}
+                  <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  {engineState.voiceSession.connected
+                    ? 'مغادرة الروم الصوتي'
+                    : 'تثبيت الروم الآن'}
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('connect')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/15 whitespace-nowrap shrink-0"
+                  onClick={() => setActiveTab('quests')}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/8 px-4 py-2 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
                 >
-                  إدارة الحسابات والبوت
+                  العودة للمهام
                 </button>
-              )
-            ) : activeTab === 'voice' ? (
-              <button
-                type="button"
-                onClick={() =>
-                  void (engineState.voiceSession.connected
-                    ? handleLeaveVoice()
-                    : handleJoinVoice())
-                }
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                  engineState.voiceSession.connected
-                    ? 'bg-black text-white border border-white/30 hover:bg-white/10'
-                    : 'bg-white text-black hover:bg-zinc-200'
-                }`}
-              >
-                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-                {engineState.voiceSession.connected
-                  ? 'مغادرة الروم الصوتي'
-                  : 'تثبيت الروم الآن'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveTab('quests')}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/8 px-4 py-2 text-xs font-medium text-white hover:bg-white/15 whitespace-nowrap shrink-0"
-              >
-                العودة للمهام
-              </button>
-            )}
-          </div>
-        </header>
-
-        <main className="flex-1 px-5 lg:px-8 py-6 max-w-[1360px] w-full mx-auto">
-          {actionBanner && (
-            <div
-              role="alert"
-              className="mb-6 rounded-lg bg-[#0A0A0A] border border-white/25 px-4 py-3 text-xs text-white"
-            >
-              {actionBanner}
+              )}
             </div>
-          )}
+          </header>
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-            >
-              {activeTab === 'overview' && (
-                <OverviewView
-                  accounts={engineState.accounts}
-                  selectedAccount={selectedAccount}
-                  bot={engineState.bot}
-                  presence={engineState.presence}
-                  voiceConfig={engineState.voiceConfig}
-                  voiceSession={engineState.voiceSession}
-                  autoSolveNewQuests={engineState.autoSolveNewQuests}
-                  statusRotatorEnabled={Boolean(engineState.statusRotator?.enabled)}
-                  security={engineState.security}
-                  logs={engineState.logs}
-                  onSelectTab={setActiveTab}
-                  onSelectAccount={handleSelectAccount}
-                  onReconnectAll={handleReconnectAll}
-                  onBroadcastPresence={handleBroadcastPresence}
-                  onQuickStatus={handleQuickStatus}
-                />
-              )}
+          <main className="flex-1 px-5 lg:px-8 py-6 max-w-[1360px] w-full mx-auto">
+            {actionBanner && (
+              <div
+                role="alert"
+                className="mb-6 rounded-lg bg-[#0A0A0A] border border-white/25 px-4 py-3 text-xs text-white"
+              >
+                {actionBanner}
+              </div>
+            )}
 
-              {activeTab === 'quests' && (
-                <QuestsView
-                  accounts={engineState.accounts}
-                  selectedAccount={selectedAccount}
-                  presence={engineState.presence}
-                  safeQuestMode={engineState.safeQuestMode}
-                  autoSolveNewQuests={engineState.autoSolveNewQuests}
-                  includeDesktopPlayInAutoSolve={Boolean(engineState.includeDesktopPlayInAutoSolve)}
-                  lastAutoQuestScanAt={engineState.lastAutoQuestScanAt}
-                  nextAutoQuestScanAt={engineState.nextAutoQuestScanAt}
-                  onAddAccount={handleAddAccount}
-                  onSelectAccount={handleSelectAccount}
-                  onRefreshQuests={handleRefreshQuests}
-                  onToggleSafeMode={handleToggleSafeMode}
-                  onToggleAutoSolveQuests={handleToggleAutoSolveQuests}
-                  onToggleIncludeDesktopPlay={handleToggleIncludeDesktopPlay}
-                  onToggleQuest={(id) => void handleToggleQuest(id)}
-                  onGoPresence={() => setActiveTab('presence')}
-                />
-              )}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {activeTab === 'overview' && (
+                  <OverviewView
+                    accounts={engineState.accounts}
+                    selectedAccount={selectedAccount}
+                    primaryAccount={primaryAccount}
+                    bot={engineState.bot}
+                    presence={engineState.presence}
+                    voiceConfig={engineState.voiceConfig}
+                    voiceSession={engineState.voiceSession}
+                    autoSolveNewQuests={engineState.autoSolveNewQuests}
+                    statusRotatorEnabled={Boolean(engineState.statusRotator?.enabled)}
+                    security={engineState.security}
+                    logs={engineState.logs}
+                    onSelectTab={setActiveTab}
+                    onSelectAccount={handleSelectAccount}
+                    onSetPrimaryAccount={handleSetPrimaryAccount}
+                    onReconnectAll={handleReconnectAll}
+                    onBroadcastPresence={handleBroadcastPresence}
+                    onQuickStatus={handleQuickStatus}
+                  />
+                )}
 
-              {activeTab === 'presence' && (
-                <PresenceStudioView
-                  accounts={engineState.accounts}
-                  selectedAccount={selectedAccount}
-                  presence={engineState.presence}
-                  onSearchGames={handleSearchGames}
-                  onSearchMusic={handleSearchMusic}
-                  onFetchRelatedMusic={handleFetchRelatedMusic}
-                  onSearchShows={handleSearchShows}
-                  onFetchShowEpisodes={handleFetchShowEpisodes}
-                  onSearchProfiles={handleSearchProfiles}
-                  onUploadMedia={handleUploadMedia}
-                  onCheckImages={handleCheckActivityImages}
-                  onSetPresence={handleSetPresence}
-                  onClearPresence={handleClearPresence}
-                  onBroadcastPresence={handleBroadcastPresence}
-                  onGoConnect={() => setActiveTab('connect')}
-                />
-              )}
+                {activeTab === 'quests' && (
+                  <QuestsView
+                    accounts={engineState.accounts}
+                    selectedAccount={selectedAccount}
+                    primaryAccount={primaryAccount}
+                    presence={engineState.presence}
+                    safeQuestMode={engineState.safeQuestMode}
+                    autoSolveNewQuests={engineState.autoSolveNewQuests}
+                    includeDesktopPlayInAutoSolve={Boolean(engineState.includeDesktopPlayInAutoSolve)}
+                    lastAutoQuestScanAt={engineState.lastAutoQuestScanAt}
+                    nextAutoQuestScanAt={engineState.nextAutoQuestScanAt}
+                    onAddAccount={handleAddAccount}
+                    onSelectAccount={handleSelectAccount}
+                    onRefreshQuests={handleRefreshQuests}
+                    onToggleSafeMode={handleToggleSafeMode}
+                    onToggleAutoSolveQuests={handleToggleAutoSolveQuests}
+                    onToggleIncludeDesktopPlay={handleToggleIncludeDesktopPlay}
+                    onToggleQuest={(id) => void handleToggleQuest(id)}
+                    onToggleAccountQuest={(accountId, questId) =>
+                      void handleToggleAccountQuest(accountId, questId)
+                    }
+                    onStartAllAccountQuests={handleStartAllAccountQuests}
+                    onStartAllAccountsQuests={handleStartAllAccountsQuests}
+                    onGoPresence={() => setActiveTab('presence')}
+                  />
+                )}
 
-              {activeTab === 'profile' && (
-                <DiscordProfileView
-                  selectedAccount={selectedAccount}
-                  voiceSession={engineState.voiceSession}
-                  onRefreshProfile={handleRefreshProfile}
-                  onUpdateProfile={handleUpdateProfile}
-                  onRestoreBackup={handleRestoreProfileBackup}
-                  onSearchProfiles={handleSearchProfiles}
-                  onDownloadMedia={handleDownloadMedia}
-                  onApplyPresetPresence={handleSetPresence}
-                  onGoConnect={() => setActiveTab('connect')}
-                />
-              )}
+                {activeTab === 'presence' && (
+                  <PresenceStudioView
+                    accounts={engineState.accounts}
+                    selectedAccount={selectedAccount}
+                    presence={engineState.presence}
+                    onSearchGames={handleSearchGames}
+                    onSearchMusic={handleSearchMusic}
+                    onFetchRelatedMusic={handleFetchRelatedMusic}
+                    onSearchShows={handleSearchShows}
+                    onFetchShowEpisodes={handleFetchShowEpisodes}
+                    onSearchProfiles={handleSearchProfiles}
+                    onUploadMedia={handleUploadMedia}
+                    onCheckImages={handleCheckActivityImages}
+                    onSetPresence={handleSetPresence}
+                    onClearPresence={handleClearPresence}
+                    onBroadcastPresence={handleBroadcastPresence}
+                    onGoConnect={() => setActiveTab('connect')}
+                  />
+                )}
 
-              {activeTab === 'voice' && (
-                <VoiceStreamView
-                  accounts={engineState.accounts}
-                  selectedAccount={selectedAccount}
-                  bot={engineState.bot}
-                  config={engineState.voiceConfig}
-                  accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
-                  session={engineState.voiceSession}
-                  onUpdateConfig={handleUpdateVoiceConfig}
-                  onJoinVoice={handleJoinVoice}
-                  onLeaveVoice={handleLeaveVoice}
-                  onJoinAccountVoice={handleJoinAccountVoice}
-                  onLeaveAccountVoice={handleLeaveAccountVoice}
-                  onJoinAllAccounts={handleJoinAllAccountsVoice}
-                  onLeaveAllAccounts={handleLeaveAllAccountsVoice}
-                  onGoConnect={() => setActiveTab('connect')}
-                />
-              )}
+                {activeTab === 'profile' && (
+                  <DiscordProfileView
+                    selectedAccount={selectedAccount}
+                    voiceSession={engineState.voiceSession}
+                    onRefreshProfile={handleRefreshProfile}
+                    onUpdateProfile={handleUpdateProfile}
+                    onRestoreBackup={handleRestoreProfileBackup}
+                    onSearchProfiles={handleSearchProfiles}
+                    onDownloadMedia={handleDownloadMedia}
+                    onApplyPresetPresence={handleSetPresence}
+                    onGoConnect={() => setActiveTab('connect')}
+                  />
+                )}
 
-              {activeTab === 'tools' && (
-                <AccountToolsView
-                  accounts={engineState.accounts}
-                  selectedAccount={selectedAccount}
-                  statusRotator={engineState.statusRotator}
-                  alertConfig={engineState.alertConfig}
-                  scheduledMessages={engineState.scheduledMessages ?? []}
-                  presence={engineState.presence}
-                  authorizedFetch={authorizedFetch}
-                  onSelectAccount={handleSelectAccount}
-                  onJoinVoiceChannel={async (accountId, guildId, guildName, channelId, channelName) => {
-                    await handleJoinAccountVoice(accountId, {
-                      guildId,
-                      guildName,
-                      channelId,
-                      channelName,
-                      selfMute: true,
-                      selfDeaf: true,
-                      autoReconnect: true,
-                      goLiveEnabled: false,
-                    });
-                  }}
-                  onStateUpdate={(nextState) => setEngineState(nextState)}
-                  onGoConnect={() => setActiveTab('connect')}
-                />
-              )}
+                {activeTab === 'voice' && (
+                  <VoiceStreamView
+                    accounts={engineState.accounts}
+                    selectedAccount={selectedAccount}
+                    primaryAccount={primaryAccount}
+                    bot={engineState.bot}
+                    config={engineState.voiceConfig}
+                    accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
+                    session={engineState.voiceSession}
+                    onUpdateConfig={handleUpdateVoiceConfig}
+                    onJoinVoice={handleJoinVoice}
+                    onLeaveVoice={handleLeaveVoice}
+                    onJoinAccountVoice={handleJoinAccountVoice}
+                    onLeaveAccountVoice={handleLeaveAccountVoice}
+                    onJoinAllAccounts={handleJoinAllAccountsVoice}
+                    onLeaveAllAccounts={handleLeaveAllAccountsVoice}
+                    onGoConnect={() => setActiveTab('connect')}
+                  />
+                )}
 
-              {activeTab === 'connect' && (
-                <ConnectExportView
-                  accounts={engineState.accounts}
-                  selectedAccountId={engineState.selectedAccountId}
-                  bot={engineState.bot}
-                  voiceConfig={engineState.voiceConfig}
-                  presence={engineState.presence}
-                  logs={engineState.logs}
-                  security={engineState.security}
-                  onAddAccount={handleAddAccount}
-                  onBulkAddAccounts={handleBulkAddAccounts}
-                  onSelectAccount={handleSelectAccount}
-                  onRemoveAccount={handleRemoveAccount}
-                  onConnectBot={handleConnectBot}
-                  onDisconnectAll={handleDisconnectAll}
-                  onReconnectAll={handleReconnectAll}
-                  onQuickStatus={handleQuickStatus}
-                  onSaveWorkspaceNow={handleSaveWorkspaceNow}
-                  onExportBackup={handleExportBackup}
-                  onImportBackup={handleImportBackup}
-                  showLinkGoogle={!firebaseUser}
-                  onLinkGoogle={() => void handleSignInGoogle()}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </main>
+                {activeTab === 'tools' && (
+                  <AccountToolsView
+                    accounts={engineState.accounts}
+                    selectedAccount={selectedAccount}
+                    statusRotator={engineState.statusRotator}
+                    alertConfig={engineState.alertConfig}
+                    scheduledMessages={engineState.scheduledMessages ?? []}
+                    presence={engineState.presence}
+                    authorizedFetch={authorizedFetch}
+                    onSelectAccount={handleSelectAccount}
+                    onJoinVoiceChannel={async (accountId, guildId, guildName, channelId, channelName) => {
+                      await handleJoinAccountVoice(accountId, {
+                        guildId,
+                        guildName,
+                        channelId,
+                        channelName,
+                        selfMute: true,
+                        selfDeaf: true,
+                        autoReconnect: true,
+                        goLiveEnabled: false,
+                      });
+                    }}
+                    onStateUpdate={(nextState) => setEngineState(nextState)}
+                    onGoConnect={() => setActiveTab('connect')}
+                  />
+                )}
+
+                {activeTab === 'connect' && (
+                  <ConnectExportView
+                    accounts={engineState.accounts}
+                    selectedAccountId={engineState.selectedAccountId}
+                    primaryAccountId={primaryAccount?.id ?? engineState.primaryAccountId ?? null}
+                    bot={engineState.bot}
+                    voiceConfig={engineState.voiceConfig}
+                    presence={engineState.presence}
+                    logs={engineState.logs}
+                    security={engineState.security}
+                    onAddAccount={handleAddAccount}
+                    onBulkAddAccounts={handleBulkAddAccounts}
+                    onSelectAccount={handleSelectAccount}
+                    onSetPrimaryAccount={handleSetPrimaryAccount}
+                    onRemoveAccount={handleRemoveAccount}
+                    onConnectBot={handleConnectBot}
+                    onDisconnectAll={handleDisconnectAll}
+                    onReconnectAll={handleReconnectAll}
+                    onQuickStatus={handleQuickStatus}
+                    onSaveWorkspaceNow={handleSaveWorkspaceNow}
+                    onExportBackup={handleExportBackup}
+                    onImportBackup={handleImportBackup}
+                    showLinkGoogle={!firebaseUser}
+                    onLinkGoogle={() => void handleSignInGoogle()}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

@@ -37,6 +37,7 @@ import type {
 interface ConnectExportViewProps {
   accounts: ManagedAccountSummary[];
   selectedAccountId: string | null;
+  primaryAccountId?: string | null;
   bot: BotConnectionSummary;
   voiceConfig: VoiceAnchorConfig;
   presence: PresenceConfig;
@@ -48,6 +49,7 @@ interface ConnectExportViewProps {
     failed: Array<{ preview: string; error: string }>;
   }>;
   onSelectAccount: (accountId: string) => Promise<void>;
+  onSetPrimaryAccount?: (accountId: string) => Promise<void>;
   onRemoveAccount: (accountId: string) => Promise<void>;
   onConnectBot: (botToken: string) => Promise<void>;
   onDisconnectAll: () => Promise<void>;
@@ -63,6 +65,7 @@ interface ConnectExportViewProps {
 export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   accounts,
   selectedAccountId,
+  primaryAccountId,
   bot,
   voiceConfig,
   presence,
@@ -71,6 +74,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   onAddAccount,
   onBulkAddAccounts,
   onSelectAccount,
+  onSetPrimaryAccount,
   onRemoveAccount,
   onConnectBot,
   onDisconnectAll,
@@ -95,6 +99,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   const [loadingBot, setLoadingBot] = useState(false);
   const [savingVault, setSavingVault] = useState(false);
   const [reconnectingAll, setReconnectingAll] = useState(false);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
   const [vaultBanner, setVaultBanner] = useState<string | null>(null);
 
   const [backupPassphrase, setBackupPassphrase] = useState('');
@@ -315,13 +320,12 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                 <h2 className="font-display text-sm font-bold text-white">
                   خزنة الأمان والتشفير الدائم واتصال 24/7
                 </h2>
-                <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-mono text-emerald-300">
-                  <Lock className="h-3 w-3" aria-hidden="true" />
-                  {security?.cipherSuite || 'AES-256-GCM'}
+                <span className="text-[11px] font-mono text-emerald-300">
+                  · {security?.cipherSuite || 'AES-256-GCM'}
                 </span>
               </div>
-              <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
-                يتم تشفير توكنات حساباتك والبوت بمعيار عسكري وعزلها باسم حسابك (جوجل أو ديسكورد) لاستعادتها تلقائياً من أي جهاز للأبد مع إبقاء الحسابات متصلة أونلاين 24/7 دون فصل.
+              <p className="mt-1 text-xs text-zinc-400">
+                توكناتك مشفرة ومعزولة باسم حسابك وتُستعاد تلقائياً عند تسجيل الدخول من أي جهاز.
               </p>
             </div>
           </div>
@@ -525,7 +529,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
               </div>
             </div>
             <p className="text-xs text-zinc-400">
-              أضف حسابك الأساسي أو أي حسابات إضافية لإنجاز مهامها أو تفعيل الحالات أو مشاهدة البث.
+              أول حساب يصبح أساسياً تلقائياً؛ وتُضاف الحسابات اللاحقة كحسابات فرعية للمهام والرومات بالتوازي.
             </p>
             <div>
               <label htmlFor="user-token-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
@@ -669,6 +673,10 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
           <div className="divide-y divide-white/12">
             {accounts.map((acc) => {
               const isSelected = acc.id === selectedAccountId;
+              const isPrimary =
+                acc.id === primaryAccountId ||
+                acc.role === 'primary' ||
+                (!primaryAccountId && accounts[0]?.id === acc.id);
               return (
                 <div
                   key={acc.id}
@@ -685,11 +693,18 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                       className="h-10 w-10 rounded-lg object-cover border border-white/10 shrink-0"
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">
-                        {acc.globalName || acc.username}
+                      <p className="text-sm font-semibold text-white truncate flex flex-wrap items-center gap-2">
+                        <span>{acc.globalName || acc.username}</span>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            isPrimary ? 'text-emerald-400' : 'text-zinc-400'
+                          }`}
+                        >
+                          · {isPrimary ? 'حساب أساسي (القيادة والحالة)' : 'حساب فرعي (مهام وصوت)'}
+                        </span>
                       </p>
                       <p className="text-xs text-zinc-400 truncate flex flex-wrap items-center gap-1.5">
-                        <span>@{acc.username}</span>
+                        <span dir="ltr">@{acc.username}</span>
                         <span>· {acc.quests.length} مهمة</span>
                         <span
                           className={
@@ -707,16 +722,33 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                               ? 'يتطلب تجديد التوكن'
                               : 'جاري المزامنة'}
                         </span>
-                        {typeof acc.gatewayReconnectCount === 'number' && acc.gatewayReconnectCount > 0 && (
-                          <span className="text-zinc-500 font-mono-tabular">
-                            (إعادة وصل: {acc.gatewayReconnectCount})
+                        {(acc.safePacingActive || acc.rateLimitedUntil) && (
+                          <span className={acc.rateLimitedUntil ? 'text-amber-300' : 'text-emerald-300'}>
+                            · {acc.rateLimitedUntil ? 'تبريد حماية نشط' : 'درع الليميت نشط'}
                           </span>
                         )}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!isPrimary && onSetPrimaryAccount && (
+                      <button
+                        type="button"
+                        disabled={promotingId === acc.id}
+                        onClick={async () => {
+                          setPromotingId(acc.id);
+                          try {
+                            await onSetPrimaryAccount(acc.id);
+                          } finally {
+                            setPromotingId(null);
+                          }
+                        }}
+                        className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {promotingId === acc.id ? 'جاري الترقية...' : 'تعيين كأساسي'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void onSelectAccount(acc.id)}
@@ -726,7 +758,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                           : 'border border-white/12 bg-white/5 text-zinc-200 hover:bg-white/10'
                       }`}
                     >
-                      {isSelected ? 'الحساب النشط' : 'تحديد كنشط'}
+                      {isSelected ? 'الحساب النشط' : 'عرض باللوحة'}
                     </button>
                     <button
                       type="button"

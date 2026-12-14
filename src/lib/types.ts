@@ -235,11 +235,14 @@ export interface AccountVoiceConfig {
   goLiveEnabled: boolean;
 }
 
+export type AccountRole = 'primary' | 'secondary';
+
 export interface ManagedAccountSummary {
   id: string;
   username: string;
   globalName: string;
   avatarUrl: string | null;
+  role?: AccountRole;
   gatewayStatus: GatewayStatus;
   guilds: DiscordGuildInfo[];
   quests: DiscordQuest[];
@@ -247,6 +250,7 @@ export interface ManagedAccountSummary {
   lastQuestsSyncAt: string | null;
   lastQuestsError: string | null;
   rateLimitedUntil?: string | null;
+  safePacingActive?: boolean;
   profile?: DiscordProfileInfo | null;
   profileBackups?: ProfileBackupSummary[];
   voiceConnected: boolean;
@@ -473,9 +477,24 @@ export interface DiscordDmSelfMessage {
   hasAttachments: boolean;
 }
 
+export interface EmbedStudioPayload {
+  targetMode: 'channel' | 'webhook';
+  accountId?: string;
+  channelId?: string;
+  webhookUrl?: string;
+  content?: string;
+  title?: string;
+  description?: string;
+  color?: string;
+  footerText?: string;
+  thumbnailUrl?: string;
+  imageUrl?: string;
+}
+
 export interface AppEngineState {
   accounts: ManagedAccountSummary[];
   selectedAccountId: string | null;
+  primaryAccountId?: string | null;
   bot: BotConnectionSummary;
   voiceConfig: VoiceAnchorConfig;
   accountVoiceConfigs: Record<string, AccountVoiceConfig>;

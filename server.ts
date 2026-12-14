@@ -50,6 +50,7 @@ import {
   advanceStatusRotatorIfNeeded,
   allocateUniqueActivityAppId,
   buildGatewayActivitiesPayload,
+  computeRateLimitBackoffMs,
   createDefaultActivityItem,
   createInitialEngineState,
   decodeDiscordPublicFlagsBadges,
@@ -57,10 +58,12 @@ import {
   filterDetectableGames,
   getActivityTypeLabel,
   getEffectiveDurationSeconds,
+  getNextPrimaryAccountId,
   getNextScheduledMessageRun,
   isQuestAutoSolveEligible,
   parseDiscordInviteCode,
   parseDiscordQuestsWithStats,
+  resolveAccountRole,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
   startAllIncompleteQuests,
@@ -89,6 +92,7 @@ import type {
   DiscordOnlineStatus,
   DiscordProfileInfo,
   DiscordQuest,
+  EmbedStudioPayload,
   GatewayStatus,
   GuildAssetsResult,
   ManagedAccountSummary,
@@ -160,27 +164,30 @@ async function getLiveClientBuildNumber(): Promise<number> {
   return cachedBuildNumber;
 }
 
-async function buildDiscordUserHeaders(token: string): Promise<Record<string, string>> {
+async function getDiscordClientProperties() {
   const buildNumber = await getLiveClientBuildNumber();
-  const superProps = Buffer.from(
-    JSON.stringify({
-      os: 'Windows',
-      browser: 'Discord Client',
-      release_channel: 'stable',
-      client_version: '1.0.9175',
-      os_version: '10.0.22631',
-      os_arch: 'x64',
-      app_arch: 'x64',
-      system_locale: 'en-US',
-      has_client_mods: false,
-      browser_user_agent: DISCORD_DESKTOP_UA,
-      browser_version: '33.2.1',
-      os_sdk_version: '22631',
-      client_build_number: buildNumber,
-      native_build_number: 56907,
-      client_event_source: null,
-    })
-  ).toString('base64');
+  return {
+    os: 'Windows',
+    browser: 'Discord Client',
+    release_channel: 'stable',
+    client_version: '1.0.9175',
+    os_version: '10.0.22631',
+    os_arch: 'x64',
+    app_arch: 'x64',
+    system_locale: 'en-US',
+    has_client_mods: false,
+    browser_user_agent: DISCORD_DESKTOP_UA,
+    browser_version: '33.2.1',
+    os_sdk_version: '22631',
+    client_build_number: buildNumber,
+    native_build_number: 56907,
+    client_event_source: null,
+  };
+}
+
+async function buildDiscordUserHeaders(token: string): Promise<Record<string, string>> {
+  const props = await getDiscordClientProperties();
+  const superProps = Buffer.from(JSON.stringify(props)).toString('base64');
 
   return {
     Authorization: token,
@@ -328,6 +335,8 @@ interface AccountRuntime {
   nextAutoQueueAt: number;
   rateLimitedUntilMs: number;
   lastQuestsFetchMs: number;
+  lastRestRequestAtMs: number;
+  restQueueTail: Promise<void>;
   questScanInFlight: boolean;
   lastPresenceSignature: string;
   lastSettingsSignature: string;
@@ -354,7 +363,74 @@ interface ServerSession {
 const sessions = new Map<string, ServerSession>();
 const ownerSessions = new Map<string, ServerSession>();
 const externalAssetCache = new Map<string, { assetPath: string; appId: string }>();
+const failedExternalAssetCache = new Map<string, number>();
 const uploadedMediaMap = new Map<string, { mime: string; data: Buffer; createdAt: number }>();
+
+async function discordUserRestFetch(
+  session: ServerSession,
+  account: AccountRuntime,
+  url: string,
+  init: RequestInit = {},
+  contextLabel = 'Discord API'
+): Promise<globalThis.Response> {
+  const runRequest = async (): Promise<globalThis.Response> => {
+    const now = Date.now();
+    if (now < account.rateLimitedUntilMs) {
+      return new Response(
+        JSON.stringify({ message: 'Local protection cooldown active', retry_after: Math.ceil((account.rateLimitedUntilMs - now) / 1000) }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const elapsedSinceLast = now - account.lastRestRequestAtMs;
+    const minPacingGapMs = 950;
+    if (elapsedSinceLast < minPacingGapMs) {
+      await new Promise((r) => setTimeout(r, minPacingGapMs - elapsedSinceLast));
+    }
+
+    const headers = await buildDiscordUserHeaders(account.token);
+    account.lastRestRequestAtMs = Date.now();
+
+    const res = await fetch(url, {
+      ...init,
+      headers: {
+        ...headers,
+        ...(init.headers as Record<string, string> | undefined),
+      },
+      signal: init.signal ?? AbortSignal.timeout(9000),
+    });
+
+    if (res.status === 429) {
+      let retrySec = 15;
+      try {
+        const cloneJson = (await res.clone().json()) as { retry_after?: number };
+        if (typeof cloneJson.retry_after === 'number' && Number.isFinite(cloneJson.retry_after)) {
+          retrySec = cloneJson.retry_after;
+        }
+      } catch {
+        const h = Number(res.headers.get('retry-after'));
+        if (Number.isFinite(h) && h > 0) retrySec = h;
+      }
+      triggerAccountRateLimit(session, account, retrySec, contextLabel);
+      return res;
+    }
+
+    // Proactive Discord rate-limit header pacing BEFORE hitting 429
+    const proactiveMs = computeRateLimitBackoffMs(
+      res.headers.get('x-ratelimit-remaining'),
+      res.headers.get('x-ratelimit-reset-after')
+    );
+    if (proactiveMs > 0) {
+      account.lastRestRequestAtMs = Date.now() + Math.min(proactiveMs, 15_000);
+      account.summary.safePacingActive = true;
+    }
+    return res;
+  };
+
+  const task = account.restQueueTail.then(runRequest, runRequest);
+  account.restQueueTail = task.then(() => undefined, () => undefined);
+  return task;
+}
 const serverStartedAtIso = new Date().toISOString();
 let persistedPublicOrigin: string | null = loadLastPublicOrigin() || process.env.APP_URL?.trim() || null;
 let lastSelfPingAtIso: string | null = null;
@@ -411,6 +487,11 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
   const prefs = loadOwnerPreferences(ownerKey);
   if (prefs.selectedAccountId && validateSnowflake(prefs.selectedAccountId)) {
     session.state.selectedAccountId = prefs.selectedAccountId;
+  }
+  if (prefs.primaryAccountId && validateSnowflake(prefs.primaryAccountId)) {
+    session.state.primaryAccountId = prefs.primaryAccountId;
+  } else if (session.state.selectedAccountId) {
+    session.state.primaryAccountId = session.state.selectedAccountId;
   }
   if (typeof prefs.badgeHoursTotal === 'number' && Number.isFinite(prefs.badgeHoursTotal) && prefs.badgeHoursTotal >= 0) {
     session.state.voiceSession.badgeHoursTotal = Math.max(
@@ -531,14 +612,28 @@ function addLog(
 }
 
 function syncAccountsArray(session: ServerSession) {
-  session.state.accounts = Array.from(session.accounts.values()).map((a) => a.summary);
+  const accountIds = Array.from(session.accounts.keys());
+  session.state.primaryAccountId = getNextPrimaryAccountId(
+    session.state.primaryAccountId,
+    accountIds
+  );
+  const now = Date.now();
+  session.state.accounts = Array.from(session.accounts.values()).map((a) => {
+    a.summary.role = resolveAccountRole(a.id, session.state.primaryAccountId, accountIds);
+    a.summary.safePacingActive = Boolean(
+      a.rateLimitedUntilMs > now || session.state.safeQuestMode
+    );
+    return a.summary;
+  });
   if (
     session.state.selectedAccountId &&
     !session.accounts.has(session.state.selectedAccountId)
   ) {
-    session.state.selectedAccountId = session.state.accounts[0]?.id ?? null;
+    session.state.selectedAccountId =
+      session.state.primaryAccountId ?? session.state.accounts[0]?.id ?? null;
   } else if (!session.state.selectedAccountId && session.state.accounts[0]) {
-    session.state.selectedAccountId = session.state.accounts[0].id;
+    session.state.selectedAccountId =
+      session.state.primaryAccountId ?? session.state.accounts[0].id;
   }
   syncSecurityMeta(session);
 }
@@ -548,8 +643,20 @@ function getSelectedAccount(session: ServerSession): AccountRuntime | null {
     const found = session.accounts.get(session.state.selectedAccountId);
     if (found) return found;
   }
+  if (session.state.primaryAccountId) {
+    const primary = session.accounts.get(session.state.primaryAccountId);
+    if (primary) return primary;
+  }
   const first = session.accounts.values().next().value as AccountRuntime | undefined;
   return first ?? null;
+}
+
+function getPrimaryAccount(session: ServerSession): AccountRuntime | null {
+  if (session.state.primaryAccountId) {
+    const found = session.accounts.get(session.state.primaryAccountId);
+    if (found) return found;
+  }
+  return getSelectedAccount(session);
 }
 
 function createSession(ownerKey: string | null = null): ServerSession {
@@ -1042,11 +1149,12 @@ function computePresenceSignature(
     ) ||
     Boolean(session.state.presence.customStatusText?.trim()) ||
     Boolean(session.state.presence.customStatusEmoji?.trim());
+  const targetAccountId = session.state.primaryAccountId ?? session.state.selectedAccountId;
   const shouldUse =
     session.state.presence.active &&
     hasEnabled &&
     (session.state.presence.applyToAllAccounts ||
-      account.id === session.state.selectedAccountId);
+      account.id === targetAccountId);
   if (!shouldUse) {
     return `idle:${session.state.presence.onlineStatus}`;
   }
@@ -1066,9 +1174,10 @@ async function syncDiscordUserSettings(
   account: AccountRuntime,
   force = false
 ): Promise<void> {
+  const targetAccountId = session.state.primaryAccountId ?? session.state.selectedAccountId;
   const shouldApplyToAccount =
     session.state.presence.applyToAllAccounts ||
-    account.id === session.state.selectedAccountId;
+    account.id === targetAccountId;
   if (!shouldApplyToAccount) return;
   if (Date.now() < account.rateLimitedUntilMs) return;
 
@@ -1082,10 +1191,11 @@ async function syncDiscordUserSettings(
 
   const settingsSig = `${status}|${customText}|${customEmoji}`;
   const now = Date.now();
-  if (!force && settingsSig === account.lastSettingsSignature && now - account.lastSettingsSyncAt < 90_000) {
+  // Never spam PATCH /users/@me/settings — enforce >= 120s cooldown per account
+  if (now - account.lastSettingsSyncAt < 120_000) {
     return;
   }
-  if (!force && now - account.lastSettingsSyncAt < 8_000) {
+  if (!force && settingsSig === account.lastSettingsSignature) {
     return;
   }
 
@@ -1102,16 +1212,20 @@ async function syncDiscordUserSettings(
       : null;
 
   try {
-    const headers = await buildDiscordUserHeaders(account.token);
-    await fetch(`${DISCORD_API_V9}/users/@me/settings`, {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify({
-        status,
-        custom_status: customStatusPayload,
-      }),
-      signal: AbortSignal.timeout(4500),
-    });
+    await discordUserRestFetch(
+      session,
+      account,
+      `${DISCORD_API_V9}/users/@me/settings`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          custom_status: customStatusPayload,
+        }),
+        signal: AbortSignal.timeout(5000),
+      },
+      'تحديث إعدادات الحالة'
+    );
   } catch {
     // Non-fatal: Gateway OP 3 still broadcasts presence live
   }
@@ -1131,11 +1245,12 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
     Boolean(session.state.presence.customStatusText?.trim()) ||
     Boolean(session.state.presence.customStatusEmoji?.trim());
 
+  const targetAccountId = session.state.primaryAccountId ?? session.state.selectedAccountId;
   const shouldUseCustomPresence =
     session.state.presence.active &&
     hasEnabledActivities &&
     (session.state.presence.applyToAllAccounts ||
-      account.id === session.state.selectedAccountId);
+      account.id === targetAccountId);
 
   const status = session.state.presence.onlineStatus || 'online';
   const sinceVal = status === 'idle' ? nowMs : 0;
@@ -1178,12 +1293,9 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   }
 }
 
-function syncAllAccountsPresence(session: ServerSession, syncUserSettings = false) {
+function syncAllAccountsPresence(session: ServerSession, _syncUserSettings = false) {
   for (const account of session.accounts.values()) {
     syncAccountPresence(session, account);
-    if (syncUserSettings) {
-      void syncDiscordUserSettings(session, account, true);
-    }
   }
 }
 
@@ -1693,7 +1805,7 @@ function connectAccountGateway(
           return;
         }
 
-        const buildNumber = await getLiveClientBuildNumber();
+        const clientProps = await getDiscordClientProperties();
         const initialActivities = session.state.presence.active
           ? buildGatewayActivitiesPayload(
               session.state.presence,
@@ -1708,21 +1820,7 @@ function connectAccountGateway(
             d: {
               token: account.token,
               capabilities: 30717,
-              properties: {
-                os: 'Windows',
-                browser: 'Discord Client',
-                release_channel: 'stable',
-                client_version: '1.0.9175',
-                os_version: '10.0.22631',
-                os_arch: 'x64',
-                app_arch: 'x64',
-                system_locale: 'en-US',
-                browser_user_agent: DISCORD_DESKTOP_UA,
-                browser_version: '33.2.1',
-                client_build_number: buildNumber,
-                native_build_number: 56907,
-                client_event_source: null,
-              },
+              properties: clientProps,
               presence: {
                 status: initStatus,
                 since: initStatus === 'idle' ? Date.now() : 0,
@@ -2211,17 +2309,14 @@ async function fetchRealQuests(
   const runningIds = new Set(
     account.summary.quests.filter((q) => q.status === 'running').map((q) => q.id)
   );
-  const headers = await buildDiscordUserHeaders(account.token);
   account.lastQuestsFetchMs = Date.now();
 
-  let res = await fetch(`${DISCORD_API_V9}/quests/@me`, { headers });
+  let res = await discordUserRestFetch(session, account, `${DISCORD_API_V9}/quests/@me`, {}, 'جلب المهام');
   if (res.status === 404 || res.status === 400) {
-    res = await fetch(`${DISCORD_API_V10}/quests/@me`, { headers });
+    res = await discordUserRestFetch(session, account, `${DISCORD_API_V10}/quests/@me`, {}, 'جلب المهام');
   }
 
   if (res.status === 429) {
-    const rate = (await res.json().catch(() => ({}))) as { retry_after?: number };
-    triggerAccountRateLimit(session, account, Number(rate.retry_after) || 15, 'جلب المهام');
     throw new Error('طلب ديسكورد التباطؤ مؤقتاً — تم تفعيل الحماية التلقائية.');
   }
 
@@ -2253,12 +2348,16 @@ async function enrollQuestOnDiscord(
   if (Date.now() < account.rateLimitedUntilMs) return false;
 
   try {
-    const headers = await buildDiscordUserHeaders(account.token);
-    const res = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/enroll`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ location: 11, is_targeted: false, metadata_raw: null }),
-    });
+    const res = await discordUserRestFetch(
+      session,
+      account,
+      `${DISCORD_API_V9}/quests/${quest.id}/enroll`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ location: 11, is_targeted: false, metadata_raw: null }),
+      },
+      'التسجيل في مهمة'
+    );
     if (res.ok) {
       quest.enrolled = true;
       quest.lastError = null;
@@ -2271,15 +2370,12 @@ async function enrollQuestOnDiscord(
       return true;
     }
     if (res.status === 429) {
-      const rate = (await res.json().catch(() => ({}))) as { retry_after?: number };
-      triggerAccountRateLimit(session, account, Number(rate.retry_after) || 15, 'التسجيل في مهمة');
       quest.lastError = 'فترة تهدئة لحماية الحساب';
       return false;
     }
     const errText = await res.text().catch(() => '');
     quest.lastError = `تعذر التسجيل (${res.status})`;
     if (res.status === 401 || res.status === 403 || res.status === 400) {
-      // Auto-pause to avoid repeating rejected enroll requests
       quest.status = 'available';
       account.nextAutoQueueAt = 0;
     }
@@ -2340,17 +2436,21 @@ async function sendRealQuestTick(
     quest.type === 'WATCH_VIDEO' || quest.type === 'WATCH_VIDEO_ON_MOBILE';
 
   try {
-    const headers = await buildDiscordUserHeaders(account.token);
     let resp: globalThis.Response;
 
     if (isVideo) {
       const step = session.state.safeQuestMode ? 5 : 6;
       const nextTimestamp = Math.min(quest.targetSeconds, quest.progressSeconds + step);
-      resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/video-progress`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ timestamp: nextTimestamp }),
-      });
+      resp = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/quests/${quest.id}/video-progress`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ timestamp: nextTimestamp }),
+        },
+        `تقدم فيديو «${quest.title}»`
+      );
     } else if (quest.type === 'STREAM_ON_DESKTOP') {
       const accVoice = session.state.accountVoiceConfigs[account.id];
       const streamGuildId =
@@ -2367,16 +2467,20 @@ async function sendRealQuestTick(
           ? `guild:${streamGuildId}:${streamChannelId}:${account.id}`
           : `call:${account.id}:1`;
 
-      resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          stream_key: streamKey,
-          terminal: false,
-        }),
-      });
+      resp = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            stream_key: streamKey,
+            terminal: false,
+          }),
+        },
+        `نبض بث «${quest.title}»`
+      );
     } else {
-      // PLAY_ACTIVITY, ACHIEVEMENT_IN_ACTIVITY, PLAY_ON_DESKTOP, ACHIEVEMENT_IN_GAME
       const primaryPayload: Record<string, unknown> = {
         stream_key: `call:${account.id}:1`,
         terminal: false,
@@ -2385,32 +2489,44 @@ async function sendRealQuestTick(
         primaryPayload.application_id = quest.applicationId;
       }
 
-      resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(primaryPayload),
-      });
+      resp = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
+        {
+          method: 'POST',
+          body: JSON.stringify(primaryPayload),
+        },
+        `نبض مهمة «${quest.title}»`
+      );
 
       if (resp.status === 400) {
-        resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ stream_key: `call:${account.id}:1`, terminal: false }),
-        });
+        resp = await discordUserRestFetch(
+          session,
+          account,
+          `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ stream_key: `call:${account.id}:1`, terminal: false }),
+          },
+          `نبض مهمة «${quest.title}»`
+        );
       }
       if (resp.status === 400) {
-        resp = await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ terminal: false }),
-        });
+        resp = await discordUserRestFetch(
+          session,
+          account,
+          `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ terminal: false }),
+          },
+          `نبض مهمة «${quest.title}»`
+        );
       }
     }
 
     if (resp.status === 429) {
-      const rate = (await resp.json().catch(() => ({}))) as { retry_after?: number };
-      const retrySec = Number(rate.retry_after) || 15;
-      triggerAccountRateLimit(session, account, retrySec, `مهمة «${quest.title}»`);
       account.nextQuestTickAt.set(quest.id, account.rateLimitedUntilMs + 1500);
       return;
     }
@@ -2468,11 +2584,16 @@ async function sendRealQuestTick(
       quest.status = 'completed';
 
       if (!isVideo) {
-        await fetch(`${DISCORD_API_V9}/quests/${quest.id}/heartbeat`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ terminal: true }),
-        }).catch(() => undefined);
+        await discordUserRestFetch(
+          session,
+          account,
+          `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ terminal: true }),
+          },
+          `إنهاء مهمة «${quest.title}»`
+        ).catch(() => undefined);
       }
 
       addLog(
@@ -2547,13 +2668,18 @@ async function resolveSingleExternalAsset(
   const targetUrl = toResolvableExternalUrl(trimmed, publicOrigin);
   if (!targetUrl) return null;
 
+  const failCacheUntil = failedExternalAssetCache.get(targetUrl) ?? 0;
+  if (Date.now() < failCacheUntil) {
+    return null;
+  }
+
   const allCandidates = Array.from(
     new Set([...filteredPreferred, ...FALLBACK_DISCORD_RPC_APP_IDS])
   );
   const candidates = avoidAppIds
     ? allCandidates.filter((id) => !avoidAppIds.has(id))
     : allCandidates;
-  const effectiveCandidates = candidates.length > 0 ? candidates : allCandidates;
+  const effectiveCandidates = (candidates.length > 0 ? candidates : allCandidates).slice(0, 2);
 
   for (const appId of effectiveCandidates) {
     const cached = externalAssetCache.get(`${appId}::${trimmed}`);
@@ -2563,7 +2689,11 @@ async function resolveSingleExternalAsset(
   }
 
   const headers = await buildDiscordUserHeaders(token);
-  for (const appId of effectiveCandidates) {
+  for (let i = 0; i < effectiveCandidates.length; i += 1) {
+    const appId = effectiveCandidates[i];
+    if (i > 0) {
+      await new Promise((r) => setTimeout(r, 550));
+    }
     try {
       const res = await fetch(`${DISCORD_API_V9}/applications/${appId}/external-assets`, {
         method: 'POST',
@@ -2585,13 +2715,14 @@ async function resolveSingleExternalAsset(
           }
           return entry;
         }
-      } else if (res.status === 429) {
+      } else if (res.status === 429 || res.status === 401 || res.status === 403) {
         break;
       }
     } catch {
       // Try next candidate app ID
     }
   }
+  failedExternalAssetCache.set(targetUrl, Date.now() + 15 * 60 * 1000);
   return null;
 }
 
@@ -2849,37 +2980,38 @@ async function createAndStoreProfileBackup(
 
 async function fetchDiscordProfileAndBadges(
   session: ServerSession,
-  account: AccountRuntime
+  account: AccountRuntime,
+  preloadedMe?: {
+    id: string;
+    username: string;
+    global_name?: string | null;
+    avatar?: string | null;
+    banner?: string | null;
+    accent_color?: number | null;
+    bio?: string | null;
+    public_flags?: number;
+    flags?: number;
+    premium_type?: number;
+  }
 ): Promise<DiscordProfileInfo | null> {
   if (Date.now() < account.rateLimitedUntilMs) {
     return account.summary.profile ?? null;
   }
 
   try {
-    const headers = await buildDiscordUserHeaders(account.token);
-    const meRes = await fetch(`${DISCORD_API_V10}/users/@me`, {
-      headers,
-      signal: AbortSignal.timeout(7000),
-    });
-    if (meRes.status === 429) {
-      const rate = (await meRes.json().catch(() => ({}))) as { retry_after?: number };
-      triggerAccountRateLimit(session, account, Number(rate.retry_after) || 15, 'جلب البروفايل');
-      return account.summary.profile ?? null;
+    let me = preloadedMe;
+    if (!me) {
+      const meRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V10}/users/@me`,
+        { signal: AbortSignal.timeout(7000) },
+        'جلب البروفايل'
+      );
+      if (!meRes.ok) return account.summary.profile ?? null;
+      me = (await meRes.json()) as typeof preloadedMe;
     }
-    if (!meRes.ok) return account.summary.profile ?? null;
-
-    const me = (await meRes.json()) as {
-      id: string;
-      username: string;
-      global_name?: string | null;
-      avatar?: string | null;
-      banner?: string | null;
-      accent_color?: number | null;
-      bio?: string | null;
-      public_flags?: number;
-      flags?: number;
-      premium_type?: number;
-    };
+    if (!me) return account.summary.profile ?? null;
 
     interface RawDiscordProfilePayload {
       user_profile?: { bio?: string | null; banner?: string | null; accent_color?: number | null };
@@ -2900,33 +3032,25 @@ async function fetchDiscordProfileAndBadges(
     let profileData: RawDiscordProfilePayload | null = null;
     let profileFetchWarning: string | null = null;
 
-    // Use with_mutual_guilds=false so Discord responds instantly without timing out on large accounts
-    const profileEndpoints = [
-      `${DISCORD_API_V9}/users/${account.id}/profile?with_mutual_guilds=false&with_mutual_friends=false&with_mutual_friends_count=false`,
-      `${DISCORD_API_V10}/users/${account.id}/profile?with_mutual_guilds=false`,
-    ];
-
-    for (const url of profileEndpoints) {
-      try {
-        const profRes = await fetch(url, {
-          headers,
-          signal: AbortSignal.timeout(8000),
-        });
-        if (profRes.status === 429) {
-          const rate = (await profRes.json().catch(() => ({}))) as { retry_after?: number };
-          triggerAccountRateLimit(session, account, Number(rate.retry_after) || 15, 'جلب الشارات');
-          profileFetchWarning = 'تم تفعيل تهدئة مؤقتة عند جلب الشارات من ديسكورد.';
-          break;
-        }
-        if (profRes.ok) {
-          profileData = (await profRes.json()) as RawDiscordProfilePayload;
-          profileFetchWarning = null;
-          break;
-        }
+    // Single gentle request to /profile with mutual fields disabled so Discord responds fast without burst pressure
+    try {
+      const profRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/users/${account.id}/profile?with_mutual_guilds=false&with_mutual_friends=false&with_mutual_friends_count=false`,
+        { signal: AbortSignal.timeout(8000) },
+        'جلب الشارات'
+      );
+      if (profRes.status === 429) {
+        profileFetchWarning = 'تم تفعيل تهدئة مؤقتة عند جلب الشارات من ديسكورد.';
+      } else if (profRes.ok) {
+        profileData = (await profRes.json()) as RawDiscordProfilePayload;
+        profileFetchWarning = null;
+      } else {
         profileFetchWarning = `استجابة ديسكورد عند جلب الشارات: HTTP ${profRes.status}`;
-      } catch {
-        profileFetchWarning = 'انتهت مهلة الاتصال بسيرفر ديسكورد عند جلب الشارات التفصيلية.';
       }
+    } catch {
+      profileFetchWarning = 'انتهت مهلة الاتصال بسيرفر ديسكورد عند جلب الشارات التفصيلية.';
     }
 
     const mergedBadgesMap = new Map<string, DiscordBadgeInfo>();
@@ -3184,6 +3308,12 @@ async function connectDiscordAccountToSession(
       username: string;
       global_name?: string | null;
       avatar?: string | null;
+      banner?: string | null;
+      accent_color?: number | null;
+      bio?: string | null;
+      public_flags?: number;
+      flags?: number;
+      premium_type?: number;
     };
 
     const existing = session.accounts.get(user.id);
@@ -3213,6 +3343,7 @@ async function connectDiscordAccountToSession(
       lastQuestsSyncAt: existing?.summary.lastQuestsSyncAt ?? null,
       lastQuestsError: null,
       rateLimitedUntil: null,
+      safePacingActive: Boolean(session.state.safeQuestMode),
       voiceConnected: existing?.summary.voiceConnected ?? false,
       voiceWsConnected: false,
       voiceReconnectCount: existing?.summary.voiceReconnectCount ?? 0,
@@ -3231,6 +3362,8 @@ async function connectDiscordAccountToSession(
       nextAutoQueueAt: existing?.nextAutoQueueAt ?? 0,
       rateLimitedUntilMs: existing?.rateLimitedUntilMs ?? 0,
       lastQuestsFetchMs: existing?.lastQuestsFetchMs ?? 0,
+      lastRestRequestAtMs: Date.now(),
+      restQueueTail: Promise.resolve(),
       questScanInFlight: false,
       lastPresenceSignature: '',
       lastSettingsSignature: '',
@@ -3239,6 +3372,9 @@ async function connectDiscordAccountToSession(
     };
 
     session.accounts.set(user.id, runtime);
+    if (!session.state.primaryAccountId) {
+      session.state.primaryAccountId = user.id;
+    }
     if (!options?.preserveSelection || !session.state.selectedAccountId) {
       session.state.selectedAccountId = user.id;
     }
@@ -3249,6 +3385,9 @@ async function connectDiscordAccountToSession(
 
     syncAccountsArray(session);
     connectAccountGateway(session, runtime, false);
+
+    // Gentle pacing before initial REST sync so Discord never flags rapid cloud bursts
+    await new Promise((r) => setTimeout(r, options?.silentLog ? 350 : 650));
 
     try {
       const quests = await fetchRealQuests(session, runtime);
@@ -3273,7 +3412,7 @@ async function connectDiscordAccountToSession(
       }
     }
 
-    await fetchDiscordProfileAndBadges(session, runtime);
+    await fetchDiscordProfileAndBadges(session, runtime, user);
     syncAccountsArray(session);
     persistSessionPreferences(session);
     return { ok: true, account: runtime };
@@ -3367,8 +3506,12 @@ async function restoreOwnerVaultIntoSession(session: ServerSession): Promise<voi
 
       if (savedAccounts.length > 0) {
         let restoredCount = 0;
-        for (const item of savedAccounts) {
+        for (let i = 0; i < savedAccounts.length; i += 1) {
+          const item = savedAccounts[i];
           if (session.accounts.has(item.discordId)) continue;
+          if (i > 0) {
+            await new Promise((r) => setTimeout(r, 450));
+          }
           const res = await connectDiscordAccountToSession(session, item.token, {
             skipVaultSave: true,
             preserveSelection: true,
@@ -3379,6 +3522,9 @@ async function restoreOwnerVaultIntoSession(session: ServerSession): Promise<voi
           } else if (res.invalidToken) {
             removeOwnerAccountToken(ownerKey, item.discordId);
           }
+        }
+        if (savedPrefs.primaryAccountId && session.accounts.has(savedPrefs.primaryAccountId)) {
+          session.state.primaryAccountId = savedPrefs.primaryAccountId;
         }
         if (savedPrefs.selectedAccountId && session.accounts.has(savedPrefs.selectedAccountId)) {
           session.state.selectedAccountId = savedPrefs.selectedAccountId;
@@ -3559,7 +3705,10 @@ setInterval(() => {
     let earliestNextScan = Number.POSITIVE_INFINITY;
     const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
 
+    let accountIndex = 0;
     for (const account of session.accounts.values()) {
+      const idx = accountIndex;
+      accountIndex += 1;
       if (account.rateLimitedUntilMs > 0 && now >= account.rateLimitedUntilMs) {
         account.rateLimitedUntilMs = 0;
         account.summary.rateLimitedUntil = null;
@@ -3592,9 +3741,10 @@ setInterval(() => {
           (account.summary.voiceStreamDurationSeconds ?? 0) + 1;
       }
 
-      // 30-second Auto Quest Watcher & Solver
+      // Staggered Safe Auto Quest Watcher & Solver (~35s-42s per account so multiple accounts never burst together)
       if (session.state.autoSolveNewQuests) {
-        const nextScanAt = account.lastQuestsFetchMs + 30_000;
+        const staggerMs = 35_000 + Math.min(idx, 6) * 3000;
+        const nextScanAt = account.lastQuestsFetchMs + staggerMs;
         if (nextScanAt < earliestNextScan) {
           earliestNextScan = nextScanAt;
         }
@@ -4015,6 +4165,13 @@ async function startServer() {
   app.post('/api/workspace/hydrate', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const body = req.body ?? {};
+    if (
+      typeof body.primaryAccountId === 'string' &&
+      validateSnowflake(body.primaryAccountId) &&
+      session.accounts.has(body.primaryAccountId)
+    ) {
+      session.state.primaryAccountId = body.primaryAccountId;
+    }
     if (typeof body.safeQuestMode === 'boolean') {
       session.state.safeQuestMode = body.safeQuestMode;
     }
@@ -4132,6 +4289,41 @@ async function startServer() {
         notifyOnVoiceDrop: rawAlert.notifyOnVoiceDrop !== false,
         notifyOnReconnect: Boolean(rawAlert.notifyOnReconnect),
       };
+    }
+
+    if (Array.isArray(body.scheduledMessages)) {
+      const sanitizedTasks: ScheduledMessageTask[] = [];
+      for (const rawTask of body.scheduledMessages.slice(0, 15)) {
+        if (!rawTask || typeof rawTask !== 'object') continue;
+        const t = rawTask as Partial<ScheduledMessageTask>;
+        if (
+          typeof t.accountId !== 'string' ||
+          !validateSnowflake(t.accountId) ||
+          typeof t.channelId !== 'string' ||
+          !validateSnowflake(t.channelId)
+        ) {
+          continue;
+        }
+        const content = typeof t.content === 'string' ? t.content.trim().slice(0, 1500) : '';
+        if (!content) continue;
+        sanitizedTasks.push({
+          id: typeof t.id === 'string' && t.id ? t.id.slice(0, 64) : crypto.randomUUID(),
+          accountId: t.accountId,
+          guildId: typeof t.guildId === 'string' ? t.guildId.slice(0, 32) : '',
+          guildName: typeof t.guildName === 'string' ? t.guildName.slice(0, 100) : 'سيرفر ديسكورد',
+          channelId: t.channelId,
+          channelName: typeof t.channelName === 'string' ? t.channelName.slice(0, 100) : 'قناة نصية',
+          content,
+          intervalMinutes: Math.max(2, Math.min(10080, Math.round(Number(t.intervalMinutes) || 120))),
+          enabled: Boolean(t.enabled),
+          lastSentAt: typeof t.lastSentAt === 'string' ? t.lastSentAt : null,
+          sentCount: Math.max(0, Math.round(Number(t.sentCount) || 0)),
+          lastError: typeof t.lastError === 'string' ? t.lastError.slice(0, 200) : null,
+        });
+      }
+      if (sanitizedTasks.length > 0) {
+        session.state.scheduledMessages = sanitizedTasks;
+      }
     }
 
     if (
@@ -5495,7 +5687,7 @@ async function startServer() {
     res.json({ profiles: profiles.slice(0, 48) });
   });
 
-  // Add or update a Discord user account (saved permanently in encrypted per-owner AES-256 vault)
+  // Add or update a Discord user account (first account stays Primary; subsequent accounts stay Secondary unless promoted)
   app.post('/api/accounts/add', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const rawToken =
@@ -5503,12 +5695,17 @@ async function startServer() {
         ? req.body.userToken.trim().replace(/^"(.*)"$/, '$1')
         : '';
 
-    const result = await connectDiscordAccountToSession(session, rawToken);
+    const result = await connectDiscordAccountToSession(session, rawToken, {
+      preserveSelection: session.accounts.size > 0,
+    });
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ state: session.state });
+    res.json({
+      state: session.state,
+      addedAccountId: result.account.id,
+    });
   });
 
   app.post('/api/accounts/bulk-add', requireSession, async (req: AuthedRequest, res) => {
@@ -5634,6 +5831,26 @@ async function startServer() {
     session.state.selectedAccountId = accountId;
     syncAccountsArray(session);
     persistSessionPreferences(session);
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/accounts/:id/set-primary', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const accountId = String(req.params.id || '');
+    const targetAcc = session.accounts.get(accountId);
+    if (!targetAcc) {
+      res.status(404).json({ error: 'الحساب غير موجود في الجلسة.' });
+      return;
+    }
+    session.state.primaryAccountId = accountId;
+    session.state.selectedAccountId = accountId;
+    syncAccountsArray(session);
+    for (const acc of session.accounts.values()) {
+      acc.lastPresenceSignature = '';
+    }
+    syncAllAccountsPresence(session, false);
+    persistSessionPreferences(session);
+    addLog(session, 'bot', `تم تعيين (${targetAcc.summary.username}) كالحساب الأساسي للحضور والمهام.`, 'success');
     res.json({ state: session.state });
   });
 
@@ -5764,21 +5981,12 @@ async function startServer() {
     res.json({ state: session.state });
   });
 
-  app.post('/api/quests/start-all', requireSession, (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const account = getSelectedAccount(session);
-    if (!account) {
-      res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
+  const handleStartAllForAccount = (session: ServerSession, account: AccountRuntime): number => {
     const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
     const incomplete = account.summary.quests.filter(
       (q) => q.status === 'available' && isQuestAutoSolveEligible(q.type, includeDesktop)
     );
-    if (incomplete.length === 0) {
-      res.json({ state: session.state });
-      return;
-    }
+    if (incomplete.length === 0) return 0;
 
     account.summary.quests = startAllIncompleteQuests(
       account.summary.quests,
@@ -5794,35 +6002,87 @@ async function startServer() {
         void sendRealQuestTick(session, account, q);
       }
     }
+    return incomplete.length;
+  };
 
-    addLog(
-      session,
-      'quests',
-      session.state.safeQuestMode
-        ? `بدأ الطابور الآمن لإنجاز ${incomplete.length} مهمة واحدة تلو الأخرى لحماية حساب (${account.summary.username}).`
-        : `بدأ إنجاز ${incomplete.length} مهام على حساب (${account.summary.username}).`,
-      'success'
-    );
-    res.json({ state: session.state });
-  });
-
-  app.post('/api/quests/:id/toggle', requireSession, async (req: AuthedRequest, res) => {
-    const questId = String(req.params.id || '');
+  app.post('/api/quests/start-all', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const account = getSelectedAccount(session);
     if (!account) {
       res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
     }
+    const count = handleStartAllForAccount(session, account);
+    if (count > 0) {
+      addLog(
+        session,
+        'quests',
+        session.state.safeQuestMode
+          ? `بدأ الطابور الآمن لإنجاز ${count} مهمة واحدة تلو الأخرى لحماية حساب (${account.summary.username}).`
+          : `بدأ إنجاز ${count} مهام على حساب (${account.summary.username}).`,
+        'success'
+      );
+    }
+    res.json({ state: session.state });
+  });
 
-    const quest = account.summary.quests.find((q) => q.id === questId);
-    if (!quest) {
-      res.status(404).json({ error: 'المهمة غير موجودة أو انتهت صلاحيتها.' });
+  app.post('/api/accounts/:id/quests/start-all', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const accountId = String(req.params.id || '');
+    const account = session.accounts.get(accountId);
+    if (!account) {
+      res.status(404).json({ error: 'الحساب غير موجود.' });
       return;
     }
-    if (quest.status === 'completed') {
-      res.json({ state: session.state });
+    const count = handleStartAllForAccount(session, account);
+    if (count > 0) {
+      addLog(
+        session,
+        'quests',
+        `بدأ إنجاز ${count} مهمة على حساب (${account.summary.username}) بشكل مستقل دون تغيير الحساب الأساسي.`,
+        'success'
+      );
+    }
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/quests/start-all-accounts', requireSession, (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    if (session.accounts.size === 0) {
+      res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
+    }
+    let totalStarted = 0;
+    let affectedAccounts = 0;
+    for (const acc of session.accounts.values()) {
+      const n = handleStartAllForAccount(session, acc);
+      if (n > 0) {
+        totalStarted += n;
+        affectedAccounts += 1;
+      }
+    }
+    if (totalStarted > 0) {
+      addLog(
+        session,
+        'quests',
+        `تم تشغيل المهام بالتوازي عبر ${affectedAccounts} حسابات (${totalStarted} مهمة) مع حماية الليميت.`,
+        'success'
+      );
+    }
+    res.json({ state: session.state, startedCount: totalStarted });
+  });
+
+  const handleToggleAccountQuest = async (
+    session: ServerSession,
+    account: AccountRuntime,
+    questId: string
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> => {
+    const quest = account.summary.quests.find((q) => q.id === questId);
+    if (!quest) {
+      return { ok: false, status: 404, error: 'المهمة غير موجودة أو انتهت صلاحيتها.' };
+    }
+    if (quest.status === 'completed') {
+      return { ok: true };
     }
 
     const nextStatus = quest.status === 'running' ? 'available' : 'running';
@@ -5840,6 +6100,7 @@ async function startServer() {
           persistSessionPreferences(session);
           syncVoiceAndStreamGateway(session);
         } else if (
+          account.id === (session.state.primaryAccountId ?? session.state.selectedAccountId) &&
           !session.state.voiceSession.connected &&
           validateSnowflake(session.state.voiceConfig.guildId) &&
           validateSnowflake(session.state.voiceConfig.channelId)
@@ -5862,9 +6123,42 @@ async function startServer() {
       );
     } else {
       account.nextAutoQueueAt = 0;
-      addLog(session, 'quests', `تم إيقاف مهمة «${quest.title}» مؤقتاً.`, 'warning');
+      addLog(session, 'quests', `تم إيقاف مهمة «${quest.title}» مؤقتاً (${account.summary.username}).`, 'warning');
     }
 
+    return { ok: true };
+  };
+
+  app.post('/api/quests/:id/toggle', requireSession, async (req: AuthedRequest, res) => {
+    const questId = String(req.params.id || '');
+    const session = req.engineSession!;
+    const account = getSelectedAccount(session);
+    if (!account) {
+      res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
+      return;
+    }
+    const r = await handleToggleAccountQuest(session, account, questId);
+    if (!r.ok) {
+      res.status(r.status).json({ error: r.error });
+      return;
+    }
+    res.json({ state: session.state });
+  });
+
+  app.post('/api/accounts/:id/quests/:questId/toggle', requireSession, async (req: AuthedRequest, res) => {
+    const accountId = String(req.params.id || '');
+    const questId = String(req.params.questId || '');
+    const session = req.engineSession!;
+    const account = session.accounts.get(accountId);
+    if (!account) {
+      res.status(404).json({ error: 'الحساب غير موجود.' });
+      return;
+    }
+    const r = await handleToggleAccountQuest(session, account, questId);
+    if (!r.ok) {
+      res.status(r.status).json({ error: r.error });
+      return;
+    }
     res.json({ state: session.state });
   });
 
@@ -7747,6 +8041,100 @@ async function startServer() {
       return;
     }
     res.json({ ok: true });
+  });
+
+  app.post('/api/tools/send-embed', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const body = (req.body ?? {}) as Partial<EmbedStudioPayload>;
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 256) : '';
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 2000) : '';
+    const content = typeof body.content === 'string' ? body.content.trim().slice(0, 1500) : '';
+    const footerText = typeof body.footerText === 'string' ? body.footerText.trim().slice(0, 128) : '';
+    const rawColor = typeof body.color === 'string' ? body.color.trim() : '#10b981';
+    const colorInt = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? parseInt(rawColor.slice(1), 16) : 0x10b981;
+    const thumbnailUrl = sanitizeHttpUrl(typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl : '');
+    const imageUrl = sanitizeHttpUrl(typeof body.imageUrl === 'string' ? body.imageUrl : '');
+
+    if (!title && !description && !content) {
+      res.status(400).json({ error: 'اكتب عنواناً أو وصفاً أو نصاً للإيمبد قبل الإرسال.' });
+      return;
+    }
+
+    const embed: Record<string, unknown> = { color: colorInt };
+    if (title) embed.title = title;
+    if (description) embed.description = description;
+    if (footerText) embed.footer = { text: footerText };
+    if (thumbnailUrl && thumbnailUrl.startsWith('https://')) embed.thumbnail = { url: thumbnailUrl };
+    if (imageUrl && imageUrl.startsWith('https://')) embed.image = { url: imageUrl };
+
+    const targetMode = body.targetMode === 'webhook' ? 'webhook' : 'channel';
+    if (targetMode === 'webhook') {
+      const safeWebhook = isSafeDiscordWebhookUrl(body.webhookUrl);
+      if (!safeWebhook) {
+        res.status(400).json({ error: 'رابط Discord Webhook غير صالح.' });
+        return;
+      }
+      try {
+        const whRes = await fetch(safeWebhook, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(content ? { content } : {}),
+            embeds: title || description ? [embed] : [],
+          }),
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!whRes.ok) {
+          res.status(400).json({ error: `رفض الويبهوك الإرسال (HTTP ${whRes.status}).` });
+          return;
+        }
+        addLog(session, 'bot', 'تم إرسال رسالة Embed احترافية عبر Discord Webhook.', 'success');
+        res.json({ ok: true });
+        return;
+      } catch {
+        res.status(502).json({ error: 'تعذر الوصول إلى رابط Webhook.' });
+        return;
+      }
+    }
+
+    const accountId = typeof body.accountId === 'string' ? body.accountId.trim() : '';
+    const account = (accountId ? session.accounts.get(accountId) : null) ?? getPrimaryAccount(session);
+    const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
+    if (!account) {
+      res.status(400).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
+      return;
+    }
+    if (!validateSnowflake(channelId)) {
+      res.status(400).json({ error: 'معرف القناة غير صالح.' });
+      return;
+    }
+    try {
+      const chRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/channels/${channelId}/messages`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(content ? { content } : {}),
+            embeds: title || description ? [embed] : [],
+          }),
+          signal: AbortSignal.timeout(8000),
+        },
+        'إرسال Embed للقناة'
+      );
+      if (!chRes.ok) {
+        const errTxt = await chRes.text().catch(() => '');
+        res.status(chRes.status === 429 ? 429 : 400).json({
+          error: `تعذر الإرسال للقناة (${chRes.status}): ${errTxt.slice(0, 90) || 'تأكد من صلاحية Embed Links في القناة'}`,
+        });
+        return;
+      }
+      addLog(session, 'bot', `تم إرسال رسالة Embed إلى القناة (${channelId}) عبر (${account.summary.username}).`, 'success');
+      res.json({ ok: true });
+    } catch {
+      res.status(502).json({ error: 'تعذر الإرسال إلى القناة في ديسكورد.' });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {
