@@ -33,6 +33,7 @@ import {
   hexToDiscordColorInt,
   hexToRgbString,
   inspectDiscordSnowflake,
+  resolveAnnouncementVariables,
   splitDiscordMessage,
   type DiscordPermissionCategory,
   type DiscordSyntaxKind,
@@ -228,14 +229,78 @@ export const DiscordPowerSuite: React.FC<DiscordPowerSuiteProps> = ({
   const [boostCountInput, setBoostCountInput] = useState(7);
   const boostEval = useMemo(() => evaluateServerBoostTier(boostCountInput), [boostCountInput]);
 
-  // 9. Templates State
+  // 9. Templates State (with Dynamic Variables + Live Channel Send)
   const [selectedTemplateId, setSelectedTemplateId] = useState(DISCORD_SERVER_TEMPLATES[0].id);
+  const [tplUserVar, setTplUserVar] = useState('@Everyone');
+  const [tplServerVar, setTplServerVar] = useState(
+    selectedAccount?.guilds[0]?.name ?? 'Damnit Community'
+  );
+  const [tplChannelId, setTplChannelId] = useState('');
+  const [tplBusy, setTplBusy] = useState(false);
+  const [tplFeedback, setTplFeedback] = useState<string | null>(null);
   const activeTemplate =
     DISCORD_SERVER_TEMPLATES.find((t) => t.id === selectedTemplateId) ??
     DISCORD_SERVER_TEMPLATES[0];
+  const resolvedTemplateContent = useMemo(
+    () =>
+      resolveAnnouncementVariables(activeTemplate.content, {
+        user: tplUserVar,
+        server: tplServerVar,
+      }),
+    [activeTemplate.content, tplUserVar, tplServerVar]
+  );
 
-  // 10. Slowmode State
+  const handleSendTemplateToChannel = async () => {
+    if (!selectedAccount || !tplChannelId.trim()) return;
+    setTplBusy(true);
+    setTplFeedback(null);
+    try {
+      const res = await authorizedFetch('/api/tools/channel-send-quick', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: selectedAccount.id,
+          channelId: tplChannelId.trim(),
+          content: resolvedTemplateContent,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'تعذر إرسال القالب.');
+      setTplFeedback('تم نشر القالب مباشرة في القناة بنجاح!');
+    } catch (err) {
+      setTplFeedback(err instanceof Error ? err.message : 'تعذر نشر القالب.');
+    } finally {
+      setTplBusy(false);
+    }
+  };
+
+  // 10. Slowmode Live Updater State
   const [selectedSlowmodeSec, setSelectedSlowmodeSec] = useState(30);
+  const [slowmodeChannelId, setSlowmodeChannelId] = useState('');
+  const [slowmodeBusy, setSlowmodeBusy] = useState(false);
+  const [slowmodeFeedback, setSlowmodeFeedback] = useState<string | null>(null);
+
+  const handleApplyChannelSlowmode = async () => {
+    if (!selectedAccount || !slowmodeChannelId.trim()) return;
+    setSlowmodeBusy(true);
+    setSlowmodeFeedback(null);
+    try {
+      const res = await authorizedFetch('/api/tools/channel-slowmode', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: selectedAccount.id,
+          channelId: slowmodeChannelId.trim(),
+          seconds: selectedSlowmodeSec,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; seconds?: number; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'تعذر تطبيق التباطؤ على القناة.');
+      setSlowmodeFeedback(`تم ضبط تباطؤ القناة فعلياً على ${data.seconds ?? selectedSlowmodeSec} ثانية.`);
+    } catch (err) {
+      setSlowmodeFeedback(err instanceof Error ? err.message : 'تعذر تعديل التباطؤ.');
+    } finally {
+      setSlowmodeBusy(false);
+    }
+  };
 
   const togglePermission = (key: string) => {
     setSelectedPermKeys((prev) =>
@@ -1126,25 +1191,25 @@ export const DiscordPowerSuite: React.FC<DiscordPowerSuiteProps> = ({
             </div>
           )}
 
-          {/* TOOL 9: Ready Server Templates */}
+          {/* TOOL 9: Ready Server Templates + Live Dynamic Variables + Direct Send */}
           {activeTool === 'templates' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
                 <div>
                   <h4 className="font-display text-sm font-bold text-white">
-                    مكتبة قوالب السيرفر الجاهزة (قوانين، تفعيل، تذاكر، فعاليات)
+                    مكتبة القوالب والمتغيرات التلقائية + نشر فوري بالقناة
                   </h4>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    نصوص منسقة جاهزة للنسخ واللصق مباشرة في قنوات السيرفر أو داخل Embed Studio.
+                    يدعم المتغيرات <code dir="ltr" className="text-zinc-200">{'{user}'}</code> و <code dir="ltr" className="text-zinc-200">{'{server}'}</code> و <code dir="ltr" className="text-zinc-200">{'{date}'}</code> و <code dir="ltr" className="text-zinc-200">{'{time}'}</code> مع إرسال مباشر للقناة.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void copyValue(`tpl-${activeTemplate.id}`, activeTemplate.content)}
+                  onClick={() => void copyValue(`tpl-${activeTemplate.id}`, resolvedTemplateContent)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200"
                 >
                   {copiedKey === `tpl-${activeTemplate.id}` ? <Check className="h-3.5 w-3.5 text-black" /> : <Copy className="h-3.5 w-3.5" />}
-                  نسخ القالب
+                  نسخ القالب المنسق
                 </button>
               </div>
 
@@ -1165,23 +1230,85 @@ export const DiscordPowerSuite: React.FC<DiscordPowerSuiteProps> = ({
                 ))}
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  value={tplUserVar}
+                  onChange={(e) => setTplUserVar(e.target.value)}
+                  placeholder="متغير {user}"
+                  aria-label="قيمة متغير user"
+                  className="rounded-lg bg-black border border-white/15 px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={tplServerVar}
+                  onChange={(e) => setTplServerVar(e.target.value)}
+                  placeholder="متغير {server}"
+                  aria-label="قيمة متغير server"
+                  className="rounded-lg bg-black border border-white/15 px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={tplChannelId}
+                    onChange={(e) => setTplChannelId(e.target.value)}
+                    placeholder="Channel ID للنشر"
+                    className="flex-1 rounded-lg bg-black border border-white/15 px-3 py-2 text-xs font-mono text-white text-left focus:border-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={tplBusy || !selectedAccount || !tplChannelId.trim()}
+                    onClick={() => void handleSendTemplateToChannel()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-2 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-45 shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    نشر
+                  </button>
+                </div>
+              </div>
+
+              {tplFeedback && <p className="text-xs font-semibold text-white">{tplFeedback}</p>}
+
               <pre className="rounded-xl bg-black border border-white/12 p-4 text-xs text-zinc-200 whitespace-pre-wrap leading-relaxed font-sans">
-                {activeTemplate.content}
+                {resolvedTemplateContent}
               </pre>
             </div>
           )}
 
-          {/* TOOL 10: Slowmode & Discord Limits Reference */}
+          {/* TOOL 10: Live Slowmode Controller & Discord Limits */}
           {activeTool === 'slowmode' && (
             <div className="space-y-5">
-              <div className="pb-3 border-b border-white/10">
-                <h4 className="font-display text-sm font-bold text-white">
-                  مخطط التباطؤ (Slowmode) وحدود ديسكورد الرسمية
-                </h4>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  اختر فترة التباطؤ المناسبة لكل نوع قناة وتعرّف على الحدود القصوى للرسائل والسيرفر.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div>
+                  <h4 className="font-display text-sm font-bold text-white">
+                    متحكم التباطؤ الحي للقنوات (Live Channel Slowmode)
+                  </h4>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    اختر مدة التباطؤ واضغط تطبيق لتعديل سرعة الإرسال في القناة مباشرة على ديسكورد (يتطلب Manage Channel).
+                  </p>
+                </div>
               </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-black border border-white/12 p-3.5">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={slowmodeChannelId}
+                  onChange={(e) => setSlowmodeChannelId(e.target.value)}
+                  placeholder="أدخل Channel ID لتطبيق التباطؤ فوراً..."
+                  className="flex-1 min-w-[210px] rounded-lg bg-[#0A0A0A] border border-white/15 px-3 py-2 text-xs font-mono text-white text-left focus:border-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={slowmodeBusy || !selectedAccount || !slowmodeChannelId.trim()}
+                  onClick={() => void handleApplyChannelSlowmode()}
+                  className="rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-45 shrink-0"
+                >
+                  {slowmodeBusy ? 'جاري الضبط...' : `تطبيق ${selectedSlowmodeSec} ثانية على القناة`}
+                </button>
+              </div>
+              {slowmodeFeedback && <p className="text-xs font-semibold text-white">{slowmodeFeedback}</p>}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {DISCORD_SLOWMODE_PRESETS.map((preset) => {

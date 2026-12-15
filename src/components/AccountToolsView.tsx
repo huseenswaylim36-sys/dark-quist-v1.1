@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BellOff,
   BellRing,
   Check,
   Clock,
@@ -8,6 +9,7 @@ import {
   Download,
   Eraser,
   Headphones,
+  KeyRound,
   Link2,
   LogOut,
   MessageSquare,
@@ -21,6 +23,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { formatDmTranscriptText } from '../lib/discordTools';
@@ -28,10 +31,13 @@ import { ChannelSchedulerPanel } from './tools/ChannelSchedulerPanel';
 import { DiscordPowerSuite } from './tools/DiscordPowerSuite';
 import { EmbedAndTimestampStudio } from './tools/EmbedAndTimestampStudio';
 import { InviteAndAssetsLab } from './tools/InviteAndAssetsLab';
+import { ServerLiveToolsPanel } from './tools/ServerLiveToolsPanel';
+import { UtilityCalculatorsPanel } from './tools/UtilityCalculatorsPanel';
 import type {
   AccountGuildInspectorEntry,
   AccountInspectorDetails,
   AppEngineState,
+  DiscordConnectionItem,
   DiscordDmChannelSummary,
   DiscordDmSelfMessage,
   ManagedAccountSummary,
@@ -62,7 +68,17 @@ interface AccountToolsViewProps {
   onGoConnect: () => void;
 }
 
-type ToolsSection = 'power' | 'inspector' | 'explorer' | 'scheduler' | 'embed' | 'invites' | 'automation' | 'cleaner';
+type ToolsSection =
+  | 'power'
+  | 'server_live'
+  | 'calculators'
+  | 'inspector'
+  | 'explorer'
+  | 'scheduler'
+  | 'embed'
+  | 'invites'
+  | 'automation'
+  | 'cleaner';
 
 const HYPESQUAD_HOUSES: Array<{ id: 1 | 2 | 3 | 0; label: string; subtitle: string; badgeUrl?: string }> = [
   {
@@ -121,6 +137,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
 
   // Inspector state
   const [inspector, setInspector] = useState<AccountInspectorDetails | null>(null);
+  const [connections, setConnections] = useState<DiscordConnectionItem[]>([]);
   const [inspectorLoading, setInspectorLoading] = useState(false);
   const [inspectorError, setInspectorError] = useState<string | null>(null);
   const [hypeBusy, setHypeBusy] = useState(false);
@@ -133,6 +150,8 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmLeaveGuildId, setConfirmLeaveGuildId] = useState<string | null>(null);
   const [guildActionBusyId, setGuildActionBusyId] = useState<string | null>(null);
+  const [relActionBusyId, setRelActionBusyId] = useState<string | null>(null);
+  const [mutedGuildIds, setMutedGuildIds] = useState<Record<string, boolean>>({});
   const [explorerFeedback, setExplorerFeedback] = useState<string | null>(null);
 
   // Status Rotator draft
@@ -209,19 +228,27 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   const loadInspector = useCallback(async () => {
     if (!selectedAccountId) {
       setInspector(null);
+      setConnections([]);
       return;
     }
     setInspectorLoading(true);
     setInspectorError(null);
     try {
-      const res = await authorizedFetch(
-        `/api/account/inspector?accountId=${encodeURIComponent(selectedAccountId)}`
-      );
-      const data = (await res.json()) as { details?: AccountInspectorDetails; error?: string };
-      if (!res.ok || !data.details) {
+      const [insRes, connRes] = await Promise.all([
+        authorizedFetch(`/api/account/inspector?accountId=${encodeURIComponent(selectedAccountId)}`),
+        authorizedFetch(`/api/tools/account-connections?accountId=${encodeURIComponent(selectedAccountId)}`).catch(() => null),
+      ]);
+      const data = (await insRes.json()) as { details?: AccountInspectorDetails; error?: string };
+      if (!insRes.ok || !data.details) {
         throw new Error(data.error ?? 'تعذر فحص تفاصيل الحساب.');
       }
       setInspector(data.details);
+      if (connRes && connRes.ok) {
+        const cd = (await connRes.json()) as { connections?: DiscordConnectionItem[] };
+        setConnections(cd.connections ?? []);
+      } else {
+        setConnections([]);
+      }
     } catch (err) {
       setInspectorError(err instanceof Error ? err.message : 'تعذر فحص تفاصيل الحساب.');
     } finally {
@@ -269,21 +296,77 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
         method: 'POST',
         body: JSON.stringify({ accountId: selectedAccount.id, houseId }),
       });
-      const data = (await res.json()) as { state?: AppEngineState; houseId?: number; error?: string };
+      const data = (await res.json()) as { state?: AppEngineState; houseId?: 0 | 1 | 2 | 3; error?: string };
       if (!res.ok) {
         throw new Error(data.error ?? 'تعذر تحديث منزل HypeSquad.');
       }
       if (data.state) onStateUpdate(data.state);
-      setInspector((prev) => (prev ? { ...prev, hypeSquadHouse: houseId } : prev));
+      const confirmed = data.houseId ?? houseId;
+      setInspector((prev) => (prev ? { ...prev, hypeSquadHouse: confirmed } : prev));
       setHypeToast(
-        houseId === 0
-          ? 'تمت إزالة شارة HypeSquad من الحساب.'
-          : 'تم تحديث منزل HypeSquad وحفظ الشارة في حسابك.'
+        confirmed === 0
+          ? 'تمت إزالة شارة HypeSquad من الحساب والتحقق منها.'
+          : 'تم تحديث منزل HypeSquad وحفظ الشارة في حسابك وتأكيدها من ديسكورد.'
       );
+      void loadInspector();
     } catch (err) {
       setInspectorError(err instanceof Error ? err.message : 'تعذر تحديث HypeSquad.');
     } finally {
       setHypeBusy(false);
+    }
+  };
+
+  const handleToggleGuildMute = async (guild: AccountGuildInspectorEntry) => {
+    if (!selectedAccount) return;
+    const nextMuted = !mutedGuildIds[guild.id];
+    setGuildActionBusyId(guild.id);
+    setExplorerFeedback(null);
+    try {
+      const res = await authorizedFetch('/api/tools/guild-settings', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: selectedAccount.id,
+          guildId: guild.id,
+          muted: nextMuted,
+          suppressEveryone: nextMuted,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'تعذر تعديل إشعارات السيرفر.');
+      setMutedGuildIds((prev) => ({ ...prev, [guild.id]: nextMuted }));
+      setExplorerFeedback(
+        nextMuted
+          ? `تم كتم إشعارات ومنشن @everyone لسيرفر «${guild.name}».`
+          : `تم إعادة تفعيل إشعارات سيرفر «${guild.name}».`
+      );
+    } catch (err) {
+      setExplorerFeedback(err instanceof Error ? err.message : 'تعذر تحديث الإشعارات.');
+    } finally {
+      setGuildActionBusyId(null);
+    }
+  };
+
+  const handleRelationshipAction = async (userId: string, username: string, action: 'accept' | 'remove') => {
+    if (!selectedAccount) return;
+    setRelActionBusyId(userId);
+    setExplorerFeedback(null);
+    try {
+      const res = await authorizedFetch('/api/tools/relationships/action', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: selectedAccount.id, userId, action }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'تعذر تنفيذ الإجراء.');
+      setExplorerFeedback(
+        action === 'accept'
+          ? `تم قبول طلب الصداقة مع @${username}.`
+          : `تمت إزالة العلاقة / فك الحظر عن @${username}.`
+      );
+      void loadInspector();
+    } catch (err) {
+      setExplorerFeedback(err instanceof Error ? err.message : 'تعذر تحديث العلاقة.');
+    } finally {
+      setRelActionBusyId(null);
     }
   };
 
@@ -595,6 +678,16 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
       icon: <Zap className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
+      id: 'server_live',
+      label: 'أدوات السيرفر الحية (7)',
+      icon: <Server className="h-3.5 w-3.5" aria-hidden="true" />,
+    },
+    {
+      id: 'calculators',
+      label: 'الصلاحيات والروابط و QR (5)',
+      icon: <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />,
+    },
+    {
       id: 'inspector',
       label: 'فحص الحساب و Nitro',
       icon: <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />,
@@ -602,7 +695,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
     {
       id: 'explorer',
       label: 'السيرفرات والأصدقاء',
-      icon: <Server className="h-3.5 w-3.5" aria-hidden="true" />,
+      icon: <Users className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
       id: 'scheduler',
@@ -616,7 +709,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
     },
     {
       id: 'invites',
-      label: 'فاحص الدعوات والإيموجيات',
+      label: 'فاحص الدعوات والـ ZIP',
       icon: <Link2 className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
@@ -736,6 +829,22 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           {/* SECTION POWER: 10 Advanced Discord Tools */}
           {section === 'power' && (
             <DiscordPowerSuite
+              selectedAccount={selectedAccount}
+              authorizedFetch={authorizedFetch}
+            />
+          )}
+
+          {/* SECTION SERVER LIVE: 7 Live Server & Channel Tools */}
+          {section === 'server_live' && (
+            <ServerLiveToolsPanel
+              selectedAccount={selectedAccount}
+              authorizedFetch={authorizedFetch}
+            />
+          )}
+
+          {/* SECTION CALCULATORS: Overwrites Solver, Deep-Link, QR, Live Markdown, Mutuals */}
+          {section === 'calculators' && (
+            <UtilityCalculatorsPanel
               selectedAccount={selectedAccount}
               authorizedFetch={authorizedFetch}
             />
@@ -1064,6 +1173,54 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                   )}
                 </section>
               </div>
+
+              {/* Linked Account Connections Audit */}
+              <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                      <Link2 className="h-4 w-4 text-white" aria-hidden="true" />
+                      الحسابات والتطبيقات المرتبطة بالبروفايل ({connections.length})
+                    </h3>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      مراجعة فورية لحسابات Spotify، Steam، Twitch، YouTube، GitHub، وغيرها المرتبطة بهذا الحساب.
+                    </p>
+                  </div>
+                </div>
+
+                {connections.length === 0 ? (
+                  <p className="text-xs text-zinc-400">
+                    لا توجد حسابات خارجية مرتبطة ظاهرَة على هذا الحساب حالياً.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {connections.map((conn) => (
+                      <div
+                        key={`${conn.type}-${conn.id}`}
+                        className="rounded-lg bg-black border border-white/12 p-3.5 flex items-center justify-between gap-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-white truncate" dir="ltr">
+                            {conn.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 uppercase font-mono" dir="ltr">
+                            {conn.type} · {conn.visibility === 1 ? 'ظاهر بالبروفايل' : 'مخفي'}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-semibold shrink-0 ${
+                            conn.verified
+                              ? 'bg-white text-black'
+                              : 'border border-white/15 text-zinc-400'
+                          }`}
+                        >
+                          {conn.verified ? 'موثق' : 'غير موثق'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </>
           )}
         </div>
@@ -1172,6 +1329,21 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
 
                           <button
                             type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleGuildMute(guild)}
+                            aria-label={`كتم إشعارات ${guild.name}`}
+                            title={mutedGuildIds[guild.id] ? 'إلغاء كتم السيرفر' : 'كتم السيرفر و @everyone'}
+                            className={`rounded-lg border p-1.5 transition-colors ${
+                              mutedGuildIds[guild.id]
+                                ? 'border-white bg-white text-black'
+                                : 'border-white/12 bg-[#0A0A0A] text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            <BellOff className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => void handleCopyId(guild.id)}
                             aria-label={`نسخ معرف ${guild.name}`}
                             className="rounded-lg border border-white/12 bg-[#0A0A0A] p-1.5 text-zinc-300 hover:text-white"
@@ -1277,6 +1449,28 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                             <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${badge.tone}`}>
                               {badge.label}
                             </span>
+                            {rel.type === 3 && (
+                              <button
+                                type="button"
+                                disabled={relActionBusyId === rel.id}
+                                onClick={() => void handleRelationshipAction(rel.id, rel.username, 'accept')}
+                                aria-label={`قبول طلب ${rel.username}`}
+                                title="قبول طلب الصداقة"
+                                className="rounded-md bg-white px-2 py-1 text-[10px] font-bold text-black hover:bg-zinc-200 disabled:opacity-45"
+                              >
+                                قبول
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={relActionBusyId === rel.id}
+                              onClick={() => void handleRelationshipAction(rel.id, rel.username, 'remove')}
+                              aria-label={`إزالة ${rel.username}`}
+                              title={rel.type === 2 ? 'فك الحظر' : 'حذف / إلغاء'}
+                              className="rounded-md border border-red-500/25 bg-red-500/10 p-1 text-red-300 hover:bg-red-500/20 disabled:opacity-45"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => void handleCopyId(rel.id)}

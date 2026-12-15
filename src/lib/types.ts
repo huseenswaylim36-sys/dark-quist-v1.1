@@ -264,10 +264,14 @@ export interface ManagedAccountSummary {
   voiceStreamDurationSeconds?: number;
   voiceWsConnected?: boolean;
   voiceReconnectCount?: number;
+  voicePingMs?: number | null;
+  voiceLastCloseCode?: number | null;
+  voiceLastError?: string | null;
   isStreaming: boolean;
   gatewayConnectedSince?: string | null;
   gatewayPingMs?: number | null;
   gatewayReconnectCount?: number;
+  gatewayLastCloseCode?: number | null;
   lastHeartbeatAckAt?: string | null;
 }
 
@@ -549,6 +553,128 @@ export interface QuickWebhookPayload {
   username?: string;
   avatarUrl?: string;
 }
+
+export interface GuildRoleSummary {
+  id: string;
+  name: string;
+  colorHex: string;
+  position: number;
+  permissions: string;
+  hoist: boolean;
+  mentionable: boolean;
+}
+
+export interface GuildDeepInspectorResult {
+  id: string;
+  name: string;
+  description: string | null;
+  iconUrl: string | null;
+  bannerUrl: string | null;
+  ownerId: string;
+  vanityUrlCode: string | null;
+  verificationLevel: number;
+  premiumTier: number;
+  premiumSubscriptionCount: number;
+  approximateMemberCount: number | null;
+  approximatePresenceCount: number | null;
+  features: string[];
+  channelsSummary: {
+    total: number;
+    text: number;
+    voice: number;
+    stage: number;
+    category: number;
+    forum: number;
+  };
+  textChannels: Array<{ id: string; name: string; rateLimitPerUser: number; topic: string | null }>;
+  roles: GuildRoleSummary[];
+}
+
+export interface ChannelMessageItem {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  authorAvatarUrl: string | null;
+  content: string;
+  timestamp: string;
+  pinned: boolean;
+  attachmentsCount: number;
+  embedsCount: number;
+}
+
+export interface GuildThreadItem {
+  id: string;
+  name: string;
+  parentId: string | null;
+  messageCount: number;
+  memberCount: number;
+  archived: boolean;
+  locked: boolean;
+  createdTimestamp: string | null;
+}
+
+export interface GuildScheduledEventItem {
+  id: string;
+  name: string;
+  description: string | null;
+  scheduledStartTime: string;
+  scheduledEndTime: string | null;
+  status: number;
+  entityType: number;
+  userCount: number | null;
+  location: string | null;
+  imageUrl: string | null;
+}
+
+export interface GuildSoundboardItem {
+  soundId: string;
+  name: string;
+  volume: number;
+  emojiName: string | null;
+  available: boolean;
+  audioUrl: string;
+}
+
+export interface DiscordConnectionItem {
+  id: string;
+  type: string;
+  name: string;
+  verified: boolean;
+  visibility: number;
+  showActivity: boolean;
+}
+
+export interface DiscordMutualsResult {
+  userId: string;
+  username: string;
+  globalName: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  mutualGuilds: Array<{ id: string; name: string; nick: string | null }>;
+  mutualFriends: Array<{ id: string; username: string; globalName: string; avatarUrl: string | null }>;
+}
+
+export interface WebhookInspectionResult {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  channelId: string | null;
+  guildId: string | null;
+  type: number;
+}
+
+export interface BatchInviteItem {
+  input: string;
+  code: string | null;
+  valid: boolean;
+  guildName: string | null;
+  memberCount: number | null;
+  onlineCount: number | null;
+  boostCount: number | null;
+  vanityUrlCode: string | null;
+  error?: string;
+}
+
 
 
 

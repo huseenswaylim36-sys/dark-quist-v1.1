@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  BatchInviteItem,
   DiscordInviteInspection,
   GuildAssetsResult,
   ManagedAccountSummary,
@@ -47,6 +48,13 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
   const [assetsError, setAssetsError] = useState<string | null>(null);
   const [assetsResult, setAssetsResult] = useState<GuildAssetsResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Batch Invite Checker & ZIP Export State
+  const [batchInput, setBatchInput] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchResults, setBatchResults] = useState<BatchInviteItem[]>([]);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
 
   const handleCopy = async (key: string, value: string) => {
     try {
@@ -101,6 +109,67 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
       setAssetsError(err instanceof Error ? err.message : 'تعذر تحميل الإيموجيات والملصقات.');
     } finally {
       setAssetsLoading(false);
+    }
+  };
+
+  const handleBatchCheckInvites = async () => {
+    const codes = batchInput
+      .split(/[\n,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    if (codes.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const res = await authorizedFetch('/api/tools/invite-batch', {
+        method: 'POST',
+        body: JSON.stringify({ codes }),
+      });
+      const data = (await res.json()) as { results?: BatchInviteItem[] };
+      setBatchResults(data.results ?? []);
+    } catch {
+      setBatchResults([]);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleDownloadAssetsZip = async () => {
+    if (!assetsResult) return;
+    const items = [
+      ...assetsResult.emojis.map((e) => ({
+        name: `emoji_${e.name}.${e.animated ? 'gif' : 'png'}`,
+        url: e.url,
+      })),
+      ...assetsResult.stickers.map((s) => ({
+        name: `sticker_${s.name}.png`,
+        url: s.url,
+      })),
+    ].slice(0, 60);
+    if (items.length === 0) return;
+
+    setZipBusy(true);
+    setZipError(null);
+    try {
+      const res = await authorizedFetch('/api/tools/pack-assets-zip', {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error ?? 'تعذر تجميع ملف ZIP.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `damnit-${assetsResult.guildId}-assets.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'تعذر تحميل ملف ZIP.');
+    } finally {
+      setZipBusy(false);
     }
   };
 
@@ -261,6 +330,64 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
             </div>
           </div>
         )}
+
+        {/* Batch Invite Scanner */}
+        <div className="pt-4 border-t border-white/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold text-white">فحص روابط الدعوة الجماعي (حتى 10 روابط دفعة واحدة)</h4>
+              <p className="text-[11px] text-zinc-400">ضع كل رابط أو كود في سطر للتحقق من صلاحيته وعدد الأعضاء فوراً.</p>
+            </div>
+            <button
+              type="button"
+              disabled={batchBusy || !batchInput.trim()}
+              onClick={() => void handleBatchCheckInvites()}
+              className="rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-45"
+            >
+              {batchBusy ? 'جاري الفحص...' : 'فحص القائمة دفعة واحدة'}
+            </button>
+          </div>
+
+          <textarea
+            rows={2}
+            dir="ltr"
+            value={batchInput}
+            onChange={(e) => setBatchInput(e.target.value)}
+            placeholder="discord.gg/valorant&#10;discord.gg/minecraft"
+            className="w-full rounded-lg bg-black border border-white/12 p-3 text-xs font-mono text-white text-left focus:border-white focus:outline-none"
+          />
+
+          {batchResults.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {batchResults.map((item, idx) => (
+                <div
+                  key={`${item.input}-${idx}`}
+                  className="rounded-lg bg-black border border-white/12 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-white truncate">
+                      {item.valid ? item.guildName : item.input}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 font-mono truncate" dir="ltr">
+                      {item.valid
+                        ? `${item.code} · ${item.memberCount ?? 0} عضو (${item.onlineCount ?? 0} متصل)`
+                        : item.error || 'غير صالح'}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                      item.valid
+                        ? 'bg-white text-black'
+                        : 'border border-red-500/35 bg-red-500/15 text-red-300'
+                    }`}
+                  >
+                    {item.valid ? 'شغّال' : 'منتهي'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* 2. Server Emoji & Sticker Gallery / Exporter */}
@@ -317,11 +444,23 @@ export const InviteAndAssetsLab: React.FC<InviteAndAssetsLabProps> = ({
 
             {assetsResult ? (
               <div className="space-y-5">
+                {zipError && <p role="alert" className="text-xs text-red-400">{zipError}</p>}
                 <div>
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                     <h4 className="text-xs font-bold text-white">
                       الإيموجيات ({assetsResult.emojis.length}) — {assetsResult.guildName}
                     </h4>
+                    {(assetsResult.emojis.length > 0 || assetsResult.stickers.length > 0) && (
+                      <button
+                        type="button"
+                        disabled={zipBusy}
+                        onClick={() => void handleDownloadAssetsZip()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-45"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        {zipBusy ? 'جاري ضغط ZIP...' : 'تحميل الحزمة كاملة (.zip)'}
+                      </button>
+                    )}
                   </div>
                   {assetsResult.emojis.length === 0 ? (
                     <p className="text-xs text-zinc-400">لا توجد إيموجيات مخصصة في هذا السيرفر.</p>

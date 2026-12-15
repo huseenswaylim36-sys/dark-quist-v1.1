@@ -22,6 +22,7 @@ import {
 } from '../lib/questEngine';
 import type {
   AccountVoiceConfig,
+  AppEngineState,
   BotConnectionSummary,
   DiscordGuildInfo,
   ManagedAccountSummary,
@@ -37,6 +38,8 @@ interface VoiceStreamViewProps {
   config: VoiceAnchorConfig;
   accountVoiceConfigs: Record<string, AccountVoiceConfig>;
   session: VoiceSessionState;
+  authorizedFetch?: (url: string, options?: RequestInit) => Promise<Response>;
+  onStateUpdate?: (state: AppEngineState) => void;
   onUpdateConfig: (next: VoiceAnchorConfig) => Promise<void>;
   onJoinVoice: () => Promise<void>;
   onLeaveVoice: () => Promise<void>;
@@ -66,6 +69,8 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   config,
   accountVoiceConfigs,
   session,
+  authorizedFetch,
+  onStateUpdate,
   onUpdateConfig,
   onJoinVoice,
   onLeaveVoice,
@@ -97,6 +102,32 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
   const [multiVoiceError, setMultiVoiceError] = useState<string | null>(null);
   const [multiVoiceToast, setMultiVoiceToast] = useState<string | null>(null);
   const [copiedMonitorUrl, setCopiedMonitorUrl] = useState(false);
+  const [healBusy, setHealBusy] = useState(false);
+  const [healNotice, setHealNotice] = useState<string | null>(null);
+
+  const handleHealAllConnections = async () => {
+    if (!authorizedFetch) return;
+    setHealBusy(true);
+    setHealNotice(null);
+    try {
+      const res = await authorizedFetch('/api/uptime/heal', { method: 'POST' });
+      const data = (await res.json()) as {
+        state?: AppEngineState;
+        healedGateways?: number;
+        healedVoices?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error ?? 'تعذر إنعاش الاتصالات.');
+      if (data.state && onStateUpdate) onStateUpdate(data.state);
+      setHealNotice(
+        `تم فحص وإنعاش ${data.healedGateways ?? 0} بوابة و ${data.healedVoices ?? 0} قناة صوتية 24/7 بنجاح.`
+      );
+    } catch (err) {
+      setHealNotice(err instanceof Error ? err.message : 'تعذر تنفيذ الفحص.');
+    } finally {
+      setHealBusy(false);
+    }
+  };
 
   const monitorPingUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/api/uptime/ping` : '/api/uptime/ping';
@@ -407,9 +438,63 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
             {monitorPingUrl}
           </code>
           <span className="text-zinc-400">
-            نبض Voice WS + إعادة دخول تلقائية كل 20 ثانية مفعّلة بالخادم
+            Voice v8 (DAVE E2EE) + نبض مستمر + فحص ذاتي كل ثانية بالخادم
           </span>
         </div>
+
+        {/* Live 24/7 Gateway & Voice Diagnostics + Heal Trigger */}
+        {accounts.length > 0 && (
+          <div className="pt-2 border-t border-white/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white">
+                مراقب الثبات الحي لكل حساب (Gateway Ping · Voice WS Ping · أكواد الإغلاق)
+              </span>
+              {authorizedFetch && (
+                <button
+                  type="button"
+                  disabled={healBusy}
+                  onClick={() => void handleHealAllConnections()}
+                  data-testid="uptime-heal-btn"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white hover:text-black transition-colors disabled:opacity-45"
+                >
+                  <RefreshCw className={`h-3 w-3 ${healBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {healBusy ? 'جاري الفحص...' : 'فحص وإنعاش جميع الاتصالات الآن'}
+                </button>
+              )}
+            </div>
+
+            {healNotice && <p className="text-xs text-white font-medium">{healNotice}</p>}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {accounts.map((acc) => (
+                <div
+                  key={`diag-${acc.id}`}
+                  className="rounded-lg bg-black border border-white/10 px-3 py-2.5 text-[11px] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-white truncate">
+                      {acc.globalName || acc.username}
+                    </span>
+                    <span className="font-mono text-zinc-300 shrink-0" dir="ltr">
+                      GW: {acc.gatewayPingMs ?? '—'}ms · VC: {acc.voicePingMs ?? '—'}ms
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-zinc-400 font-mono" dir="ltr">
+                    <span>
+                      {acc.voiceWsConnected ? 'Voice v8: OPEN' : acc.voiceConnected ? 'Voice: SYNC' : 'Voice: IDLE'}
+                    </span>
+                    <span>
+                      {acc.voiceLastCloseCode ? `Code ${acc.voiceLastCloseCode}` : 'Stable'}
+                    </span>
+                  </div>
+                  {acc.voiceLastError && (
+                    <p className="text-[10px] text-amber-300 truncate">{acc.voiceLastError}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Simultaneous Per-Account Voice Rooms Panel */}

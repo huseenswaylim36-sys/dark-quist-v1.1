@@ -421,3 +421,207 @@ export function formatDmTranscriptText(
   });
   return [...header, ...lines].join('\n');
 }
+
+function parseSafeBigIntBitfield(input?: string): bigint {
+  const cleaned = (input ?? '').trim();
+  if (!/^\d{1,22}$/.test(cleaned)) return 0n;
+  try {
+    return BigInt(cleaned);
+  } catch {
+    return 0n;
+  }
+}
+
+export interface ChannelOverwriteSolverInput {
+  baseRoleBitfields: string[];
+  everyoneAllow?: string;
+  everyoneDeny?: string;
+  roleOverwrites?: Array<{ allow?: string; deny?: string }>;
+  memberAllow?: string;
+  memberDeny?: string;
+}
+
+export interface ChannelEffectivePermissionsResult {
+  bitfield: string;
+  isAdmin: boolean;
+  allowedKeys: string[];
+}
+
+export function computeChannelEffectivePermissions(
+  input: ChannelOverwriteSolverInput
+): ChannelEffectivePermissionsResult {
+  const ADMIN_BIT = 1n << 3n;
+  const ALL_CATALOG_BITS = DISCORD_PERMISSIONS_CATALOG.reduce((acc, p) => acc | p.bit, 0n);
+
+  let perms = 0n;
+  for (const bf of input.baseRoleBitfields) {
+    perms |= parseSafeBigIntBitfield(bf);
+  }
+
+  if ((perms & ADMIN_BIT) === ADMIN_BIT) {
+    return {
+      bitfield: (perms | ALL_CATALOG_BITS).toString(),
+      isAdmin: true,
+      allowedKeys: DISCORD_PERMISSIONS_CATALOG.map((p) => p.key),
+    };
+  }
+
+  const evAllow = parseSafeBigIntBitfield(input.everyoneAllow);
+  const evDeny = parseSafeBigIntBitfield(input.everyoneDeny);
+  perms = (perms & ~evDeny) | evAllow;
+
+  let roleAllow = 0n;
+  let roleDeny = 0n;
+  for (const ro of input.roleOverwrites ?? []) {
+    roleAllow |= parseSafeBigIntBitfield(ro.allow);
+    roleDeny |= parseSafeBigIntBitfield(ro.deny);
+  }
+  perms = (perms & ~roleDeny) | roleAllow;
+
+  const memAllow = parseSafeBigIntBitfield(input.memberAllow);
+  const memDeny = parseSafeBigIntBitfield(input.memberDeny);
+  perms = (perms & ~memDeny) | memAllow;
+
+  const allowedKeys = DISCORD_PERMISSIONS_CATALOG.filter(
+    (p) => (perms & p.bit) === p.bit
+  ).map((p) => p.key);
+
+  return {
+    bitfield: perms.toString(),
+    isAdmin: false,
+    allowedKeys,
+  };
+}
+
+export interface ParsedDiscordMessageLink {
+  isDm: boolean;
+  guildId: string | null;
+  channelId: string;
+  messageId: string;
+  webUrl: string;
+  deepLink: string;
+  createdAtIso: string | null;
+}
+
+export function parseDiscordMessageLink(rawInput: string): ParsedDiscordMessageLink | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    const host = url.hostname.toLowerCase();
+    const allowedHosts = new Set([
+      'discord.com',
+      'ptb.discord.com',
+      'canary.discord.com',
+      'discordapp.com',
+      'ptb.discordapp.com',
+      'canary.discordapp.com',
+    ]);
+    if (!allowedHosts.has(host)) return null;
+
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[0] !== 'channels' || parts.length !== 4) return null;
+    const [, rawGuild, channelId, messageId] = parts;
+    const isDm = rawGuild === '@me';
+    if (!isDm && !validateSnowflake(rawGuild)) return null;
+    if (!validateSnowflake(channelId) || !validateSnowflake(messageId)) return null;
+
+    const sf = inspectDiscordSnowflake(messageId);
+    const guildSeg = isDm ? '@me' : rawGuild;
+    return {
+      isDm,
+      guildId: isDm ? null : rawGuild,
+      channelId,
+      messageId,
+      webUrl: `https://discord.com/channels/${guildSeg}/${channelId}/${messageId}`,
+      deepLink: `discord://discord.com/channels/${guildSeg}/${channelId}/${messageId}`,
+      createdAtIso: sf?.createdAtIso ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function resolveAnnouncementVariables(
+  template: string,
+  vars: { user?: string; server?: string; now?: Date }
+): string {
+  const now = vars.now ?? new Date();
+  const dateStr = now.toLocaleDateString('ar-EG', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+  const timeStr = now.toLocaleTimeString('ar-EG', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return template
+    .replace(/\{user\}/gi, vars.user?.trim() || '@Member')
+    .replace(/\{server\}/gi, vars.server?.trim() || 'السيرفر')
+    .replace(/\{date\}/gi, dateStr)
+    .replace(/\{time\}/gi, timeStr);
+}
+
+export type MarkdownInlineToken =
+  | { kind: 'text'; value: string }
+  | { kind: 'bold'; value: string }
+  | { kind: 'italic'; value: string }
+  | { kind: 'code'; value: string }
+  | { kind: 'spoiler'; value: string };
+
+export interface MarkdownBlockLine {
+  blockType: 'h1' | 'h2' | 'h3' | 'subtext' | 'quote' | 'list' | 'paragraph';
+  tokens: MarkdownInlineToken[];
+}
+
+function tokenizeInlineMarkdown(text: string): MarkdownInlineToken[] {
+  const tokens: MarkdownInlineToken[] = [];
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\|\|[^|]+\|\||\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ kind: 'text', value: text.slice(lastIndex, match.index) });
+    }
+    const raw = match[0];
+    if (raw.startsWith('**') && raw.endsWith('**')) {
+      tokens.push({ kind: 'bold', value: raw.slice(2, -2) });
+    } else if (raw.startsWith('`') && raw.endsWith('`')) {
+      tokens.push({ kind: 'code', value: raw.slice(1, -1) });
+    } else if (raw.startsWith('||') && raw.endsWith('||')) {
+      tokens.push({ kind: 'spoiler', value: raw.slice(2, -2) });
+    } else if (raw.startsWith('*') && raw.endsWith('*')) {
+      tokens.push({ kind: 'italic', value: raw.slice(1, -1) });
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    tokens.push({ kind: 'text', value: text.slice(lastIndex) });
+  }
+  return tokens.length > 0 ? tokens : [{ kind: 'text', value: '' }];
+}
+
+export function parseDiscordMarkdownBlocks(rawText: string): MarkdownBlockLine[] {
+  return rawText.replace(/\r\n/g, '\n').split('\n').map((line) => {
+    if (line.startsWith('### ')) {
+      return { blockType: 'h3', tokens: tokenizeInlineMarkdown(line.slice(4)) };
+    }
+    if (line.startsWith('## ')) {
+      return { blockType: 'h2', tokens: tokenizeInlineMarkdown(line.slice(3)) };
+    }
+    if (line.startsWith('# ')) {
+      return { blockType: 'h1', tokens: tokenizeInlineMarkdown(line.slice(2)) };
+    }
+    if (line.startsWith('-# ')) {
+      return { blockType: 'subtext', tokens: tokenizeInlineMarkdown(line.slice(3)) };
+    }
+    if (line.startsWith('> ')) {
+      return { blockType: 'quote', tokens: tokenizeInlineMarkdown(line.slice(2)) };
+    }
+    if (line.startsWith('- ')) {
+      return { blockType: 'list', tokens: tokenizeInlineMarkdown(line.slice(2)) };
+    }
+    return { blockType: 'paragraph', tokens: tokenizeInlineMarkdown(line) };
+  });
+}

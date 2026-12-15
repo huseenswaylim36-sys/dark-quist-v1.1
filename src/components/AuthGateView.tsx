@@ -549,7 +549,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 ديميت لإنجاز الكويستات والتحكم بحسابك بشكل مثالي.
               </h1>
               <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-2xl mx-auto">
-                فحص وحل المهام كل 30 ثانية، استوديو الحالات والأنشطة بالجدولة، ثبات الروم الصوتي 24/7، بالإضافة إلى أكثر من 12 أداة ذكية لإدارة حسابك الأساسي وحساباتك الفرعية بأمان تام.
+                فحص وحل المهام كل 30 ثانية، استوديو الحالات والأنشطة بالجدولة، ثبات الروم الصوتي 24/7، بالإضافة إلى أكثر من 30 أداة ذكية لإدارة حسابك الأساسي وحساباتك الفرعية بأمان تام.
               </p>
             </motion.div>
 
@@ -652,7 +652,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               whileHover={{ y: 2 }}
               className="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
             >
-              <span>استعرض حالة السيرفر والأدوات الـ 12 بالأسفل</span>
+              <span>استعرض حالة السيرفر والأدوات الـ +30 بالأسفل</span>
               <ArrowDown className="h-3.5 w-3.5 text-white" aria-hidden="true" />
             </motion.button>
           </div>
@@ -963,10 +963,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             >
               <div className="space-y-2 max-w-2xl">
                 <p className="text-xs font-mono text-zinc-400 tracking-wider" dir="ltr">
-                  DAMNIT POWER SUITE · +12 TOOLS
+                  DAMNIT POWER SUITE · +30 TOOLS
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  أكثر من 12 أداة ديسكورد جديدة مدمجة بالكامل
+                  أكثر من 30 أداة ديسكورد جديدة مدمجة بالكامل
                 </h2>
                 <p className="text-sm text-zinc-400">
                   اضغط على أي أداة لفتح نافذة منبثقة تستعرض إمكانياتها بالتفصيل قبل الدخول لحسابك.
@@ -1129,7 +1129,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           <span className="font-display font-bold text-zinc-300" dir="ltr">
             Damnit
           </span>
-          <span>حماية AES-256-GCM · درع منع الليميت · +12 أداة ديسكورد · استمرارية 24/7</span>
+          <span>حماية AES-256-GCM · درع منع الليميت · +30 أداة ديسكورد · استمرارية 24/7</span>
         </div>
       </footer>
 
@@ -1282,7 +1282,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 </div>
                 <div className="rounded-xl bg-black border border-white/10 p-3.5">
                   <span className="text-zinc-400 block">الأدوات المتقدمة</span>
-                  <span className="font-bold text-white mt-1 block">+12 أداة مدمجة</span>
+                  <span className="font-bold text-white mt-1 block">+30 أداة مدمجة</span>
                 </div>
               </div>
 

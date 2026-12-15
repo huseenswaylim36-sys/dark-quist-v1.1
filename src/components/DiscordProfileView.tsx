@@ -1305,7 +1305,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           className="flex flex-col sm:flex-row gap-3"
         >
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute right-3 top-1/2 -tranzinc-y-1/2 h-4 w-4 text-zinc-400" />
+            <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
             <label htmlFor="internet-profile-search" className="sr-only">
               ابحث عن شخصية أو لعبة أو خلفية فخمة أو سيرفر ديسكورد
             </label>

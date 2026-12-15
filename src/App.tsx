@@ -1874,6 +1874,8 @@ export default function App() {
                     config={engineState.voiceConfig}
                     accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
                     session={engineState.voiceSession}
+                    authorizedFetch={authorizedFetch}
+                    onStateUpdate={(nextState) => setEngineState(nextState)}
                     onUpdateConfig={handleUpdateVoiceConfig}
                     onJoinVoice={handleJoinVoice}
                     onLeaveVoice={handleLeaveVoice}

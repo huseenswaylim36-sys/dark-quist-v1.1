@@ -4,6 +4,7 @@ import {
   buildAnsiCodeBlock,
   buildBotInviteUrl,
   buildDiscordSyntax,
+  computeChannelEffectivePermissions,
   computeDiscordPermissionsBitfield,
   decodeDiscordPermissionsBitfield,
   discordColorIntToHex,
@@ -12,8 +13,12 @@ import {
   hexToDiscordColorInt,
   hexToRgbString,
   inspectDiscordSnowflake,
+  parseDiscordMarkdownBlocks,
+  parseDiscordMessageLink,
+  resolveAnnouncementVariables,
   splitDiscordMessage,
 } from './discordTools';
+import { generateQrMatrix, qrMatrixToSvg } from './qrCode';
 
 test('computeDiscordPermissionsBitfield and decodeDiscordPermissionsBitfield round-trip accurately', () => {
   const keys = ['VIEW_CHANNEL', 'SEND_MESSAGES', 'EMBED_LINKS', 'MODERATE_MEMBERS'];
@@ -118,4 +123,89 @@ test('formatDmTranscriptText sorts chronologically and formats readable transcri
   ]);
   assert.ok(txt.includes('Damnit DM Transcript — Ahmed'));
   assert.ok(txt.indexOf('الأولى') < txt.indexOf('الثانية'));
+});
+
+test('computeChannelEffectivePermissions applies @everyone deny, role allow, and admin override', () => {
+  const SEND_MESSAGES = 1n << 11n;
+  const VIEW_CHANNEL = 1n << 10n;
+  const base = (VIEW_CHANNEL | SEND_MESSAGES).toString();
+  const res = computeChannelEffectivePermissions({
+    baseRoleBitfields: [base],
+    everyoneDeny: SEND_MESSAGES.toString(),
+    roleOverwrites: [{ allow: SEND_MESSAGES.toString(), deny: '0' }],
+  });
+  assert.equal(res.isAdmin, false);
+  assert.ok(res.allowedKeys.includes('VIEW_CHANNEL'));
+  assert.ok(res.allowedKeys.includes('SEND_MESSAGES'));
+
+  const deniedRes = computeChannelEffectivePermissions({
+    baseRoleBitfields: [base],
+    everyoneDeny: SEND_MESSAGES.toString(),
+  });
+  assert.ok(!deniedRes.allowedKeys.includes('SEND_MESSAGES'));
+
+  const adminRes = computeChannelEffectivePermissions({
+    baseRoleBitfields: [(1n << 3n).toString()],
+    everyoneDeny: (VIEW_CHANNEL | SEND_MESSAGES).toString(),
+    memberDeny: (VIEW_CHANNEL | SEND_MESSAGES).toString(),
+  });
+  assert.equal(adminRes.isAdmin, true);
+  assert.ok(adminRes.allowedKeys.includes('SEND_MESSAGES'));
+});
+
+test('parseDiscordMessageLink parses guild & DM message URLs and builds discord:// deep links', () => {
+  const guildMsg = parseDiscordMessageLink(
+    'https://discord.com/channels/613425648685547541/613425648685547543/1200000000000000000'
+  );
+  assert.ok(guildMsg);
+  assert.equal(guildMsg.isDm, false);
+  assert.equal(guildMsg.guildId, '613425648685547541');
+  assert.equal(
+    guildMsg.deepLink,
+    'discord://discord.com/channels/613425648685547541/613425648685547543/1200000000000000000'
+  );
+
+  const dmMsg = parseDiscordMessageLink(
+    'https://canary.discord.com/channels/@me/613425648685547543/1200000000000000000'
+  );
+  assert.ok(dmMsg);
+  assert.equal(dmMsg.isDm, true);
+  assert.equal(dmMsg.guildId, null);
+  assert.equal(parseDiscordMessageLink('https://evil.example/channels/1/2/3'), null);
+});
+
+test('resolveAnnouncementVariables substitutes {user}, {server}, {date}, {time}', () => {
+  const out = resolveAnnouncementVariables('أهلاً {user} في {server} بتاريخ {date} - {time}', {
+    user: '@Ahmad',
+    server: 'Damnit VIP',
+    now: new Date('2026-06-15T14:30:00.000Z'),
+  });
+  assert.ok(out.includes('@Ahmad'));
+  assert.ok(out.includes('Damnit VIP'));
+  assert.ok(!out.includes('{user}'));
+  assert.ok(!out.includes('{server}'));
+  assert.ok(!out.includes('{date}'));
+});
+
+test('parseDiscordMarkdownBlocks parses headings, subtext, quotes, and inline tokens safely', () => {
+  const blocks = parseDiscordMarkdownBlocks('# عنوان\n> **مهم** و `كود` و ||مخفي||\n-# هامش');
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[0].blockType, 'h1');
+  assert.equal(blocks[1].blockType, 'quote');
+  assert.ok(blocks[1].tokens.some((t) => t.kind === 'bold' && t.value === 'مهم'));
+  assert.ok(blocks[1].tokens.some((t) => t.kind === 'code' && t.value === 'كود'));
+  assert.ok(blocks[1].tokens.some((t) => t.kind === 'spoiler' && t.value === 'مخفي'));
+  assert.equal(blocks[2].blockType, 'subtext');
+});
+
+test('generateQrMatrix and qrMatrixToSvg produce valid QR matrices for invites and empty check', () => {
+  assert.equal(generateQrMatrix(''), null);
+  const qr = generateQrMatrix('https://discord.gg/damnit');
+  assert.ok(qr);
+  assert.ok(qr.size >= 21);
+  assert.equal(qr.modules.length, qr.size);
+  assert.equal(qr.modules[0][0], true); // Top-left finder corner
+  const svg = qrMatrixToSvg(qr);
+  assert.ok(svg.startsWith('<svg'));
+  assert.ok(svg.includes('<rect'));
 });
