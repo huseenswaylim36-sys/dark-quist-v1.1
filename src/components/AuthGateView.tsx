@@ -4,9 +4,12 @@ import {
   ArrowDown,
   ArrowLeft,
   Award,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
   Gauge,
   KeyRound,
   Layers,
@@ -302,6 +305,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [activeExample, setActiveExample] = useState<ExampleTabId>('quests');
   const [activePopupTool, setActivePopupTool] = useState<PowerToolFeatureCard | null>(null);
   const [serverPopupOpen, setServerPopupOpen] = useState(false);
+  const [copiedAuthHost, setCopiedAuthHost] = useState(false);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -621,9 +625,38 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               {authError && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
+                  className="rounded-lg border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200 space-y-2 leading-relaxed"
                 >
-                  {authError}
+                  <p>{authError}</p>
+                  {typeof window !== 'undefined' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard
+                            .writeText(window.location.hostname)
+                            .then(() => {
+                              setCopiedAuthHost(true);
+                              setTimeout(() => setCopiedAuthHost(false), 1600);
+                            })
+                            .catch(() => undefined);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-white/20 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-black"
+                      >
+                        {copiedAuthHost ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span dir="ltr">{copiedAuthHost ? 'تم النسخ' : window.location.hostname}</span>
+                      </button>
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded border border-white/20 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-black"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>فتح في نافذة مستقلة</span>
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
 

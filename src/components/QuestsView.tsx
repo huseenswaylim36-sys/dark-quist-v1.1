@@ -191,6 +191,15 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
     ? presence.activities.filter((a) => a.enabled && a.name.trim()).length
     : 0;
 
+  const totalRunningAllAccounts = useMemo(
+    () =>
+      accounts.reduce(
+        (sum, acc) => sum + acc.quests.filter((q) => q.status === 'running').length,
+        0
+      ),
+    [accounts]
+  );
+
   // Unconnected Screen: Direct Real Discord Account Connection
   if (!selectedAccount) {
     return (
@@ -273,15 +282,6 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
     { id: 'running', label: 'قيد الإنجاز', count: counts.running },
     { id: 'completed', label: 'المنجزة', count: counts.completed },
   ];
-
-  const totalRunningAllAccounts = useMemo(
-    () =>
-      accounts.reduce(
-        (sum, acc) => sum + acc.quests.filter((q) => q.status === 'running').length,
-        0
-      ),
-    [accounts]
-  );
 
   return (
     <div className="space-y-6">

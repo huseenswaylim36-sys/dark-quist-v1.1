@@ -29,7 +29,7 @@ import {
   syncWorkspaceProgressToCloud,
   type LocalVaultTokenEntry,
 } from './lib/cloudWorkspace';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, browserPopupRedirectResolver, googleProvider } from './lib/firebase';
 import { createInitialEngineState } from './lib/questEngine';
 import type {
   AccountVoiceConfig,
@@ -1008,21 +1008,46 @@ export default function App() {
 
   const handleSignInGoogle = async () => {
     setAuthError(null);
+    if (isAuthenticated) {
+      setActionBanner(null);
+    }
     setGoogleLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+      setAuthError(null);
+      if (isAuthenticated) {
+        setActionBanner('تم ربط حساب جوجل وتفعيل المزامنة السحابية بين الأجهزة بنجاح.');
+      }
     } catch (err) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? ((err as { code: string }).code)
+          : '';
       const rawMsg = err instanceof Error ? err.message : '';
-      if (rawMsg.includes('auth/unauthorized-domain')) {
-        setAuthError(
-          `هذا الدومين (${window.location.hostname}) غير مضاف بعد في Firebase Authorized Domains. أعد تفعيل Firebase أو أضف الدومين الحالي لتسجيل الدخول بجوجل.`
-        );
-      } else if (rawMsg.includes('auth/popup-blocked')) {
-        setAuthError('المتصفح منع نافذة تسجيل الدخول المنبثقة (Popup). الرجاء السماح بالنوافذ المنبثقة والمحاولة مجدداً.');
-      } else if (rawMsg.includes('auth/popup-closed-by-user')) {
-        setAuthError('تم إغلاق نافذة جوجل قبل إتمام تسجيل الدخول.');
+      const combined = `${code} ${rawMsg}`;
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      let friendlyMsg: string;
+
+      if (combined.includes('auth/unauthorized-domain')) {
+        friendlyMsg = `الدومين (${host}) غير مُصرّح به في Firebase Authorized Domains. تأكد من إضافة هذا الدومين بالضبط (بدون https://) أو أعد قبول تفعيل Firebase.`;
+      } else if (combined.includes('auth/popup-blocked')) {
+        friendlyMsg = 'المتصفح منع نافذة تسجيل الدخول المنبثقة (Popup). اسمح بالنوافذ المنبثقة أو افتح اللوحة في نافذة مستقلة وحاول مجدداً.';
+      } else if (
+        combined.includes('auth/popup-closed-by-user') ||
+        combined.includes('auth/cancelled-popup-request')
+      ) {
+        friendlyMsg = `أُغلقت نافذة جوجل قبل إتمام الدخول. يحدث ذلك إذا لم يكن الدومين (${host}) مضافاً في Firebase Authorized Domains، أو إذا منع المتصفح/الإضافة النوافذ داخل الإطار. جرّب فتح اللوحة في تبويب مستقل.`;
+      } else if (combined.includes('auth/operation-not-allowed')) {
+        friendlyMsg = 'مزود تسجيل الدخول عبر Google غير مفعّل في Firebase Console (Authentication -> Sign-in method -> Google).';
+      } else if (combined.includes('auth/account-exists-with-different-credential')) {
+        friendlyMsg = 'هذا البريد مرتبط بطريقة دخول أخرى في Firebase.';
       } else {
-        setAuthError(rawMsg || 'تعذر إتمام تسجيل الدخول عبر جوجل.');
+        friendlyMsg = rawMsg || 'تعذر إتمام تسجيل الدخول عبر جوجل.';
+      }
+
+      setAuthError(friendlyMsg);
+      if (isAuthenticated) {
+        setActionBanner(friendlyMsg);
       }
     } finally {
       setGoogleLoading(false);
@@ -1842,6 +1867,8 @@ export default function App() {
           discordOAuthUser={discordStatus.user}
           cloudSyncStatus={firebaseUser ? cloudSyncStatus : 'discord-session'}
           cloudSyncError={cloudSyncError}
+          googleLoading={googleLoading}
+          authError={authError}
           onSyncNow={firebaseUser ? () => void handleSaveWorkspaceNow() : undefined}
           onLinkGoogle={!firebaseUser ? () => void handleSignInGoogle() : undefined}
           onSignOut={handleSignOut}
@@ -1934,9 +1961,29 @@ export default function App() {
             {actionBanner && (
               <div
                 role="alert"
-                className="mb-6 rounded-lg bg-[#0A0A0A] border border-white/25 px-4 py-3 text-xs text-white"
+                className="mb-6 rounded-lg bg-[#0A0A0A] border border-white/25 px-4 py-3 text-xs text-white flex flex-wrap items-center justify-between gap-3"
               >
-                {actionBanner}
+                <span className="leading-relaxed">{actionBanner}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {authError && !firebaseUser && typeof window !== 'undefined' && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-md border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                    >
+                      فتح في تبويب مستقل
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActionBanner(null)}
+                    aria-label="إغلاق التنبيه"
+                    className="rounded p-1 text-zinc-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2103,6 +2150,7 @@ export default function App() {
                     onExportBackup={handleExportBackup}
                     onImportBackup={handleImportBackup}
                     showLinkGoogle={!firebaseUser}
+                    googleLoading={googleLoading}
                     onLinkGoogle={() => void handleSignInGoogle()}
                   />
                 )}

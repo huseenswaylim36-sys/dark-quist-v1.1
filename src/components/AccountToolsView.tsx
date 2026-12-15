@@ -134,6 +134,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   const [inspectorError, setInspectorError] = useState<string | null>(null);
   const [hypeBusy, setHypeBusy] = useState(false);
   const [hypeToast, setHypeToast] = useState<string | null>(null);
+  const [hypeError, setHypeError] = useState<string | null>(null);
 
   // Guild & Relationship Explorer state
   const [explorerMode, setExplorerMode] = useState<'guilds' | 'relationships'>('guilds');
@@ -261,6 +262,8 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   useEffect(() => {
     if (prevAccountIdRef.current !== selectedAccountId) {
       prevAccountIdRef.current = selectedAccountId;
+      setHypeToast(null);
+      setHypeError(null);
       setDms([]);
       setSelectedDm(null);
       setDmMessages([]);
@@ -282,6 +285,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
     if (!selectedAccount) return;
     setHypeBusy(true);
     setHypeToast(null);
+    setHypeError(null);
     setInspectorError(null);
     try {
       const res = await authorizedFetch('/api/account/hypesquad', {
@@ -289,10 +293,13 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
         body: JSON.stringify({ accountId: selectedAccount.id, houseId }),
       });
       const data = (await res.json()) as { state?: AppEngineState; houseId?: 0 | 1 | 2 | 3; error?: string };
+      if (data.state) onStateUpdate(data.state);
+      if (typeof data.houseId === 'number') {
+        setInspector((prev) => (prev ? { ...prev, hypeSquadHouse: data.houseId! } : prev));
+      }
       if (!res.ok) {
         throw new Error(data.error ?? 'تعذر تحديث منزل HypeSquad.');
       }
-      if (data.state) onStateUpdate(data.state);
       const confirmed = data.houseId ?? houseId;
       setInspector((prev) => (prev ? { ...prev, hypeSquadHouse: confirmed } : prev));
       setHypeToast(
@@ -302,7 +309,9 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
       );
       void loadInspector();
     } catch (err) {
-      setInspectorError(err instanceof Error ? err.message : 'تعذر تحديث HypeSquad.');
+      const msg = err instanceof Error ? err.message : 'تعذر تحديث HypeSquad.';
+      setHypeError(msg);
+      setInspectorError(msg);
     } finally {
       setHypeBusy(false);
     }
@@ -953,6 +962,15 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                     <span className="text-xs font-medium text-white">{hypeToast}</span>
                   )}
                 </div>
+
+                {hypeError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200 leading-relaxed"
+                  >
+                    {hypeError}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   {HYPESQUAD_HOUSES.map((house) => {

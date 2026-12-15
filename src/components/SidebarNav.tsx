@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  Check,
   Cloud,
+  Copy,
+  ExternalLink,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -47,6 +50,8 @@ interface SidebarNavProps {
   discordOAuthUser: DiscordOAuthUser | null;
   cloudSyncStatus: 'synced' | 'syncing' | 'error' | 'discord-session';
   cloudSyncError?: string | null;
+  googleLoading?: boolean;
+  authError?: string | null;
   onLinkGoogle?: () => void;
   onSyncNow?: () => void;
   onSignOut: () => Promise<void>;
@@ -69,10 +74,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   discordOAuthUser,
   cloudSyncStatus,
   cloudSyncError,
+  googleLoading = false,
+  authError,
   onLinkGoogle,
   onSyncNow,
   onSignOut,
 }) => {
+  const [copiedHost, setCopiedHost] = useState(false);
   const activeActivitiesCount = presence.active
     ? presence.activities.filter((a) => a.enabled && a.name.trim()).length
     : 0;
@@ -315,13 +323,56 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         )}
 
         {cloudSyncStatus === 'discord-session' && onLinkGoogle && (
-          <button
-            type="button"
-            onClick={onLinkGoogle}
-            className="w-full rounded-lg border border-white/20 bg-white/8 px-3 py-2 text-[11px] font-semibold text-white hover:bg-white/15 transition-colors"
-          >
-            ربط جوجل للمزامنة السحابية بين الأجهزة
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={googleLoading}
+              onClick={onLinkGoogle}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/8 px-3 py-2 text-[11px] font-semibold text-white hover:bg-white/15 disabled:opacity-50 transition-colors"
+            >
+              {googleLoading && <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              <span>
+                {googleLoading ? 'جاري فتح نافذة جوجل...' : 'ربط جوجل للمزامنة السحابية بين الأجهزة'}
+              </span>
+            </button>
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-500/35 bg-red-500/10 p-2.5 text-[11px] text-red-200 space-y-2 leading-relaxed"
+              >
+                <p>{authError}</p>
+                {typeof window !== 'undefined' && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(window.location.hostname)
+                          .then(() => {
+                            setCopiedHost(true);
+                            setTimeout(() => setCopiedHost(false), 1600);
+                          })
+                          .catch(() => undefined);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-white/20 bg-black/60 px-2 py-1 text-[10px] font-medium text-white hover:bg-black"
+                    >
+                      {copiedHost ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedHost ? 'تم نسخ الدومين' : 'نسخ الدومين'}</span>
+                    </button>
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded border border-white/20 bg-black/60 px-2 py-1 text-[10px] font-medium text-white hover:bg-black"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      <span>فتح في تبويب مستقل</span>
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         <button

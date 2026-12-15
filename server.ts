@@ -200,11 +200,17 @@ async function buildDiscordUserHeaders(token: string): Promise<Record<string, st
 
   return {
     Authorization: token,
+    Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
     'Content-Type': 'application/json',
     'User-Agent': DISCORD_DESKTOP_UA,
     'X-Super-Properties': superProps,
     'X-Discord-Locale': 'en-US',
     'X-Discord-Timezone': 'Asia/Riyadh',
+    'X-Debug-Options': 'bugReporterEnabled',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-origin',
     Origin: 'https://discord.com',
     Referer: 'https://discord.com/channels/@me',
   };
@@ -412,14 +418,22 @@ async function discordUserRestFetch(
     }
 
     const headers = await buildDiscordUserHeaders(account.token);
+    const mergedHeaders: Record<string, string> = {
+      ...headers,
+      ...(init.headers as Record<string, string> | undefined),
+    };
+    const methodUpper = (init.method ?? 'GET').toUpperCase();
+    if (!init.body && (methodUpper === 'GET' || methodUpper === 'DELETE' || methodUpper === 'HEAD')) {
+      const explicitHeaders = init.headers as Record<string, string> | undefined;
+      if (!explicitHeaders || !('Content-Type' in explicitHeaders)) {
+        delete mergedHeaders['Content-Type'];
+      }
+    }
     account.lastRestRequestAtMs = Date.now();
 
     const res = await fetch(url, {
       ...init,
-      headers: {
-        ...headers,
-        ...(init.headers as Record<string, string> | undefined),
-      },
+      headers: mergedHeaders,
       signal: init.signal ?? AbortSignal.timeout(9000),
     });
 
@@ -8139,13 +8153,13 @@ async function startServer() {
       let discordRes = await sendHouseRequest(DISCORD_API_V9, houseId);
 
       // Some accounts reject direct switching unless existing house is cleared first
-      if (!discordRes.ok && houseId !== 0 && (discordRes.status === 400 || discordRes.status === 409)) {
+      if (!discordRes.ok && houseId !== 0 && (discordRes.status === 400 || discordRes.status === 403 || discordRes.status === 409)) {
         await sendHouseRequest(DISCORD_API_V9, 0).catch(() => null);
         await new Promise((r) => setTimeout(r, 450));
         discordRes = await sendHouseRequest(DISCORD_API_V9, houseId);
       }
 
-      if (discordRes.status === 404) {
+      if (discordRes.status === 404 || discordRes.status === 405) {
         discordRes = await sendHouseRequest(DISCORD_API_V10, houseId);
       }
 
@@ -8160,24 +8174,31 @@ async function startServer() {
 
         let arabicError = `رفض ديسكورد تحديث شارة HypeSquad (رمز HTTP ${discordRes.status}).`;
         if (parsedErr.captcha_key) {
-          arabicError = 'يتطلب ديسكورد حل Captcha لتغيير شارة HypeSquad على هذا الحساب حالياً — غيّرها من تطبيق ديسكورد الرسمي ثم اضغط «تحديث».';
+          arabicError = 'يطلب ديسكورد تحقق Captcha لتغيير شارة HypeSquad على هذا الحساب حالياً — يمكنك تنفيذ الطلب من متصفحك مباشرة على discord.com/app ثم الضغط على «تحديث».';
         } else if (parsedErr.code === 60003) {
           arabicError = 'يطلب ديسكورد تأكيد التحقق بخطوتين (2FA) لإتمام تغيير HypeSquad على هذا الحساب.';
         } else if (discordRes.status === 404 || discordRes.status === 403) {
-          arabicError = 'أوقف ديسكورد نقطة تغيير HypeSquad مؤقتاً لهذا الحساب أو أزال التسجيل العام حالياً.';
+          arabicError = `أوقف ديسكورد نقطة تغيير HypeSquad لهذا الحساب أو رفض التعديل (HTTP ${discordRes.status}${parsedErr.message ? `: ${parsedErr.message}` : ''}).`;
         } else if (discordRes.status === 429) {
           arabicError = 'تم تفعيل التهدئة المؤقتة لحماية الحساب — انتظر دقيقة وحاول مجدداً.';
         } else if (parsedErr.message) {
-          arabicError = `رفض ديسكورد الطلب: ${parsedErr.message}`;
+          arabicError = `رفض ديسكورد الطلب (HTTP ${discordRes.status}): ${parsedErr.message}`;
         }
 
+        addLog(
+          session,
+          'profile',
+          `تعذر تبديل HypeSquad لحساب (${account.summary.username}): HTTP ${discordRes.status}${parsedErr.message ? ` · ${parsedErr.message}` : ''}.`,
+          'error'
+        );
         res.status(discordRes.status >= 400 && discordRes.status < 600 ? discordRes.status : 400).json({
           error: arabicError,
         });
         return;
       }
 
-      // Refresh profile, badges, and /users/@me flags to verify the real applied house
+      // Allow Discord edge flags cache to propagate briefly before verifying actual profile/flags
+      await new Promise((r) => setTimeout(r, 450));
       await fetchDiscordProfileAndBadges(session, account);
       const verifyMeRes = await discordUserRestFetch(
         session,
@@ -8187,17 +8208,43 @@ async function startServer() {
         'تأكيد HypeSquad'
       ).catch(() => null);
 
-      let confirmedHouse: 0 | 1 | 2 | 3 = houseId as 0 | 1 | 2 | 3;
+      let actualHouse: 0 | 1 | 2 | 3 = 0;
+      let verifiedFromApi = false;
       if (verifyMeRes && verifyMeRes.ok) {
+        verifiedFromApi = true;
         const meJson = (await verifyMeRes.json()) as { flags?: number; public_flags?: number };
         const combinedFlags = Number(meJson.flags || 0) | Number(meJson.public_flags || 0);
-        if ((combinedFlags & (1 << 6)) !== 0) confirmedHouse = 1;
-        else if ((combinedFlags & (1 << 7)) !== 0) confirmedHouse = 2;
-        else if ((combinedFlags & (1 << 8)) !== 0) confirmedHouse = 3;
-        else if (houseId === 0) confirmedHouse = 0;
+        if ((combinedFlags & (1 << 6)) !== 0) actualHouse = 1;
+        else if ((combinedFlags & (1 << 7)) !== 0) actualHouse = 2;
+        else if ((combinedFlags & (1 << 8)) !== 0) actualHouse = 3;
+        else actualHouse = 0;
+      }
+
+      if (actualHouse === 0 && account.summary.profile?.badges) {
+        if (account.summary.profile.badges.some((b) => b.id === 'hypesquad_house_1')) actualHouse = 1;
+        else if (account.summary.profile.badges.some((b) => b.id === 'hypesquad_house_2')) actualHouse = 2;
+        else if (account.summary.profile.badges.some((b) => b.id === 'hypesquad_house_3')) actualHouse = 3;
       }
 
       syncAccountsArray(session);
+
+      if (verifiedFromApi && actualHouse !== houseId) {
+        addLog(
+          session,
+          'profile',
+          `ديسكورد أعاد نجاحاً شكلياً لكن شارة HypeSquad لحساب (${account.summary.username}) بقيت دون تغيير.`,
+          'warning'
+        );
+        res.status(409).json({
+          error:
+            'أرجع ديسكورد استجابة فارغة لكنه لم يفعّل شارة HypeSquad على الحساب — أوقف ديسكورد مؤخراً تسجيل أو تبديل HypeSquad من الخادم للعديد من الحسابات.',
+          state: session.state,
+          houseId: actualHouse,
+        });
+        return;
+      }
+
+      const confirmedHouse = verifiedFromApi ? actualHouse : (houseId as 0 | 1 | 2 | 3);
       const houseNames: Record<number, string> = {
         0: 'بدون منزل',
         1: 'Bravery (الشجاعة)',

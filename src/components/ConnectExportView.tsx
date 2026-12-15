@@ -59,6 +59,7 @@ interface ConnectExportViewProps {
   onExportBackup?: (passphrase: string) => Promise<void>;
   onImportBackup?: (passphrase: string, rawText: string) => Promise<string>;
   showLinkGoogle?: boolean;
+  googleLoading?: boolean;
   onLinkGoogle?: () => void;
 }
 
@@ -84,6 +85,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   onExportBackup,
   onImportBackup,
   showLinkGoogle,
+  googleLoading = false,
   onLinkGoogle,
 }) => {
   const [userToken, setUserToken] = useState('');
@@ -446,10 +448,11 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
               {showLinkGoogle && onLinkGoogle && (
                 <button
                   type="button"
+                  disabled={googleLoading}
                   onClick={onLinkGoogle}
-                  className="rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                  className="rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 disabled:opacity-50"
                 >
-                  ربط جوجل للمزامنة
+                  {googleLoading ? 'جاري الربط...' : 'ربط جوجل للمزامنة'}
                 </button>
               )}
             </div>
