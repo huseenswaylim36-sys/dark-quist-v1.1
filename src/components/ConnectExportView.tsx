@@ -311,21 +311,21 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
 
   return (
     <div className="space-y-8">
-      <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4">
+      <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start gap-3">
             <ShieldCheck className="h-5 w-5 text-white shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-sm font-bold text-white">
-                  خزنة الأمان والتشفير الدائم واتصال 24/7
+                  خزنة الأمان والمزامنة السحابية (جوجل + ديسكورد) 24/7
                 </h2>
                 <span className="text-[11px] font-mono text-zinc-200">
                   · {security?.cipherSuite || 'AES-256-GCM'}
                 </span>
               </div>
               <p className="mt-1 text-xs text-zinc-400">
-                توكناتك مشفرة ومعزولة باسم حسابك وتُستعاد تلقائياً عند تسجيل الدخول من أي جهاز.
+                توكناتك وإعداداتك وتقدمك تُشفَّر وتُحفظ سحابياً عند الدخول بجوجل وديسكورد معاً لتُستعاد فوراً من أي متصفح أو جهاز.
               </p>
             </div>
           </div>
@@ -717,7 +717,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
                         >
                           <Activity className="h-3 w-3 inline" aria-hidden="true" />
                           {acc.gatewayStatus === 'ready'
-                            ? `متصل 24/7${typeof acc.gatewayPingMs === 'number' ? ` · ${acc.gatewayPingMs}ms` : ''}`
+                            ? `أونلاين 24/7${acc.voiceConnected ? ' + فويس AFK' : ''}${typeof acc.gatewayPingMs === 'number' ? ` · ${acc.gatewayPingMs}ms` : ''}`
                             : acc.gatewayStatus === 'error'
                               ? 'يتطلب تجديد التوكن'
                               : 'جاري المزامنة'}

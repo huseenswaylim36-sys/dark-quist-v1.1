@@ -30,35 +30,40 @@
 .ambient-canvas {
   background-color: #000000;
   background-image:
-    radial-gradient(ellipse 75% 50% at 50% -10%, rgba(255, 255, 255, 0.07), transparent 68%),
-    radial-gradient(ellipse 55% 42% at 85% 18%, rgba(255, 255, 255, 0.035), transparent 72%),
-    radial-gradient(ellipse 45% 38% at 12% 30%, rgba(255, 255, 255, 0.03), transparent 74%);
+    radial-gradient(ellipse 80% 52% at 50% -10%, rgba(255, 255, 255, 0.085), transparent 68%),
+    radial-gradient(ellipse 55% 42% at 88% 18%, rgba(255, 255, 255, 0.045), transparent 72%),
+    radial-gradient(ellipse 48% 40% at 10% 35%, rgba(255, 255, 255, 0.035), transparent 74%);
 }
 
-/* Elevated obsidian card surface with crisp top edge hairline */
+/* Elevated obsidian card surface with crisp specular hairline and depth */
 .surface-card {
   position: relative;
-  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms ease;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
+    0 8px 24px -16px rgba(0, 0, 0, 0.7);
 }
 
 .surface-card:hover {
-  border-color: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.32);
+  transform: translateY(-1px);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
-    0 14px 36px -18px rgba(0, 0, 0, 0.85);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    0 18px 42px -18px rgba(255, 255, 255, 0.07),
+    0 16px 36px -18px rgba(0, 0, 0, 0.92);
 }
 
 @keyframes viewFadeSlideIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -80,8 +85,19 @@
   }
 }
 
+@keyframes damnitPulseGlow {
+  0%, 100% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.25);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 0 5px rgba(255, 255, 255, 0);
+  }
+}
+
 .view-enter {
-  animation: viewFadeSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewFadeSlideIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .damnit-float {
@@ -92,11 +108,16 @@
   animation: damnitSlowSpin 28s linear infinite;
 }
 
+.damnit-live-dot {
+  animation: damnitPulseGlow 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .surface-card,
   .view-enter,
   .damnit-float,
-  .damnit-slow-spin {
+  .damnit-slow-spin,
+  .damnit-live-dot {
     animation: none !important;
     transition: none !important;
     transform: none !important;

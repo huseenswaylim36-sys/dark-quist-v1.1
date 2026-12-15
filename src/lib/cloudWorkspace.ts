@@ -579,47 +579,64 @@ function extractPresenceAndMeta(
   };
 }
 
+const ensureParentInflightMap = new Map<string, Promise<void>>();
+
 async function ensureParentWorkspaceDoc(
   uid: string,
   fallbackState?: AppEngineState
 ): Promise<void> {
-  const userPath = `users/${uid}`;
-  const userRef = doc(db, 'users', uid);
-  const snap = await getDoc(userRef);
-  if (snap.exists()) return;
+  const inflight = ensureParentInflightMap.get(uid);
+  if (inflight) {
+    await inflight;
+    return;
+  }
 
-  const base = fallbackState ?? createInitialEngineState();
-  const completedCount = base.accounts.reduce(
-    (sum, acc) => sum + acc.quests.filter((q) => q.status === 'completed').length,
-    0
-  );
-  const initialDoc: Record<string, unknown> = {
-    ownerId: uid,
-    safeQuestMode: Boolean(base.safeQuestMode),
-    autoSolveNewQuests: Boolean(base.autoSolveNewQuests),
-    badgeHoursTotal: Number(Math.min(100000, Math.max(0, base.voiceSession.badgeHoursTotal)).toFixed(4)),
-    completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedCount))),
-    presenceOnlineStatus: base.presence.onlineStatus || 'online',
-    presenceScheduleMode: base.presence.scheduleMode || 'simultaneous',
-    presenceTimezone: (base.presence.timezone || 'Asia/Riyadh').slice(0, 64),
-    presenceActivities: buildPresenceActivitiesWithMeta(base),
-    voiceGuildId: (base.voiceConfig.guildId || '').slice(0, 32),
-    voiceGuildName: (base.voiceConfig.guildName || '').slice(0, 100),
-    voiceChannelId: (base.voiceConfig.channelId || '').slice(0, 32),
-    voiceChannelName: (base.voiceConfig.channelName || '').slice(0, 100),
-    voiceSelfMute: Boolean(base.voiceConfig.selfMute),
-    voiceSelfDeaf: Boolean(base.voiceConfig.selfDeaf),
-    voiceAutoReconnect: Boolean(base.voiceConfig.autoReconnect),
-    voiceGoLiveEnabled: Boolean(base.voiceConfig.goLiveEnabled),
-    voiceWatcherEnabled: Boolean(base.voiceConfig.watcherEnabled),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+  const task = (async () => {
+    const userPath = `users/${uid}`;
+    const userRef = doc(db, 'users', uid);
+    const snap = await getDoc(userRef);
+    if (snap.exists()) return;
 
+    const base = fallbackState ?? createInitialEngineState();
+    const completedCount = base.accounts.reduce(
+      (sum, acc) => sum + acc.quests.filter((q) => q.status === 'completed').length,
+      0
+    );
+    const initialDoc: Record<string, unknown> = {
+      ownerId: uid,
+      safeQuestMode: Boolean(base.safeQuestMode),
+      autoSolveNewQuests: Boolean(base.autoSolveNewQuests),
+      badgeHoursTotal: Number(Math.min(100000, Math.max(0, base.voiceSession.badgeHoursTotal)).toFixed(4)),
+      completedQuestsCount: Math.min(100000, Math.max(0, Math.trunc(completedCount))),
+      presenceOnlineStatus: base.presence.onlineStatus || 'online',
+      presenceScheduleMode: base.presence.scheduleMode || 'simultaneous',
+      presenceTimezone: (base.presence.timezone || 'Asia/Riyadh').slice(0, 64),
+      presenceActivities: buildPresenceActivitiesWithMeta(base),
+      voiceGuildId: (base.voiceConfig.guildId || '').slice(0, 32),
+      voiceGuildName: (base.voiceConfig.guildName || '').slice(0, 100),
+      voiceChannelId: (base.voiceConfig.channelId || '').slice(0, 32),
+      voiceChannelName: (base.voiceConfig.channelName || '').slice(0, 100),
+      voiceSelfMute: Boolean(base.voiceConfig.selfMute),
+      voiceSelfDeaf: Boolean(base.voiceConfig.selfDeaf),
+      voiceAutoReconnect: Boolean(base.voiceConfig.autoReconnect),
+      voiceGoLiveEnabled: Boolean(base.voiceConfig.goLiveEnabled),
+      voiceWatcherEnabled: Boolean(base.voiceConfig.watcherEnabled),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(userRef, initialDoc);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+  })();
+
+  ensureParentInflightMap.set(uid, task);
   try {
-    await setDoc(userRef, initialDoc);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, userPath);
+    await task;
+  } finally {
+    ensureParentInflightMap.delete(uid);
   }
 }
 
@@ -962,7 +979,8 @@ export async function saveDiscordAccountToCloud(params: {
   username: string;
   globalName: string;
   avatarUrl: string | null;
-  token: string;
+  token?: string;
+  encryptedTokenOverride?: string;
   completedQuestsCount?: number;
   fallbackState?: AppEngineState;
 }): Promise<void> {
@@ -973,15 +991,21 @@ export async function saveDiscordAccountToCloud(params: {
     globalName,
     avatarUrl,
     token,
+    encryptedTokenOverride,
     completedQuestsCount = 0,
     fallbackState,
   } = params;
   if (!/^[0-9]{10,32}$/.test(discordId)) return;
+  const encryptedToken = encryptedTokenOverride
+    ? encryptedTokenOverride
+    : token
+      ? await encryptAccountTokenForUser(uid, token)
+      : '';
+  if (!encryptedToken) return;
   await ensureParentWorkspaceDoc(uid, fallbackState);
 
   const accountPath = `users/${uid}/accounts/${discordId}`;
   const accountRef = doc(db, 'users', uid, 'accounts', discordId);
-  const encryptedToken = await encryptAccountTokenForUser(uid, token);
 
   let exists = false;
   try {
@@ -1027,20 +1051,25 @@ export async function saveDiscordAccountToCloud(params: {
 
 export async function saveBotTokenToCloud(params: {
   uid: string;
-  botToken: string;
+  botToken?: string;
+  encryptedTokenOverride?: string;
+  botId?: string | null;
   botUsername: string | null;
   fallbackState?: AppEngineState;
 }): Promise<void> {
-  const { uid, botToken, botUsername, fallbackState } = params;
-  const botId = extractDiscordIdFromToken(botToken);
-  if (!botId) return;
+  const { uid, botToken, encryptedTokenOverride, botId, botUsername, fallbackState } = params;
+  const resolvedBotId =
+    (botId && /^[0-9]{10,32}$/.test(botId) ? botId : null) ??
+    (botToken ? extractDiscordIdFromToken(botToken) : null);
+  if (!resolvedBotId) return;
   await saveDiscordAccountToCloud({
     uid,
-    discordId: botId,
+    discordId: resolvedBotId,
     username: (botUsername || 'WatcherBot').slice(0, 64),
     globalName: BOT_ACCOUNT_MARKER,
     avatarUrl: null,
     token: botToken,
+    encryptedTokenOverride,
     completedQuestsCount: 0,
     fallbackState,
   });

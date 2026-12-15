@@ -6,21 +6,16 @@ import {
   Award,
   CheckCircle2,
   Clock,
-  Code2,
   Download,
-  FileText,
   Gauge,
   KeyRound,
   Layers,
   ListChecks,
   Lock,
-  Palette,
   Radio,
   Shield,
   ShieldCheck,
   Sparkles,
-  Split,
-  Terminal,
   UserSearch,
   Users,
   Webhook,
@@ -107,190 +102,190 @@ const EXAMPLE_TABS: ExampleShowcaseItem[] = [
   },
   {
     id: 'voice',
-    label: 'الروم الصوتي 24/7',
-    headline: 'ثبات مستمر داخل الرومات الصوتية مع إعادة وصل ذاتية وبث Go-Live',
+    label: 'أونلاين + فويس 24/7',
+    headline: 'بقاء حسابك أونلاين وداخل الروم الصوتي AFK في نفس الوقت 24 ساعة للأبد',
     summary:
-      'أدخل الحساب الأساسي والحسابات الفرعية في رومات صوتية مستقلة في وقت واحد مع نبض Voice WebSocket مستمر ورفع ساعات شارة البث.',
+      'يعمل الخادم على تثبيت حالتك أونلاين على الـ Gateway وبقاء دخولك في الروم الصوتي (Voice v8) بالتوازي دون انقطاع حتى عند إغلاق المتصفح أو تبديل أجهزتك.',
     metrics: [
-      { label: 'اتصال الصوت', value: 'Voice WS ثنائي' },
+      { label: 'الأونلاين + الصوت', value: 'معاً 24/7' },
       { label: 'التحكم الفردي', value: 'مستقل لكل حساب' },
       { label: 'استعادة السكون', value: '/api/uptime/ping' },
     ],
     highlights: [
+      'إعادة تثبيت فورية للحالة أونلاين والروم الصوتي إذا اتصلت من الهاتف أو المتصفح.',
       'دخول وإخراج جماعي أو فردي لكل حساب في سيرفر وروم مخصص.',
-      'إعادة دخول خلال لحظات في حال النقل أو الطرد من الروم.',
       'رابط جاهز لـ UptimeRobot لإبقاء الخادم مستيقظاً 24/7 عند إطفاء جهازك.',
     ],
-    previewTitle: 'غرفة #AFK Lounge · ثبات صوتي مشترك',
-    previewSubtitle: '3 حسابات متصلة بالتوازي · Go-Live + مراقب بث',
-    previewMeta: 'صامت · مكتوم · استمرارية 14.5 ساعة',
-    previewProgress: 92,
+    previewTitle: 'متصل أونلاين 24/7 · #AFK Lounge',
+    previewSubtitle: 'بقاء مزدوج بالحالة أونلاين والروم الصوتي + Go-Live',
+    previewMeta: 'صامت · مكتوم · استمرارية 24/7 دون فصل',
+    previewProgress: 96,
   },
   {
     id: 'accounts',
-    label: 'الأساسي والفرعية',
-    headline: 'عزل ذكي بين الحساب الأساسي والحسابات الفرعية داخل خزنة AES-256',
+    label: 'الحفظ السحابي والأساسي',
+    headline: 'مزامنة سحابية مشفرة بين جوجل وديسكورد وعزل ذكي للحساب الأساسي والفرعية',
     summary:
-      'أول حساب تضيفه يصبح تلقائياً الحساب الأساسي للقيادة والحالة الرئيسية، بينما تنفذ الحسابات الإضافية مهامها وروماتها دون خطف الدور أو تضارب التوكنات.',
+      'سجّل بديسكورد وجوجل لتُحفظ توكناتك وإعداداتك وتقدمك سحابياً في السحابة وتُستعاد فوراً من أي متصفح دون فقدان البيانات.',
     metrics: [
       { label: 'التشفير', value: 'AES-256-GCM' },
-      { label: 'العزل', value: 'لكل مستخدم فقط' },
+      { label: 'المزامنة السحابية', value: 'جوجل + ديسكورد' },
       { label: 'ترقية الأساسي', value: 'بضغطة زر واحدة' },
     ],
     highlights: [
-      'حفظ دائم للتوكنات والإعدادات على حسابك في ديسكورد أو جوجل السحابي.',
-      'دمج تلقائي بين جلسة ديسكورد وجوجل حتى لا تفقد بياناتك أبداً.',
+      'حفظ تلقائي مشفر للتوكنات والإعدادات داخل السحابة واسترجاعها من أي جهاز.',
+      'دمج ذكي بين جلسة ديسكورد وجوجل حتى لا تفقد حساباتك أو إعداداتك أبداً.',
       'استيراد وتصدير نسخة احتياطية محمولة ومشفّرة بصيغة .damnit.',
     ],
     previewTitle: 'الأساسي: @MainAccount · الفرعية: 3 حسابات',
-    previewSubtitle: 'خزنة معزولة ومشفّرة · استرجاع فوري من أي متصفح',
-    previewMeta: 'مزامنة سحابية محمية · صفر تسريب للتوكن',
+    previewSubtitle: 'خزنة سحابية مشفرة · استرجاع فوري من أي متصفح',
+    previewMeta: 'مزامنة سحابية جوجل + ديسكورد · صفر تسريب للتوكن',
     previewProgress: 100,
   },
 ];
 
 const POWER_TOOLS_SHOWCASE: PowerToolFeatureCard[] = [
   {
-    id: 'lookup',
-    title: 'فاحص المستخدم و Snowflake',
-    tag: 'ID + HD Grabber',
-    summary: 'جلب الأفاتار والبانر بجودة HD، شارات الحساب، وتاريخ الإنشاء الدقيق من أي معرّف.',
+    id: 'security_score',
+    title: 'تقييم أمان الحساب وكشف المخاطر',
+    tag: 'Security Audit',
+    summary: 'مقياس أمان 0-100 يفحص التحقق الثنائي 2FA، البريد، الهاتف، والتطبيقات الخطرة.',
     details: [
-      'استخراج تاريخ إنشاء الحساب والسيرفر والرسالة بدقة الثواني مع العمر بالأيام.',
-      'قراءة Worker ID و Process ID و Increment الداخلي لكل معرّف Snowflake.',
-      'تنزيل صورة الأفاتار والبانر المتحركة أو الثابتة مباشرة عبر روابط CDN الآمنة.',
+      'تقييم شامل لحالة التحقق الثنائي 2FA وتوثيق البريد الإلكتروني ورقم الهاتف.',
+      'تنبيهات فورية لأي تطبيقات خارجية تملك صلاحية إدخالك سيرفرات (guilds.join).',
+      'توصيات واضحة لرفع أمان حسابك الشخصي إلى 100/100.',
     ],
-    icon: <UserSearch className="h-4 w-4 text-white" aria-hidden="true" />,
+    icon: <ShieldCheck className="h-4 w-4 text-white" aria-hidden="true" />,
   },
   {
-    id: 'permissions',
-    title: 'حاسبة الصلاحيات ودعوة البوت',
-    tag: 'Bitfield + OAuth2',
-    summary: 'تحديد الصلاحيات وتوليد رقم Bitfield مع رابط OAuth2 رسمي لدعوة أي بوت.',
+    id: 'oauth_apps',
+    title: 'التطبيقات المصرحة وسحب الصلاحيات',
+    tag: 'OAuth2 Apps',
+    summary: 'استعراض كل البوتات والتطبيقات المرتبطة بحسابك وإلغاء أي تطبيق مشبوه فوراً.',
     details: [
-      'تغطي 25 صلاحية أساسية مقسمة للإدارة، النصوص، الصوت، والإشراف.',
-      'فك شفرة أي رقم Bitfield جاهز لمعرفة الصلاحيات الممنوحة للرتبة أو البوت.',
-      'توليد رابط دعوة OAuth2 مع صلاحيات Slash Commands وتثبيت السيرفر اختيارياً.',
+      'عرض اسم كل تطبيق وصلاحياته الدقيقة الممنوحة على حسابك الشخصي.',
+      'تمييز الصلاحيات الحساسة مثل قراءة بريدك أو ضمك لسيرفرات تلقائياً.',
+      'سحب التصريح بضغطة زر لتنظيف حسابك وحمايته من الاختراق.',
+    ],
+    icon: <KeyRound className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'active_sessions',
+    title: 'الأجهزة النشطة وطرد الجلسات',
+    tag: 'Devices Audit',
+    summary: 'كشف جميع الهواتف والأجهزة المسجلة دخول على حسابك وتسجيل خروج أي جهاز عن بُعد.',
+    details: [
+      'عرض نظام التشغيل والمنصة وموقع الاتصال التقريبي وآخر وقت نشاط.',
+      'تسجيل خروج أي جلسة غير معروفة أو مشبوهة عن بُعد بضغطة واحدة.',
+      'مراقبة فورية لتأمين حسابك دون الحاجة لتغيير التوكن يدوياً.',
     ],
     icon: <Shield className="h-4 w-4 text-white" aria-hidden="true" />,
   },
   {
-    id: 'ansi',
-    title: 'صانع النصوص الملونة (ANSI)',
-    tag: 'Colored Chat',
-    summary: 'كتابة إعلانات ورسائل ملونة بخلفية وخط عريض تظهر بألوان حقيقية داخل ديسكورد.',
+    id: 'live_settings',
+    title: 'إعدادات الحساب والخصوصية الحية',
+    tag: 'Privacy & Status',
+    summary: 'تعديل الحالة (Online/DND/Idle)، وضع المطور، خصوصية الخاص، وحالة الثبات المباشرة.',
     details: [
-      'اختيار فوري من 8 ألوان نصية و5 خلفيات معتمدة داخل ديسكورد.',
-      'معاينة فورية مطابقة لثيم ديسكورد الداكن قبل نسخ الكود.',
-      'نسخ كود ```ansi بضغطة زر ولصقه مباشرة في أي قناة.',
-    ],
-    icon: <Terminal className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'webhook',
-    title: 'مرسل Webhook بهوية مخصصة',
-    tag: 'Custom Sender',
-    summary: 'إرسال رسائل عبر Discord Webhook مع تغيير اسم المرسل والأفاتار لحظياً.',
-    details: [
-      'تخصيص الاسم الظاهر وصورة البروفايل لكل إعلان دون إنشاء بوت جديد.',
-      'التحقق الأمني من روابط Discord Webhook الرسمية فقط.',
-      'مناسب لإعلانات الإدارة وتحديثات السيرفر السريعة.',
-    ],
-    icon: <Webhook className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'colors',
-    title: 'محول ألوان الرتب والبروفايل',
-    tag: 'Hex · Int · RGB',
-    summary: 'معاينة لون الرتبة على الدردشة الداكنة وتحويله لصيغة Integer الرسمية.',
-    details: [
-      'تحويل لحظي بين Hex Code والرقم العشري الخاص بواجهة Discord API و RGB.',
-      'معاينة حية لاسم العضو على خلفية المحادثة الداكنة لتجنب الألوان الباهتة.',
-      'نسخ سريع لأي صيغة بضغطة واحدة.',
-    ],
-    icon: <Palette className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'syntax',
-    title: 'مولّد المنشن والتنسيقات',
-    tag: 'Tags & Spoilers',
-    summary: 'توليد صيغ منشن الأعضاء والرتب والقنوات وأوامر السلاش والنصوص المخفية.',
-    details: [
-      'بناء أكواد <@ID> و <@&ROLE> و <#CHANNEL> و </cmd:ID> بدون أخطاء.',
-      'توليد الإيموجيات الثابتة والمتحركة والـ Subtext (-#) والاقتباسات والنص المخفي ||.',
-      'جاهز للنسخ مباشرة داخل الإيمبد أو رسائل الترحيب.',
-    ],
-    icon: <Code2 className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'splitter',
-    title: 'مقسم الرسائل الطويلة الذكي',
-    tag: '2000 / 4000 Chars',
-    summary: 'تقسيم الإعلانات والقوانين الطويلة لأجزاء متناسقة دون قطع الكلمات.',
-    details: [
-      'دعم حد الحساب العادي (2000 حرف) وحد النيترو (4000 حرف).',
-      'يفضل التقسيم عند نهاية الفقرات والأسطر للحفاظ على تنسيق Markdown.',
-      'نسخ كل جزء بشكل منفصل مع عداد الأحرف الدقيق.',
-    ],
-    icon: <Split className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'boosts',
-    title: 'حاسبة مستويات البوست',
-    tag: 'Level 1 — 3',
-    summary: 'معرفة عدد الإيموجي، الملصقات، جودة الصوت، وحجم الرفع المتاح لسيرفرك.',
-    details: [
-      'حساب فوري لمستوى السيرفر (0 حتى 3) بناءً على عدد الـ Boosts.',
-      'عرض جودة الصوت بالكيلوبت وحد رفع الملفات وموعد فتح البانر والرابط المخصص.',
-      'توضيح عدد البوستات المتبقية للانتقال للمستوى التالي.',
-    ],
-    icon: <Award className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'templates',
-    title: 'مكتبة قوالب السيرفر الجاهزة',
-    tag: 'Rules & Tickets',
-    summary: 'قوالب منسقة جاهزة للقوانين، بوابة التفعيل، التذاكر، الفعاليات، والتقديم.',
-    details: [
-      '5 قوالب احترافية منسقة بـ Markdown ديسكورد وتوقيت ديناميكي.',
-      'قابلة للنسخ الفوري أو التعديل داخل استوديو الإيمبد.',
-      'تصميم واضح يرفع ترتيب قنوات سيرفرك خلال ثوانٍ.',
-    ],
-    icon: <FileText className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'slowmode',
-    title: 'مخطط التباطؤ وحدود السيرفر',
-    tag: 'Slowmode & Caps',
-    summary: 'اختيار وقت التباطؤ الأنسب لكل قناة مع مرجع سريع لحدود ديسكورد القصوى.',
-    details: [
-      'إعدادات موصى بها من 5 ثوانٍ حتى 6 ساعات لقنوات الشات والدعم والترويج.',
-      'ملخص واضح لحدود القنوات (500)، الرتب (250)، وحقول الإيمبد (25).',
-      'يساعد المشرفين على ضبط الحماية ضد السبام بسرعة.',
+      'تحكم مباشر في حالة الظهور الأونلاين على ديسكورد مع تثبيتها 24/7.',
+      'تفعيل أو إيقاف رسائل الخاص من أعضاء السيرفرات ووضع المطور Developer Mode.',
+      'حفظ ومزامنة مباشرة مع خوادم ديسكورد فور التعديل.',
     ],
     icon: <Gauge className="h-4 w-4 text-white" aria-hidden="true" />,
   },
   {
-    id: 'transcript',
-    title: 'تصدير سجل محادثات الخاص (.txt)',
-    tag: 'DM Archive',
-    summary: 'حفظ رسائلك المرسلة في أي محادثة خاصة كملف نصي منظم قبل تنظيفها.',
+    id: 'people_mutuals',
+    title: 'فحص الأشخاص والمشتركين والملاحظات',
+    tag: 'Mutuals & Notes',
+    summary: 'جلب أفاتار وبانر أي شخص HD، السيرفرات والأصدقاء المشتركين، وتعديل ملاحظتك السرية.',
     details: [
-      'ترتيب زمني تصاعدي للرسائل مع الطابع الزمني ومعرّف كل رسالة.',
-      'تنزيل مباشر بصيغة UTF-8 متوافقة مع العربية بالكامل.',
-      'متكامل داخل منظف رسائل الخاص بضغطة زر واحدة.',
+      'معرفة السيرفرات والأصدقاء المشتركين بينك وبين أي حساب عبر المعرف ID.',
+      'قراءة وحفظ الملاحظة الخاصة السرية على بروفايل أي مستخدم مباشرة.',
+      'تنزيل الأفاتار والبانر المتحرك HD واستخراج تاريخ إنشاء الحساب بدقة.',
+    ],
+    icon: <UserSearch className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'inspector',
+    title: 'فحص الحساب والنيترو و HypeSquad',
+    tag: 'Inspector & Nitro',
+    summary: 'فحص خانات البوست (Boost Slots)، الحسابات المرتبطة، وتبديل شارة HypeSquad فوراً.',
+    details: [
+      'مراجعة جميع الحسابات المرتبطة ببروفايلك مثل Spotify وSteam وGitHub.',
+      'مراقبة خانات Nitro Boost المتاحة وتاريخ انتهاء التجميد لكل خانة.',
+      'تبديل شارة HypeSquad (Bravery / Brilliance / Balance) مع التحقق الفوري.',
+    ],
+    icon: <Award className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'dual_247',
+    title: 'أونلاين + فويس AFK 24/7 معاً',
+    tag: 'Dual Keep-Alive',
+    summary: 'تثبيت الحالة أونلاين ودخول الروم الصوتي AFK معاً 24 ساعة حتى عند إطفاء جهازك.',
+    details: [
+      'نبض متزامن للـ Gateway ولـ Discord Voice WebSocket لمنع الفصل التلقائي.',
+      'إعادة فرض الحالة أونلاين فوراً إذا فُصلت جلسة هاتفك أو حاسوبك.',
+      'إعادة دخول الروم الصوتي خلال لحظات عند النقل أو انقطاع الاتصال.',
+    ],
+    icon: <Radio className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'cloud_sync',
+    title: 'المزامنة السحابية عبر جوجل وديسكورد',
+    tag: 'Cloud Save AES',
+    summary: 'حفظ التقدم والتوكنات المشفرة وإعدادات الروم سحابياً لاسترجاعها من أي مكان.',
+    details: [
+      'تشفير AES-256-GCM قبل الحفظ في السحابة لخصوصية وأمان تامين.',
+      'دمج ذكي عند تسجيل الدخول بديسكورد وجوجل في نفس الوقت.',
+      'استمرارية تلقائية لجميع حساباتك عند فتح المنصة من أي متصفح جديد.',
+    ],
+    icon: <Lock className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'explorer',
+    title: 'إدارة السيرفرات والأصدقاء والمحظورين',
+    tag: 'Guilds & Friends',
+    summary: 'البحث في سيرفراتك، كتم إشعاراتها، المغادرة الآمنة، وإدارة طلبات الصداقة والمحظورين.',
+    details: [
+      'قبول طلبات الصداقة الواردة أو إلغاء المرسلة أو فك الحظر بضغطة زر.',
+      'كتم إشعارات ومنشن @everyone لأي سيرفر مزعج أو مغادرته بأمان.',
+      'تثبيت AFK السريع في أول روم صوتي لأي سيرفر من نفس البطاقة.',
+    ],
+    icon: <Users className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'transcript',
+    title: 'منظف رسائل الخاص وأرشيف .txt',
+    tag: 'DM Cleaner',
+    summary: 'تنظيف رسائلك المرسلة في الخاص بالتتابع بأمان وتصديرها كأرشيف .txt قبل الحذف.',
+    details: [
+      'جلب رسائلك المرسلة فقط في أي محادثة خاصة وتحديدها فردياً أو دفعة واحدة.',
+      'حذف متتابع بفاصل أمان زمني يمنع تماماً تجاوز حدود ديسكورد (Rate Limit).',
+      'تصدير سجل كامل للرسائل بصيغة UTF-8 عربية قبل الحذف.',
     ],
     icon: <Download className="h-4 w-4 text-white" aria-hidden="true" />,
+  },
+  {
+    id: 'rotator_alerts',
+    title: 'تدوير الحالة التلقائي وتنبيهات Webhook',
+    tag: 'Auto Status 24/7',
+    summary: 'تبديل Custom Status تلقائياً وإرسال إشعارات فورية لإتمام المهام أو فصل الصوت.',
+    details: [
+      'حتى 8 جمل وإيموجيات تتبدل تلقائياً بفواصل زمنية مخصصة على حسابك.',
+      'تنبيهات Webhook فورية عند إكمال الكويستات أو إعادة تثبيت الروم الصوتي.',
+      'مجدول رسائل تلقائي في القنوات مع دعم القوالب الجاهزة و!d bump.',
+    ],
+    icon: <Webhook className="h-4 w-4 text-white" aria-hidden="true" />,
   },
   {
     id: 'launcher',
     title: 'نافذة الأوامر والانتقال السريع',
     tag: 'Ctrl + K Popup',
-    summary: 'نافذة منبثقة تفاعلية للقفز بين أي قسم أو تشغيل إعادة الوصل فوراً.',
+    summary: 'نافذة منبثقة تفاعلية للقفز بين أقسام حسابك أو تثبيت اتصال 24/7 فوراً.',
     details: [
       'تفتح من الزر العلوي أو باختصار لوحة المفاتيح Ctrl + K.',
-      'انتقال سلس برسوم Spring Pop-up إلى المهام، الصوت، البروفايل، أو الأدوات.',
-      'تشغيل فحص وإعادة وصل الحسابات 24/7 بضغطة واحدة.',
+      'انتقال سلس برسوم Spring Pop-up إلى المهام، الصوت، البروفايل، أو أمان الحساب.',
+      'تشغيل فحص وإعادة وصل الحسابات أونلاين والصوت 24/7 بضغطة واحدة.',
     ],
     icon: <Zap className="h-4 w-4 text-white" aria-hidden="true" />,
   },
@@ -449,7 +444,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               أمثلة حية
             </a>
             <a href="#power-tools" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              الأدوات الجديدة
+              أدوات الحساب الشخصي
             </a>
             <a href="#security" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               الأمان والحسابات
@@ -546,10 +541,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               className="space-y-4"
             >
               <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white leading-[1.18]">
-                ديميت لإنجاز الكويستات والتحكم بحسابك بشكل مثالي.
+                ديميت لإدارة حسابك الشخصي أونلاين وفويس 24/7.
               </h1>
               <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-2xl mx-auto">
-                فحص وحل المهام كل 30 ثانية، استوديو الحالات والأنشطة بالجدولة، ثبات الروم الصوتي 24/7، بالإضافة إلى أكثر من 30 أداة ذكية لإدارة حسابك الأساسي وحساباتك الفرعية بأمان تام.
+                تثبيت الأونلاين والروم الصوتي AFK معاً 24 ساعة، فحص وحل الكويستات كل 30 ثانية، تقييم أمان الحساب ومراجعة الأجهزة والتطبيقات، مع حفظ سحابي مشفر عبر جوجل وديسكورد.
               </p>
             </motion.div>
 
@@ -652,7 +647,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               whileHover={{ y: 2 }}
               className="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
             >
-              <span>استعرض حالة السيرفر والأدوات الـ +30 بالأسفل</span>
+              <span>استعرض حالة السيرفر وأدوات أمان حسابك بالأسفل</span>
               <ArrowDown className="h-3.5 w-3.5 text-white" aria-hidden="true" />
             </motion.button>
           </div>
@@ -963,13 +958,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             >
               <div className="space-y-2 max-w-2xl">
                 <p className="text-xs font-mono text-zinc-400 tracking-wider" dir="ltr">
-                  DAMNIT POWER SUITE · +30 TOOLS
+                  PERSONAL ACCOUNT SUITE · SECURITY &amp; 24/7 ENGINE
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  أكثر من 30 أداة ديسكورد جديدة مدمجة بالكامل
+                  أدوات حقيقية مخصصة لحسابك الشخصي وأمانه
                 </h2>
                 <p className="text-sm text-zinc-400">
-                  اضغط على أي أداة لفتح نافذة منبثقة تستعرض إمكانياتها بالتفصيل قبل الدخول لحسابك.
+                  اضغط على أي أداة لاستعراض مميزاتها بالتفصيل قبل تسجيل الدخول بحسابك.
                 </p>
               </div>
               <span className="text-xs text-zinc-400">
@@ -1025,8 +1020,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               {[
                 {
                   icon: <Clock className="h-4 w-4 text-white" aria-hidden="true" />,
-                  title: 'مجدول القنوات + الإيمبد والتوقيت',
-                  desc: 'إرسال رسائل مجدولة 24/7، تصميم رسائل Embed احترافية، وتوليد أكواد التوقيت التفاعلية <t:UNIX:R>.',
+                  title: 'أمان الحساب والخصوصية الحية',
+                  desc: 'فحص التطبيقات المصرحة، الجلسات النشطة على أجهزتك، تعديل إعدادات ديسكورد، وتنظيف الخاص.',
                 },
                 {
                   icon: <Layers className="h-4 w-4 text-white" aria-hidden="true" />,
@@ -1129,7 +1124,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           <span className="font-display font-bold text-zinc-300" dir="ltr">
             Damnit
           </span>
-          <span>حماية AES-256-GCM · درع منع الليميت · +30 أداة ديسكورد · استمرارية 24/7</span>
+          <span>حماية AES-256-GCM · أونلاين + فويس AFK 24/7 · مزامنة سحابية جوجل وديسكورد</span>
         </div>
       </footer>
 
@@ -1277,12 +1272,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   <span className="font-bold text-white mt-1 block">AES-256 + Anti-Limit</span>
                 </div>
                 <div className="rounded-xl bg-black border border-white/10 p-3.5">
-                  <span className="text-zinc-400 block">استمرارية الروم</span>
-                  <span className="font-bold text-white mt-1 block">إعادة دخول فورية 24/7</span>
+                  <span className="text-zinc-400 block">استمرارية 24/7</span>
+                  <span className="font-bold text-white mt-1 block">أونلاين + فويس AFK معاً</span>
                 </div>
                 <div className="rounded-xl bg-black border border-white/10 p-3.5">
-                  <span className="text-zinc-400 block">الأدوات المتقدمة</span>
-                  <span className="font-bold text-white mt-1 block">+30 أداة مدمجة</span>
+                  <span className="text-zinc-400 block">الحفظ السحابي</span>
+                  <span className="font-bold text-white mt-1 block">جوجل + ديسكورد مشفّر</span>
                 </div>
               </div>
 

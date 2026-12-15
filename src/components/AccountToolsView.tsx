@@ -4,12 +4,10 @@ import {
   BellOff,
   BellRing,
   Check,
-  Clock,
   Copy,
   Download,
   Eraser,
   Headphones,
-  KeyRound,
   Link2,
   LogOut,
   MessageSquare,
@@ -19,20 +17,18 @@ import {
   Search,
   Server,
   Shield,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UserCheck,
+  UserSearch,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { formatDmTranscriptText } from '../lib/discordTools';
+import { AccountSecurityAndSettingsPanel } from './tools/AccountSecurityAndSettingsPanel';
 import { ChannelSchedulerPanel } from './tools/ChannelSchedulerPanel';
-import { DiscordPowerSuite } from './tools/DiscordPowerSuite';
-import { EmbedAndTimestampStudio } from './tools/EmbedAndTimestampStudio';
-import { InviteAndAssetsLab } from './tools/InviteAndAssetsLab';
-import { ServerLiveToolsPanel } from './tools/ServerLiveToolsPanel';
-import { UtilityCalculatorsPanel } from './tools/UtilityCalculatorsPanel';
+import { PeopleMutualsPanel } from './tools/PeopleMutualsPanel';
 import type {
   AccountGuildInspectorEntry,
   AccountInspectorDetails,
@@ -69,16 +65,12 @@ interface AccountToolsViewProps {
 }
 
 type ToolsSection =
-  | 'power'
-  | 'server_live'
-  | 'calculators'
+  | 'security'
   | 'inspector'
+  | 'people'
   | 'explorer'
-  | 'scheduler'
-  | 'embed'
-  | 'invites'
-  | 'automation'
-  | 'cleaner';
+  | 'cleaner'
+  | 'automation';
 
 const HYPESQUAD_HOUSES: Array<{ id: 1 | 2 | 3 | 0; label: string; subtitle: string; badgeUrl?: string }> = [
   {
@@ -133,7 +125,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   onStateUpdate,
   onGoConnect,
 }) => {
-  const [section, setSection] = useState<ToolsSection>('power');
+  const [section, setSection] = useState<ToolsSection>('security');
 
   // Inspector state
   const [inspector, setInspector] = useState<AccountInspectorDetails | null>(null);
@@ -673,54 +665,34 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
 
   const sectionTabs: Array<{ id: ToolsSection; label: string; icon: React.ReactNode }> = [
     {
-      id: 'power',
-      label: 'أدوات ديسكورد المتقدمة (+10)',
-      icon: <Zap className="h-3.5 w-3.5" aria-hidden="true" />,
-    },
-    {
-      id: 'server_live',
-      label: 'أدوات السيرفر الحية (7)',
-      icon: <Server className="h-3.5 w-3.5" aria-hidden="true" />,
-    },
-    {
-      id: 'calculators',
-      label: 'الصلاحيات والروابط و QR (5)',
-      icon: <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />,
+      id: 'security',
+      label: 'أمان الحساب والإعدادات',
+      icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
       id: 'inspector',
-      label: 'فحص الحساب و Nitro',
+      label: 'فحص الحساب والنيترو و HypeSquad',
       icon: <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
+      id: 'people',
+      label: 'الأشخاص والمشتركين والملاحظات',
+      icon: <UserSearch className="h-3.5 w-3.5" aria-hidden="true" />,
+    },
+    {
       id: 'explorer',
-      label: 'السيرفرات والأصدقاء',
+      label: 'سيرفراتي والأصدقاء والمحظورين',
       icon: <Users className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
-      id: 'scheduler',
-      label: 'المجدول التلقائي 24/7',
-      icon: <Clock className="h-3.5 w-3.5" aria-hidden="true" />,
-    },
-    {
-      id: 'embed',
-      label: 'الإيمبد والتوقيت',
-      icon: <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />,
-    },
-    {
-      id: 'invites',
-      label: 'فاحص الدعوات والـ ZIP',
-      icon: <Link2 className="h-3.5 w-3.5" aria-hidden="true" />,
+      id: 'cleaner',
+      label: 'منظف وأرشيف الخاص .txt',
+      icon: <Eraser className="h-3.5 w-3.5" aria-hidden="true" />,
     },
     {
       id: 'automation',
-      label: 'تدوير الحالة والتنبيهات',
+      label: 'تدوير الحالة والمجدول والتنبيهات',
       icon: <Repeat className="h-3.5 w-3.5" aria-hidden="true" />,
-    },
-    {
-      id: 'cleaner',
-      label: 'منظف رسائل الخاص',
-      icon: <Eraser className="h-3.5 w-3.5" aria-hidden="true" />,
     },
   ];
 
@@ -738,16 +710,16 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Bar: Account Selector + Tools Navigation */}
-      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4">
+      {/* Top Bar: Account Selector + Personal Account Tools Navigation */}
+      <section className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
-              مركز حساب ديسكورد والأدوات الذكية
+              مركز حسابك الشخصي والأمان
             </h2>
             <p className="text-xs text-zinc-400">
-              فحص الحساب، إدارة السيرفرات، الجدولة التلقائية، استوديو الإيمبد والتوقيت، وتنظيف الخاص.
+              تقييم الأمان، التطبيقات المصرحة، الجلسات النشطة، إعدادات ديسكورد، فحص الأشخاص، وتنظيف الخاص.
             </p>
           </div>
 
@@ -826,25 +798,20 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         >
-          {/* SECTION POWER: 10 Advanced Discord Tools */}
-          {section === 'power' && (
-            <DiscordPowerSuite
+          {/* SECTION SECURITY: Security Audit, Active Sessions, Authorized Apps, Live Account Settings */}
+          {section === 'security' && (
+            <AccountSecurityAndSettingsPanel
               selectedAccount={selectedAccount}
+              inspector={inspector}
               authorizedFetch={authorizedFetch}
+              onStateUpdate={onStateUpdate}
+              onGoConnect={onGoConnect}
             />
           )}
 
-          {/* SECTION SERVER LIVE: 7 Live Server & Channel Tools */}
-          {section === 'server_live' && (
-            <ServerLiveToolsPanel
-              selectedAccount={selectedAccount}
-              authorizedFetch={authorizedFetch}
-            />
-          )}
-
-          {/* SECTION CALCULATORS: Overwrites Solver, Deep-Link, QR, Live Markdown, Mutuals */}
-          {section === 'calculators' && (
-            <UtilityCalculatorsPanel
+          {/* SECTION PEOPLE: HD Lookup, Mutual Guilds/Friends, Secret Notes, Deep Links */}
+          {section === 'people' && (
+            <PeopleMutualsPanel
               selectedAccount={selectedAccount}
               authorizedFetch={authorizedFetch}
             />
@@ -1500,189 +1467,199 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
         </section>
       )}
 
-      {/* SECTION C: 24/7 Status Rotator & Discord Webhook Alerts */}
+      {/* SECTION C: 24/7 Status Rotator, Discord Webhook Alerts & Channel Scheduler */}
       {section === 'automation' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Auto-Status Rotator */}
-          <section className="lg:col-span-6 rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
-              <div>
-                <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-                  <Repeat className="h-4 w-4 text-white" aria-hidden="true" />
-                  تدوير الحالة الشخصية تلقائياً 24/7
-                </h3>
-                <p className="mt-1 text-xs text-zinc-400">
-                  بدّل جملة Custom Status والإيموجي على حسابك تلقائياً كل مدة محددة حتى لو أغلقت الصفحة.
-                </p>
-              </div>
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={rotatorDraft.enabled}
-                  onChange={(e) => {
-                    setRotatorDirty(true);
-                    setRotatorDraft((prev) => ({ ...prev, enabled: e.target.checked }));
-                  }}
-                  className="h-4 w-4 accent-white"
-                />
-                <span>تفعيل التدوير</span>
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="text-xs text-zinc-300 flex items-center gap-2">
-                <span>فاصل التبديل:</span>
-                <select
-                  aria-label="فاصل تدوير الحالة"
-                  value={rotatorDraft.intervalSeconds}
-                  onChange={(e) => {
-                    setRotatorDirty(true);
-                    setRotatorDraft((prev) => ({ ...prev, intervalSeconds: Number(e.target.value) }));
-                  }}
-                  className="rounded-lg bg-black border border-white/15 px-3 py-1.5 text-xs text-white focus:border-white focus:outline-none"
-                >
-                  <option value={30}>كل 30 ثانية</option>
-                  <option value={60}>كل دقيقة (60 ثانية)</option>
-                  <option value={180}>كل 3 دقائق</option>
-                  <option value={600}>كل 10 دقائق</option>
-                </select>
-              </label>
-
-              <button
-                type="button"
-                disabled={rotatorDraft.items.length >= 8}
-                onClick={addRotatorItem}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-40"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                إضافة حالة ({rotatorDraft.items.length}/8)
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              {rotatorDraft.items.map((item, idx) => (
-                <div key={item.id} className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono-tabular text-zinc-500 w-5 text-center shrink-0">
-                    {idx + 1}
-                  </span>
-                  <input
-                    type="text"
-                    value={item.emoji}
-                    onChange={(e) => updateRotatorItem(item.id, { emoji: e.target.value })}
-                    placeholder="🔥"
-                    aria-label={`إيموجي الحالة ${idx + 1}`}
-                    className="w-14 rounded-lg bg-black border border-white/12 px-2 py-2 text-center text-xs text-white focus:border-white focus:outline-none shrink-0"
-                  />
-                  <input
-                    type="text"
-                    value={item.text}
-                    onChange={(e) => updateRotatorItem(item.id, { text: e.target.value })}
-                    placeholder="نص الحالة في ديسكورد..."
-                    aria-label={`نص الحالة ${idx + 1}`}
-                    className="flex-1 rounded-lg bg-black border border-white/12 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={rotatorDraft.items.length <= 1}
-                    onClick={() => removeRotatorItem(item.id)}
-                    aria-label={`حذف الحالة ${idx + 1}`}
-                    className="rounded-lg border border-red-500/25 bg-red-500/10 p-2 text-red-300 hover:bg-red-500/20 disabled:opacity-30 shrink-0"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Auto-Status Rotator */}
+            <section className="surface-card lg:col-span-6 rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                    <Repeat className="h-4 w-4 text-white" aria-hidden="true" />
+                    تدوير الحالة الشخصية تلقائياً 24/7
+                  </h3>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    بدّل جملة Custom Status والإيموجي على حسابك تلقائياً كل مدة محددة حتى لو أغلقت الصفحة.
+                  </p>
                 </div>
-              ))}
-            </div>
-
-            {rotatorErr && <p className="text-xs font-medium text-red-400">{rotatorErr}</p>}
-            {rotatorMsg && <p className="text-xs font-medium text-white">{rotatorMsg}</p>}
-
-            <button
-              type="button"
-              disabled={rotatorSaving}
-              onClick={() => void handleSaveRotator()}
-              className="w-full rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-50"
-            >
-              {rotatorSaving ? 'جاري الحفظ...' : 'حفظ وتشغيل تدوير الحالات'}
-            </button>
-          </section>
-
-          {/* Discord Webhook Alerts */}
-          <section className="lg:col-span-6 rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
-            <div className="pb-4 border-b border-white/10">
-              <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
-                <BellRing className="h-4 w-4 text-white" aria-hidden="true" />
-                تنبيهات ديسكورد الفورية (Discord Webhook Alerts)
-              </h3>
-              <p className="mt-1 text-xs text-zinc-400">
-                أرسل إشعاراً فورياً لسيرفرك الخاص عند إكمال كويست، اكتشاف كويست جديد، أو عند إعادة تثبيت الروم الصوتي AFK.
-              </p>
-            </div>
-
-            <div>
-              <label htmlFor="webhook-url-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                رابط Discord Webhook الرسمي
-              </label>
-              <input
-                id="webhook-url-input"
-                type="url"
-                dir="ltr"
-                value={alertsDraft.webhookUrl}
-                onChange={(e) => {
-                  setAlertsDirty(true);
-                  setAlertsDraft((prev) => ({ ...prev, webhookUrl: e.target.value }));
-                }}
-                placeholder="https://discord.com/api/webhooks/..."
-                className="w-full rounded-lg bg-black border border-white/12 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
-              />
-            </div>
-
-            <div className="divide-y divide-white/10 border-t border-b border-white/10 text-xs">
-              {(
-                [
-                  { key: 'notifyOnQuestComplete', label: 'تنبيه عند إكمال أي مهمة (Quest Complete)' },
-                  { key: 'notifyOnNewQuest', label: 'تنبيه عند رصد مهمة جديدة في الحساب' },
-                  { key: 'notifyOnVoiceDrop', label: 'تنبيه عند خروج أو إعادة تثبيت الروم الصوتي AFK' },
-                  { key: 'notifyOnReconnect', label: 'تنبيه عند إعادة وصل بوابة الحساب 24/7' },
-                ] as const
-              ).map((opt) => (
-                <label key={opt.key} className="py-3 flex items-center justify-between gap-3 cursor-pointer">
-                  <span className="text-zinc-200">{opt.label}</span>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={alertsDraft[opt.key]}
+                    checked={rotatorDraft.enabled}
                     onChange={(e) => {
-                      setAlertsDirty(true);
-                      setAlertsDraft((prev) => ({ ...prev, [opt.key]: e.target.checked }));
+                      setRotatorDirty(true);
+                      setRotatorDraft((prev) => ({ ...prev, enabled: e.target.checked }));
                     }}
                     className="h-4 w-4 accent-white"
                   />
+                  <span>تفعيل التدوير</span>
                 </label>
-              ))}
-            </div>
+              </div>
 
-            {alertsErr && <p className="text-xs font-medium text-red-400">{alertsErr}</p>}
-            {alertsMsg && <p className="text-xs font-medium text-white">{alertsMsg}</p>}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="text-xs text-zinc-300 flex items-center gap-2">
+                  <span>فاصل التبديل:</span>
+                  <select
+                    aria-label="فاصل تدوير الحالة"
+                    value={rotatorDraft.intervalSeconds}
+                    onChange={(e) => {
+                      setRotatorDirty(true);
+                      setRotatorDraft((prev) => ({ ...prev, intervalSeconds: Number(e.target.value) }));
+                    }}
+                    className="rounded-lg bg-black border border-white/15 px-3 py-1.5 text-xs text-white focus:border-white focus:outline-none"
+                  >
+                    <option value={30}>كل 30 ثانية</option>
+                    <option value={60}>كل دقيقة (60 ثانية)</option>
+                    <option value={180}>كل 3 دقائق</option>
+                    <option value={600}>كل 10 دقائق</option>
+                  </select>
+                </label>
 
-            <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={rotatorDraft.items.length >= 8}
+                  onClick={addRotatorItem}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  إضافة حالة ({rotatorDraft.items.length}/8)
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {rotatorDraft.items.map((item, idx) => (
+                  <div key={item.id} className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono-tabular text-zinc-500 w-5 text-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      value={item.emoji}
+                      onChange={(e) => updateRotatorItem(item.id, { emoji: e.target.value })}
+                      placeholder="🔥"
+                      aria-label={`إيموجي الحالة ${idx + 1}`}
+                      className="w-14 rounded-lg bg-black border border-white/12 px-2 py-2 text-center text-xs text-white focus:border-white focus:outline-none shrink-0"
+                    />
+                    <input
+                      type="text"
+                      value={item.text}
+                      onChange={(e) => updateRotatorItem(item.id, { text: e.target.value })}
+                      placeholder="نص الحالة في ديسكورد..."
+                      aria-label={`نص الحالة ${idx + 1}`}
+                      className="flex-1 rounded-lg bg-black border border-white/12 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={rotatorDraft.items.length <= 1}
+                      onClick={() => removeRotatorItem(item.id)}
+                      aria-label={`حذف الحالة ${idx + 1}`}
+                      className="rounded-lg border border-red-500/25 bg-red-500/10 p-2 text-red-300 hover:bg-red-500/20 disabled:opacity-30 shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {rotatorErr && <p className="text-xs font-medium text-red-400">{rotatorErr}</p>}
+              {rotatorMsg && <p className="text-xs font-medium text-white">{rotatorMsg}</p>}
+
               <button
                 type="button"
-                disabled={alertsSaving}
-                onClick={() => void handleSaveAlerts()}
-                className="flex-1 rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-50"
+                disabled={rotatorSaving}
+                onClick={() => void handleSaveRotator()}
+                className="w-full rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-50"
               >
-                {alertsSaving ? 'جاري الحفظ...' : 'حفظ إعدادات التنبيهات'}
+                {rotatorSaving ? 'جاري الحفظ...' : 'حفظ وتشغيل تدوير الحالات'}
               </button>
-              <button
-                type="button"
-                disabled={alertsTesting || !alertsDraft.webhookUrl.trim()}
-                onClick={() => void handleTestAlerts()}
-                className="rounded-lg border border-white/15 bg-white/8 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-45 whitespace-nowrap"
-              >
-                {alertsTesting ? 'جاري الإرسال...' : 'إرسال تنبيه تجريبي'}
-              </button>
-            </div>
-          </section>
+            </section>
+
+            {/* Discord Webhook Alerts */}
+            <section className="surface-card lg:col-span-6 rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
+              <div className="pb-4 border-b border-white/10">
+                <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                  <BellRing className="h-4 w-4 text-white" aria-hidden="true" />
+                  تنبيهات ديسكورد الفورية (Discord Webhook Alerts)
+                </h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  أرسل إشعاراً فورياً لسيرفرك الخاص عند إكمال كويست، اكتشاف كويست جديد، أو عند إعادة تثبيت الروم الصوتي AFK.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="webhook-url-input" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  رابط Discord Webhook الرسمي
+                </label>
+                <input
+                  id="webhook-url-input"
+                  type="url"
+                  dir="ltr"
+                  value={alertsDraft.webhookUrl}
+                  onChange={(e) => {
+                    setAlertsDirty(true);
+                    setAlertsDraft((prev) => ({ ...prev, webhookUrl: e.target.value }));
+                  }}
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="w-full rounded-lg bg-black border border-white/12 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white focus:outline-none"
+                />
+              </div>
+
+              <div className="divide-y divide-white/10 border-t border-b border-white/10 text-xs">
+                {(
+                  [
+                    { key: 'notifyOnQuestComplete', label: 'تنبيه عند إكمال أي مهمة (Quest Complete)' },
+                    { key: 'notifyOnNewQuest', label: 'تنبيه عند رصد مهمة جديدة في الحساب' },
+                    { key: 'notifyOnVoiceDrop', label: 'تنبيه عند خروج أو إعادة تثبيت الروم الصوتي AFK' },
+                    { key: 'notifyOnReconnect', label: 'تنبيه عند إعادة وصل بوابة الحساب 24/7' },
+                  ] as const
+                ).map((opt) => (
+                  <label key={opt.key} className="py-3 flex items-center justify-between gap-3 cursor-pointer">
+                    <span className="text-zinc-200">{opt.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={alertsDraft[opt.key]}
+                      onChange={(e) => {
+                        setAlertsDirty(true);
+                        setAlertsDraft((prev) => ({ ...prev, [opt.key]: e.target.checked }));
+                      }}
+                      className="h-4 w-4 accent-white"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              {alertsErr && <p className="text-xs font-medium text-red-400">{alertsErr}</p>}
+              {alertsMsg && <p className="text-xs font-medium text-white">{alertsMsg}</p>}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={alertsSaving}
+                  onClick={() => void handleSaveAlerts()}
+                  className="flex-1 rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-50"
+                >
+                  {alertsSaving ? 'جاري الحفظ...' : 'حفظ إعدادات التنبيهات'}
+                </button>
+                <button
+                  type="button"
+                  disabled={alertsTesting || !alertsDraft.webhookUrl.trim()}
+                  onClick={() => void handleTestAlerts()}
+                  className="rounded-lg border border-white/15 bg-white/8 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-45 whitespace-nowrap"
+                >
+                  {alertsTesting ? 'جاري الإرسال...' : 'إرسال تنبيه تجريبي'}
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <ChannelSchedulerPanel
+            accounts={accounts}
+            selectedAccount={selectedAccount}
+            tasks={scheduledMessages}
+            authorizedFetch={authorizedFetch}
+            onStateUpdate={onStateUpdate}
+          />
         </div>
       )}
 
@@ -1909,33 +1886,6 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
         </section>
       )}
 
-      {/* SECTION E: 24/7 Channel Auto-Sender / Bump Bot */}
-      {section === 'scheduler' && (
-        <ChannelSchedulerPanel
-          accounts={accounts}
-          selectedAccount={selectedAccount}
-          tasks={scheduledMessages}
-          authorizedFetch={authorizedFetch}
-          onStateUpdate={onStateUpdate}
-        />
-      )}
-
-      {/* SECTION E2: Rich Embed & Dynamic Timestamp Studio */}
-      {section === 'embed' && (
-        <EmbedAndTimestampStudio
-          accounts={accounts}
-          selectedAccount={selectedAccount}
-          authorizedFetch={authorizedFetch}
-        />
-      )}
-
-      {/* SECTION F: Invite Inspector & Server Assets Lab */}
-      {section === 'invites' && (
-        <InviteAndAssetsLab
-          selectedAccount={selectedAccount}
-          authorizedFetch={authorizedFetch}
-        />
-      )}
         </motion.div>
       </AnimatePresence>
     </div>

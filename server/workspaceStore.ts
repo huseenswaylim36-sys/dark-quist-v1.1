@@ -199,6 +199,64 @@ export function decryptVaultSecret(
   }
 }
 
+const CLIENT_CLOUD_KEY_SALT = 'damnit-workspace-aes-gcm-v1';
+
+export function sealAccountTokenForClientUid(uid: string, plaintextToken: string): string {
+  const derivedKey = crypto.pbkdf2Sync(
+    Buffer.from(`${uid}:${CLIENT_CLOUD_KEY_SALT}`, 'utf8'),
+    Buffer.from(CLIENT_CLOUD_KEY_SALT, 'utf8'),
+    60000,
+    32,
+    'sha256'
+  );
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', derivedKey, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintextToken, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const combined = Buffer.concat([encrypted, tag]);
+  return `v1.${iv.toString('base64')}.${combined.toString('base64')}`;
+}
+
+export function saveIdentityLink(
+  discordId: string,
+  fbUid: string,
+  dataDir = DEFAULT_DATA_DIR
+): void {
+  if (!/^[0-9]{10,32}$/.test(discordId) || !/^[a-zA-Z0-9_:-]{3,128}$/.test(fbUid)) return;
+  const filePath = path.join(dataDir, 'identity-links.json');
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    let existing: Record<string, string> = {};
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, string>;
+      if (parsed && typeof parsed === 'object') existing = parsed;
+    }
+    if (existing[discordId] === fbUid) return;
+    existing[discordId] = fbUid;
+    fs.writeFileSync(filePath, JSON.stringify(existing, null, 2), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Ignore filesystem errors gracefully
+  }
+}
+
+export function getLinkedFirebaseUid(
+  discordId: string | null | undefined,
+  dataDir = DEFAULT_DATA_DIR
+): string | null {
+  if (!discordId || !/^[0-9]{10,32}$/.test(discordId)) return null;
+  const filePath = path.join(dataDir, 'identity-links.json');
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, string>;
+    const val = parsed?.[discordId];
+    return typeof val === 'string' && /^[a-zA-Z0-9_:-]{3,128}$/.test(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 export function saveUploadedMediaToDisk(
   id: string,
   mime: string,

@@ -22,6 +22,7 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   clearOwnerVaultTokens,
+  getLinkedFirebaseUid,
   getOwnerVaultMeta,
   listSavedOwnerWorkspaces,
   loadLastPublicOrigin,
@@ -32,11 +33,13 @@ import {
   normalizeOwnerKey,
   removeLegacyGlobalPreferencesFile,
   removeOwnerAccountToken,
+  saveIdentityLink,
   saveLastPublicOrigin,
   saveOwnerAccountToken,
   saveOwnerBotToken,
   saveOwnerPreferences,
   saveUploadedMediaToDisk,
+  sealAccountTokenForClientUid,
   loadProfileBackupsForOwnerAccount,
   saveProfileBackupsForOwnerAccount,
   verifyFirebaseIdToken,
@@ -83,9 +86,8 @@ import type {
   ActivityType,
   AppEngineState,
   AutomationLogEntry,
-  BatchInviteItem,
-  ChannelMessageItem,
   DetectableGame,
+  DiscordAuthSessionItem,
   DiscordBadgeInfo,
   DiscordConnectionItem,
   DiscordDmChannelSummary,
@@ -93,17 +95,15 @@ import type {
   DiscordGuildInfo,
   DiscordInviteInspection,
   DiscordMutualsResult,
+  DiscordOAuthTokenItem,
   DiscordOnlineStatus,
+  DiscordPersonalSettings,
   DiscordProfileInfo,
   DiscordQuest,
   DiscordUserLookupResult,
   EmbedStudioPayload,
   GatewayStatus,
   GuildAssetsResult,
-  GuildDeepInspectorResult,
-  GuildScheduledEventItem,
-  GuildSoundboardItem,
-  GuildThreadItem,
   ManagedAccountSummary,
   MediaShowResult,
   MusicTrackResult,
@@ -115,12 +115,10 @@ import type {
   ProfileSearchCategory,
   QueueEpisodeItem,
   QueueTrackItem,
-  QuickWebhookPayload,
   ScheduledMessageTask,
   StatusRotatorConfig,
   VoiceAnchorConfig,
   WebhookAlertConfig,
-  WebhookInspectionResult,
 } from './src/lib/types.ts';
 
 dotenv.config();
@@ -1393,9 +1391,12 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   }
 }
 
-function syncAllAccountsPresence(session: ServerSession, _syncUserSettings = false) {
+function syncAllAccountsPresence(session: ServerSession, syncUserSettings = false) {
   for (const account of session.accounts.values()) {
     syncAccountPresence(session, account);
+    if (syncUserSettings) {
+      void syncDiscordUserSettings(session, account, true);
+    }
   }
 }
 
@@ -2001,9 +2002,15 @@ function connectAccountGateway(
             .catch(() => undefined)
             .finally(() => {
               syncAccountPresence(session, account);
+              if (session.state.presence.keepAlive247 !== false) {
+                void syncDiscordUserSettings(session, account, false);
+              }
             });
         } else {
           syncAccountPresence(session, account);
+          if (session.state.presence.keepAlive247 !== false) {
+            void syncDiscordUserSettings(session, account, false);
+          }
         }
 
         account.voice.lastJoinSignature = '';
@@ -2014,7 +2021,7 @@ function connectAccountGateway(
         addLog(
           session,
           'bot',
-          `اتصال 24/7 نشط للحساب (${account.summary.username}) · ${account.summary.guilds.length} سيرفر.`,
+          `اتصال 24/7 نشط للحساب (${account.summary.username}) · أونلاين دائم · ${account.summary.guilds.length} سيرفر.`,
           'success'
         );
       }
@@ -2042,11 +2049,10 @@ function connectAccountGateway(
         );
       }
 
-      // Immediately re-assert Damnit 24/7 Presence if user's phone/desktop Discord wakes up and triggers SESSIONS_REPLACE
+      // Immediately re-assert Damnit 24/7 Online + Presence if phone/desktop Discord connects or disconnects
       if (
         payload.op === 0 &&
         (payload.t === 'SESSIONS_REPLACE' || payload.t === 'USER_SETTINGS_UPDATE') &&
-        session.state.presence.active &&
         session.state.presence.keepAlive247 !== false
       ) {
         if (account.presenceResyncTimer) {
@@ -2054,8 +2060,9 @@ function connectAccountGateway(
         }
         account.presenceResyncTimer = setTimeout(() => {
           account.presenceResyncTimer = null;
-          if (account.summary.gatewayStatus === 'ready' && session.state.presence.active) {
+          if (account.summary.gatewayStatus === 'ready' && session.state.presence.keepAlive247 !== false) {
             syncAccountPresence(session, account);
+            void syncDiscordUserSettings(session, account, false);
           }
         }, 1500);
       }
@@ -3932,12 +3939,12 @@ setInterval(() => {
         }
       }
 
-      // Scheduled Presence Window Transition Check + 24/7 Gateway Keep-Alive Rebroadcast (every 60s)
+      // Scheduled Presence Window Transition Check + 24/7 Dual Online Keep-Alive Rebroadcast (every 45s)
       if (account.summary.gatewayStatus === 'ready') {
         const nextSig = computePresenceSignature(session, account, now);
         const keepAliveDue =
           (session.state.presence.active || session.state.presence.keepAlive247 !== false) &&
-          now - account.gw.lastPresenceKeepAliveAt >= 60_000;
+          now - account.gw.lastPresenceKeepAliveAt >= 45_000;
 
         if (nextSig !== account.lastPresenceSignature) {
           syncAccountPresence(session, account);
@@ -3961,6 +3968,9 @@ setInterval(() => {
           }
         } else if (keepAliveDue) {
           syncAccountPresence(session, account);
+          if (session.state.presence.keepAlive247 !== false) {
+            void syncDiscordUserSettings(session, account, false);
+          }
         }
       }
 
@@ -4533,6 +4543,11 @@ async function startServer() {
     }
 
     let resolvedOwnerKey: string | null = null;
+    let verifiedFbUid: string | null = null;
+    const oauthSid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
+    const oauthEntry = getOAuthSession(oauthSid);
+    const oauthDiscordId = oauthEntry?.user?.id ?? null;
+
     const rawIdToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
     if (rawIdToken) {
       const verified = await verifyFirebaseIdToken(rawIdToken, FIREBASE_PROJECT_ID);
@@ -4540,13 +4555,14 @@ async function startServer() {
         res.status(401).json({ error: 'رمز التحقق من الهوية غير صالح أو منتهي الصلاحية.' });
         return;
       }
+      verifiedFbUid = verified.uid;
       resolvedOwnerKey = normalizeOwnerKey(`fb:${verified.uid}`);
-    } else {
-      const oauthSid = req.cookies?.[OAUTH_SESSION_COOKIE_NAME] as string | undefined;
-      const oauthEntry = getOAuthSession(oauthSid);
-      if (oauthEntry?.user?.id) {
-        resolvedOwnerKey = normalizeOwnerKey(`dc:${oauthEntry.user.id}`);
+      if (oauthDiscordId) {
+        saveIdentityLink(oauthDiscordId, verified.uid);
       }
+    } else if (oauthDiscordId) {
+      resolvedOwnerKey = normalizeOwnerKey(`dc:${oauthDiscordId}`);
+      void getLinkedFirebaseUid(oauthDiscordId);
     }
 
     if (!resolvedOwnerKey) {
@@ -4573,6 +4589,69 @@ async function startServer() {
       }
     }
 
+    // Merge accounts & preferences when upgrading from a Discord/transient session to a Google (fb:) owner session
+    if (verifiedFbUid) {
+      if (
+        currentSession &&
+        currentSession.id !== targetSession.id &&
+        (currentSession.accounts.size > 0 || currentSession.botToken || currentSession.state.voiceSession.connected)
+      ) {
+        for (const acc of currentSession.accounts.values()) {
+          saveOwnerAccountToken(resolvedOwnerKey, acc.id, acc.token);
+          closeVoiceWebSocket(acc.voice, true);
+          closeGatewayHandle(acc.gw, true);
+        }
+        if (currentSession.botToken) {
+          saveOwnerBotToken(resolvedOwnerKey, currentSession.botToken);
+          closeVoiceWebSocket(currentSession.botVoice, true);
+          closeGatewayHandle(currentSession.botGw, true);
+        }
+        if (
+          !targetSession.state.security?.lastSavedAt &&
+          (currentSession.state.voiceSession.connected ||
+            currentSession.state.presence.active ||
+            validateSnowflake(currentSession.state.voiceConfig.guildId))
+        ) {
+          targetSession.state.voiceConfig = { ...currentSession.state.voiceConfig };
+          targetSession.state.accountVoiceConfigs = {
+            ...currentSession.state.accountVoiceConfigs,
+            ...targetSession.state.accountVoiceConfigs,
+          };
+          targetSession.state.presence = { ...currentSession.state.presence };
+          targetSession.state.voiceSession.connected = currentSession.state.voiceSession.connected;
+          targetSession.state.safeQuestMode = currentSession.state.safeQuestMode;
+          targetSession.state.autoSolveNewQuests = currentSession.state.autoSolveNewQuests;
+          persistSessionPreferences(targetSession);
+        }
+        currentSession.accounts.clear();
+        currentSession.botToken = null;
+        targetSession.vaultRestored = false;
+      }
+
+      if (oauthDiscordId) {
+        const dcKey = normalizeOwnerKey(`dc:${oauthDiscordId}`);
+        if (dcKey) {
+          const dcTokens = loadOwnerAccountTokens(dcKey);
+          for (const item of dcTokens) {
+            saveOwnerAccountToken(resolvedOwnerKey, item.discordId, item.token);
+          }
+          const dcBotToken = loadOwnerBotToken(dcKey);
+          if (dcBotToken && !loadOwnerBotToken(resolvedOwnerKey)) {
+            saveOwnerBotToken(resolvedOwnerKey, dcBotToken);
+          }
+          const dcPrefs = loadOwnerPreferences(dcKey);
+          const fbPrefs = loadOwnerPreferences(resolvedOwnerKey);
+          if (dcPrefs.lastSavedAt && !fbPrefs.lastSavedAt && targetSession.accounts.size === 0) {
+            hydrateSessionPreferencesFromDisk(targetSession, dcKey);
+            persistSessionPreferences(targetSession);
+          }
+          if (dcTokens.length > 0 || dcBotToken) {
+            targetSession.vaultRestored = false;
+          }
+        }
+      }
+    }
+
     const origin = getPublicOriginFromRequest(req);
     if (origin) {
       recordPublicOrigin(targetSession, origin);
@@ -4581,8 +4660,70 @@ async function startServer() {
     await restoreOwnerVaultIntoSession(targetSession);
     syncAccountsArray(targetSession);
     syncUptimeMeta(targetSession);
+    persistSessionPreferences(targetSession);
     setSessionCookie(req, res, targetSession.id);
     res.json({ sessionToken: targetSession.id, state: targetSession.state, bound: true });
+  });
+
+  app.post('/api/workspace/sealed-cloud-export', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const rawIdToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    if (!rawIdToken) {
+      res.status(401).json({ error: 'رمز التحقق من جوجل مطلوب لتشفير وتصدير التوكنات.' });
+      return;
+    }
+    const verified = await verifyFirebaseIdToken(rawIdToken, FIREBASE_PROJECT_ID);
+    if (!verified || session.ownerKey !== `fb:${verified.uid}`) {
+      res.status(403).json({ error: 'هوية السحابة لا تطابق الجلسة الحالية.' });
+      return;
+    }
+
+    const exportedMap = new Map<
+      string,
+      {
+        discordId: string;
+        username: string;
+        globalName: string;
+        avatarUrl: string | null;
+        encryptedToken: string;
+        completedQuestsCount: number;
+      }
+    >();
+
+    for (const acc of session.accounts.values()) {
+      exportedMap.set(acc.id, {
+        discordId: acc.id,
+        username: acc.summary.username,
+        globalName: acc.summary.globalName,
+        avatarUrl: acc.summary.avatarUrl,
+        encryptedToken: sealAccountTokenForClientUid(verified.uid, acc.token),
+        completedQuestsCount: acc.summary.quests.filter((q) => q.status === 'completed').length,
+      });
+    }
+
+    const vaultAccounts = loadOwnerAccountTokens(session.ownerKey);
+    for (const v of vaultAccounts) {
+      if (exportedMap.has(v.discordId)) continue;
+      exportedMap.set(v.discordId, {
+        discordId: v.discordId,
+        username: 'discord_user',
+        globalName: 'Discord',
+        avatarUrl: null,
+        encryptedToken: sealAccountTokenForClientUid(verified.uid, v.token),
+        completedQuestsCount: 0,
+      });
+    }
+
+    const rawBot = session.botToken ?? loadOwnerBotToken(session.ownerKey);
+    const sealedBotToken = rawBot
+      ? sealAccountTokenForClientUid(verified.uid, rawBot)
+      : null;
+
+    res.json({
+      accounts: Array.from(exportedMap.values()),
+      sealedBotToken,
+      botUsername: session.state.bot.username ?? 'WatcherBot',
+    });
   });
 
   app.post('/api/session/logout', (req, res) => {
@@ -8481,504 +8622,315 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tools/webhook-quick', requireSession, async (req: AuthedRequest, res) => {
+  // ===== Personal Discord Account Security, Sessions & Live Settings Routes =====
+
+  app.get('/api/account/oauth-apps', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
-    const body = (req.body ?? {}) as Partial<QuickWebhookPayload>;
-    const safeWebhook = isSafeDiscordWebhookUrl(body.webhookUrl);
-    if (!safeWebhook) {
-      res.status(400).json({ error: 'يرجى إدخال رابط Discord Webhook رسمي وصالح.' });
-      return;
-    }
-
-    const content = typeof body.content === 'string' ? body.content.trim().slice(0, 2000) : '';
-    if (!content) {
-      res.status(400).json({ error: 'اكتب نص الرسالة المراد إرسالها عبر الويبهوك.' });
-      return;
-    }
-
-    const username = typeof body.username === 'string' ? body.username.trim().slice(0, 80) : '';
-    const avatarUrl = sanitizeHttpUrl(typeof body.avatarUrl === 'string' ? body.avatarUrl : '');
-
-    try {
-      const whRes = await fetch(safeWebhook, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content,
-          ...(username ? { username } : {}),
-          ...(avatarUrl && avatarUrl.startsWith('https://') ? { avatar_url: avatarUrl } : {}),
-        }),
-        signal: AbortSignal.timeout(7000),
-      });
-      if (!whRes.ok) {
-        res.status(400).json({ error: `تعذر الإرسال عبر الويبهوك (HTTP ${whRes.status}).` });
-        return;
-      }
-      addLog(session, 'bot', `تم إرسال رسالة بهوية مخصصة عبر Webhook (${username || 'الافتراضي'}).`, 'success');
-      res.json({ ok: true });
-    } catch {
-      res.status(502).json({ error: 'فشل الاتصال برابط Discord Webhook.' });
-    }
-  });
-
-  // ===== 15+ Additional Live Discord Automation & Power Routes =====
-
-  // 1. Guild Deep Inspector (stats, boost tier, text channels + slowmode, role hierarchy)
-  app.get('/api/tools/guild-inspector', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : '';
     const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
     const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
     if (!account) {
       res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    if (!validateSnowflake(guildId)) {
-      res.status(400).json({ error: 'معرف السيرفر غير صالح.' });
-      return;
-    }
-    try {
-      const [gRes, chRes] = await Promise.all([
-        discordUserRestFetch(session, account, `${DISCORD_API_V9}/guilds/${guildId}?with_counts=true`, { signal: AbortSignal.timeout(8000) }, 'فحص السيرفر'),
-        discordUserRestFetch(session, account, `${DISCORD_API_V9}/guilds/${guildId}/channels`, { signal: AbortSignal.timeout(8000) }, 'قنوات السيرفر'),
-      ]);
-      if (!gRes.ok) {
-        res.status(gRes.status).json({ error: 'تعذر قراءة بيانات السيرفر من ديسكورد.' });
-        return;
-      }
-      const g = (await gRes.json()) as {
-        id: string;
-        name: string;
-        description?: string | null;
-        icon?: string | null;
-        banner?: string | null;
-        owner_id?: string;
-        vanity_url_code?: string | null;
-        verification_level?: number;
-        premium_tier?: number;
-        premium_subscription_count?: number;
-        approximate_member_count?: number;
-        approximate_presence_count?: number;
-        features?: string[];
-        roles?: Array<{ id: string; name: string; color: number; position: number; permissions: string; hoist: boolean; mentionable: boolean }>;
-      };
-      const channels = chRes.ok
-        ? ((await chRes.json()) as Array<{ id: string; name: string; type: number; rate_limit_per_user?: number; topic?: string | null }>)
-        : [];
-      const textChannels = (Array.isArray(channels) ? channels : [])
-        .filter((c) => c.type === 0 || c.type === 5)
-        .map((c) => ({
-          id: c.id,
-          name: c.name,
-          rateLimitPerUser: Number(c.rate_limit_per_user ?? 0),
-          topic: c.topic ?? null,
-        }));
-
-      const inspection: GuildDeepInspectorResult = {
-        id: g.id,
-        name: g.name,
-        description: g.description ?? null,
-        iconUrl: g.icon && /^[a-zA-Z0-9_-]+$/.test(g.icon) ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.${g.icon.startsWith('a_') ? 'gif' : 'png'}?size=256` : null,
-        bannerUrl: g.banner && /^[a-zA-Z0-9_-]+$/.test(g.banner) ? `https://cdn.discordapp.com/banners/${g.id}/${g.banner}.${g.banner.startsWith('a_') ? 'gif' : 'png'}?size=1024` : null,
-        ownerId: g.owner_id ?? '',
-        vanityUrlCode: g.vanity_url_code ?? null,
-        verificationLevel: Number(g.verification_level ?? 0),
-        premiumTier: Number(g.premium_tier ?? 0),
-        premiumSubscriptionCount: Number(g.premium_subscription_count ?? 0),
-        approximateMemberCount: typeof g.approximate_member_count === 'number' ? g.approximate_member_count : null,
-        approximatePresenceCount: typeof g.approximate_presence_count === 'number' ? g.approximate_presence_count : null,
-        features: Array.isArray(g.features) ? g.features : [],
-        channelsSummary: {
-          total: Array.isArray(channels) ? channels.length : 0,
-          text: textChannels.length,
-          voice: (Array.isArray(channels) ? channels : []).filter((c) => c.type === 2).length,
-          stage: (Array.isArray(channels) ? channels : []).filter((c) => c.type === 13).length,
-          category: (Array.isArray(channels) ? channels : []).filter((c) => c.type === 4).length,
-          forum: (Array.isArray(channels) ? channels : []).filter((c) => c.type === 15).length,
-        },
-        textChannels,
-        roles: (Array.isArray(g.roles) ? [...g.roles] : [])
-          .sort((a, b) => b.position - a.position)
-          .slice(0, 60)
-          .map((r) => ({
-            id: r.id,
-            name: r.name,
-            colorHex: `#${(Number(r.color || 0) & 0xffffff).toString(16).padStart(6, '0').toUpperCase()}`,
-            position: r.position,
-            permissions: String(r.permissions ?? '0'),
-            hoist: Boolean(r.hoist),
-            mentionable: Boolean(r.mentionable),
-          })),
-      };
-      res.json({ inspection });
-    } catch {
-      res.status(502).json({ error: 'تعذر فحص السيرفر من ديسكورد.' });
-    }
-  });
-
-  // 2. Native Discord Poll Creator
-  app.post('/api/tools/send-poll', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-    const channelId = typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : '';
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 300) : '';
-    const durationHours = Math.max(1, Math.min(168, Math.round(Number(req.body?.durationHours) || 24)));
-    const allowMultiselect = Boolean(req.body?.allowMultiselect);
-    const rawAnswers = Array.isArray(req.body?.answers) ? req.body.answers : [];
-    const answers = rawAnswers
-      .map((a: unknown) => {
-        if (typeof a === 'string') return { poll_media: { text: a.trim().slice(0, 55) } };
-        if (a && typeof a === 'object') {
-          const obj = a as { text?: unknown; emoji?: unknown };
-          const text = typeof obj.text === 'string' ? obj.text.trim().slice(0, 55) : '';
-          const emojiName = typeof obj.emoji === 'string' ? obj.emoji.trim().slice(0, 8) : '';
-          if (!text) return null;
-          return {
-            poll_media: {
-              text,
-              ...(emojiName ? { emoji: { name: emojiName } } : {}),
-            },
-          };
-        }
-        return null;
-      })
-      .filter((x: unknown): x is { poll_media: { text: string; emoji?: { name: string } } } => Boolean(x))
-      .slice(0, 10);
-
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account) {
-      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    if (!validateSnowflake(channelId) || !question || answers.length < 2) {
-      res.status(400).json({ error: 'حدد القناة، عنوان التصويت، وخيارين على الأقل.' });
       return;
     }
     try {
       const r = await discordUserRestFetch(
         session,
         account,
-        `${DISCORD_API_V9}/channels/${channelId}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            poll: {
-              question: { text: question },
-              answers,
-              duration: durationHours,
-              allow_multiselect: allowMultiselect,
-              layout_type: 1,
-            },
-          }),
-          signal: AbortSignal.timeout(8000),
-        },
-        'إرسال استطلاع رأي'
+        `${DISCORD_API_V9}/oauth2/tokens`,
+        { signal: AbortSignal.timeout(8000) },
+        'فحص التطبيقات المصرح لها'
       );
       if (!r.ok) {
-        const msg = await r.text().catch(() => '');
-        res.status(r.status).json({ error: `تعذر إنشاء الاستطلاع (${r.status}): ${msg.slice(0, 100)}` });
-        return;
-      }
-      addLog(session, 'bot', `تم إرسال استطلاع رأي رسمي في القناة (${channelId}).`, 'success');
-      res.json({ ok: true });
-    } catch {
-      res.status(502).json({ error: 'تعذر الاتصال بديسكورد لإنشاء الاستطلاع.' });
-    }
-  });
-
-  // 3. Channel Recent Messages & Pinned Messages Exporter
-  app.get('/api/tools/channel-messages', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const channelId = typeof req.query.channelId === 'string' ? req.query.channelId.trim() : '';
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
-    const mode = req.query.mode === 'pins' ? 'pins' : 'recent';
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account) {
-      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    if (!validateSnowflake(channelId)) {
-      res.status(400).json({ error: 'معرّف القناة غير صالح.' });
-      return;
-    }
-    try {
-      const url = mode === 'pins'
-        ? `${DISCORD_API_V9}/channels/${channelId}/pins`
-        : `${DISCORD_API_V9}/channels/${channelId}/messages?limit=50`;
-      const r = await discordUserRestFetch(session, account, url, { signal: AbortSignal.timeout(8000) }, 'جلب رسائل القناة');
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'لا توجد صلاحية لقراءة هذه القناة أو المعرّف غير صحيح.' });
+        res.status(r.status).json({ error: 'تعذر جلب التطبيقات المصرح لها من ديسكورد.' });
         return;
       }
       const raw = (await r.json()) as Array<{
         id: string;
-        content?: string;
-        timestamp: string;
-        pinned?: boolean;
-        attachments?: unknown[];
-        embeds?: unknown[];
-        author?: { id?: string; username?: string; avatar?: string | null };
+        scopes?: string[];
+        application?: {
+          id?: string;
+          name?: string;
+          icon?: string | null;
+          description?: string | null;
+          flags?: number;
+        };
       }>;
-      const messages: ChannelMessageItem[] = (Array.isArray(raw) ? raw : []).map((m) => {
-        const aid = m.author?.id ?? '';
-        const av = m.author?.avatar;
+      const apps: DiscordOAuthTokenItem[] = (Array.isArray(raw) ? raw : []).map((t) => {
+        const appId = t.application?.id ?? '';
+        const iconHash = t.application?.icon;
+        const flags = Number(t.application?.flags ?? 0);
         return {
-          id: m.id,
-          authorId: aid,
-          authorUsername: m.author?.username ?? 'User',
-          authorAvatarUrl: aid && av && /^[a-zA-Z0-9_-]+$/.test(av) ? `https://cdn.discordapp.com/avatars/${aid}/${av}.png?size=64` : null,
-          content: m.content ?? '',
-          timestamp: m.timestamp,
-          pinned: Boolean(m.pinned),
-          attachmentsCount: Array.isArray(m.attachments) ? m.attachments.length : 0,
-          embedsCount: Array.isArray(m.embeds) ? m.embeds.length : 0,
+          id: t.id,
+          applicationId: appId,
+          applicationName: t.application?.name || 'تطبيق ديسكورد',
+          applicationIconUrl:
+            appId && iconHash && /^[a-zA-Z0-9_-]+$/.test(iconHash)
+              ? `https://cdn.discordapp.com/app-icons/${appId}/${iconHash}.png?size=128`
+              : null,
+          applicationDescription: t.application?.description?.trim() || null,
+          botVerified: (flags & (1 << 16)) !== 0 || (flags & (1 << 17)) !== 0,
+          scopes: Array.isArray(t.scopes) ? t.scopes : [],
         };
       });
-      res.json({ messages });
+      res.json({ apps });
     } catch {
-      res.status(502).json({ error: 'تعذر تحميل رسائل القناة.' });
+      res.status(502).json({ error: 'تعذر تحميل قائمة التطبيقات المرتبطة من ديسكورد.' });
     }
   });
 
-  // 4. Guild Active Threads Browser & Creator
-  app.get('/api/tools/threads', requireSession, async (req: AuthedRequest, res) => {
+  app.delete('/api/account/oauth-apps/:tokenId', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
-    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : '';
+    const tokenId = typeof req.params.tokenId === 'string' ? req.params.tokenId.trim() : '';
+    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
+    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
+    if (!account || !validateSnowflake(tokenId)) {
+      res.status(400).json({ error: 'بيانات الحساب أو معرف التصريح غير صالحة.' });
+      return;
+    }
+    try {
+      const r = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/oauth2/tokens/${tokenId}`,
+        { method: 'DELETE', signal: AbortSignal.timeout(8000) },
+        'إلغاء تصريح تطبيق'
+      );
+      if (!r.ok) {
+        res.status(r.status).json({ error: 'تعذر إلغاء صلاحية هذا التطبيق في ديسكورد.' });
+        return;
+      }
+      addLog(session, 'bot', `تم سحب تصريح تطبيق OAuth (${tokenId}) من الحساب (${account.summary.username}).`, 'success');
+      res.json({ ok: true });
+    } catch {
+      res.status(502).json({ error: 'فشل الاتصال بديسكورد لإلغاء التصريح.' });
+    }
+  });
+
+  app.get('/api/account/sessions', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
     const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
     const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
     if (!account) {
       res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
     }
-    if (!validateSnowflake(guildId)) {
-      res.status(400).json({ error: 'معرّف السيرفر غير صالح.' });
-      return;
-    }
     try {
-      const r = await discordUserRestFetch(session, account, `${DISCORD_API_V9}/guilds/${guildId}/threads/active`, { signal: AbortSignal.timeout(8000) }, 'جلب الثريدات');
+      const r = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/auth/sessions`,
+        { signal: AbortSignal.timeout(8000) },
+        'فحص الجلسات النشطة'
+      );
       if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر جلب الثريدات النشطة لهذا السيرفر.' });
+        res.status(r.status).json({ error: 'تعذر جلب جلسات تسجيل الدخول لهذا الحساب.' });
         return;
       }
       const data = (await r.json()) as {
-        threads?: Array<{
-          id: string;
-          name?: string;
-          parent_id?: string | null;
-          message_count?: number;
-          member_count?: number;
-          thread_metadata?: { archived?: boolean; locked?: boolean; create_timestamp?: string | null };
+        user_sessions?: Array<{
+          id_hash: string;
+          approx_last_used_time?: string | null;
+          client_info?: { os?: string; platform?: string; location?: string };
         }>;
       };
-      const threads: GuildThreadItem[] = (Array.isArray(data.threads) ? data.threads : []).map((t) => ({
-        id: t.id,
-        name: t.name || `Thread #${t.id.slice(-4)}`,
-        parentId: t.parent_id ?? null,
-        messageCount: Number(t.message_count ?? 0),
-        memberCount: Number(t.member_count ?? 0),
-        archived: Boolean(t.thread_metadata?.archived),
-        locked: Boolean(t.thread_metadata?.locked),
-        createdTimestamp: t.thread_metadata?.create_timestamp ?? null,
-      }));
-      res.json({ threads });
+      const items: DiscordAuthSessionItem[] = (Array.isArray(data.user_sessions) ? data.user_sessions : []).map(
+        (s, idx) => ({
+          idHash: s.id_hash,
+          os: s.client_info?.os || 'نظام غير معروف',
+          platform: s.client_info?.platform || 'Discord Client',
+          location: s.client_info?.location || 'موقع غير محدد',
+          approximateLastUsedTime: s.approx_last_used_time ?? null,
+          current: idx === 0,
+        })
+      );
+      res.json({ sessions: items });
     } catch {
-      res.status(502).json({ error: 'تعذر الاتصال بديسكورد لجلب الثريدات.' });
+      res.status(502).json({ error: 'تعذر تحميل الأجهزة النشطة من ديسكورد.' });
     }
   });
 
-  app.post('/api/tools/threads/create', requireSession, async (req: AuthedRequest, res) => {
+  app.post('/api/account/sessions/logout', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-    const channelId = typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : '';
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
-    const autoArchiveDuration = [60, 1440, 4320, 10080].includes(Number(req.body?.autoArchiveDuration))
-      ? Number(req.body?.autoArchiveDuration)
-      : 1440;
+    const rawHashes = Array.isArray(req.body?.sessionIdHashes) ? req.body.sessionIdHashes : [];
+    const sessionIdHashes = rawHashes
+      .map((h: unknown) => (typeof h === 'string' ? h.trim() : ''))
+      .filter((h: string) => h.length > 0 && h.length <= 160)
+      .slice(0, 20);
     const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account) {
-      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    if (!validateSnowflake(channelId) || !name) {
-      res.status(400).json({ error: 'أدخل معرّف القناة واسم الثريد الجديد.' });
+    if (!account || sessionIdHashes.length === 0) {
+      res.status(400).json({ error: 'حدد جلسة واحدة على الأقل لتسجيل خروجها.' });
       return;
     }
     try {
       const r = await discordUserRestFetch(
         session,
         account,
-        `${DISCORD_API_V9}/channels/${channelId}/threads`,
+        `${DISCORD_API_V9}/auth/sessions/logout`,
         {
           method: 'POST',
-          body: JSON.stringify({ name, auto_archive_duration: autoArchiveDuration, type: 11 }),
+          body: JSON.stringify({ session_id_hashes: sessionIdHashes }),
           signal: AbortSignal.timeout(8000),
         },
-        'إنشاء ثريد جديد'
+        'تسجيل خروج جلسة عن بعد'
       );
       if (!r.ok) {
-        res.status(r.status).json({ error: `تعذر إنشاء الثريد (${r.status}) — تأكد من صلاحية Create Public Threads.` });
+        const errBody = await r.text().catch(() => '');
+        res.status(r.status).json({
+          error: errBody.includes('60003')
+            ? 'يتطلب ديسكورد تأكيد التحقق بخطوتين (2FA) لإغلاق الجلسات البعيدة.'
+            : 'تعذر إنهاء الجلسة المحددة من ديسكورد.',
+        });
         return;
       }
-      const created = (await r.json()) as { id?: string; name?: string };
-      addLog(session, 'bot', `تم إنشاء ثريد «${created.name || name}» بنجاح.`, 'success');
-      res.json({ ok: true, id: created.id ?? null, name: created.name ?? name });
+      addLog(session, 'bot', `تم إغلاق ${sessionIdHashes.length} جلسة دخول بعيدة للحساب (${account.summary.username}).`, 'success');
+      res.json({ ok: true });
     } catch {
-      res.status(502).json({ error: 'تعذر إنشاء الثريد في ديسكورد.' });
+      res.status(502).json({ error: 'تعذر الاتصال بديسكورد لإغلاق الجلسة.' });
     }
   });
 
-  // 5. Webhook Inspector, Live Editor & Channel Webhooks List
-  app.get('/api/tools/webhook-inspect', requireSession, async (req: AuthedRequest, res) => {
-    const safeUrl = isSafeDiscordWebhookUrl(typeof req.query.webhookUrl === 'string' ? req.query.webhookUrl : '');
-    if (!safeUrl) {
-      res.status(400).json({ error: 'رابط Discord Webhook غير صالح.' });
+  app.get('/api/account/settings', requireSession, async (req: AuthedRequest, res) => {
+    const session = req.engineSession!;
+    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
+    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
+    if (!account) {
+      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
     }
     try {
-      const r = await fetch(safeUrl, { signal: AbortSignal.timeout(7000) });
+      const r = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/users/@me/settings`,
+        { signal: AbortSignal.timeout(7000) },
+        'قراءة إعدادات الحساب'
+      );
       if (!r.ok) {
-        res.status(r.status === 404 ? 404 : 400).json({ error: r.status === 404 ? 'هذا الويبهوك محذوف أو غير موجود.' : 'تعذر فحص الويبهوك.' });
+        res.status(r.status).json({ error: 'تعذر قراءة إعدادات الحساب الشخصية.' });
         return;
       }
-      const d = (await r.json()) as { id?: string; name?: string; avatar?: string | null; channel_id?: string | null; guild_id?: string | null; type?: number };
-      const wid = d.id ?? '';
-      const av = d.avatar;
-      const result: WebhookInspectionResult = {
-        id: wid,
-        name: d.name ?? 'Webhook',
-        avatarUrl: wid && av && /^[a-zA-Z0-9_-]+$/.test(av) ? `https://cdn.discordapp.com/avatars/${wid}/${av}.png?size=256` : null,
-        channelId: d.channel_id ?? null,
-        guildId: d.guild_id ?? null,
-        type: Number(d.type ?? 1),
+      const d = (await r.json()) as {
+        status?: string;
+        custom_status?: { text?: string | null; emoji_name?: string | null } | null;
+        theme?: string;
+        developer_mode?: boolean;
+        message_display_compact?: boolean;
+        default_guilds_restricted?: boolean;
+        show_current_game?: boolean;
+        allow_accessibility_detection?: boolean;
+        inline_embed_media?: boolean;
+        gif_auto_play?: boolean;
       };
-      res.json({ webhook: result });
+      const allowedStatuses: DiscordOnlineStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+      const status = allowedStatuses.includes(d.status as DiscordOnlineStatus)
+        ? (d.status as DiscordOnlineStatus)
+        : 'online';
+      const settings: DiscordPersonalSettings = {
+        status,
+        customStatusText: d.custom_status?.text ?? '',
+        customStatusEmoji: d.custom_status?.emoji_name ?? '',
+        theme: d.theme === 'light' ? 'light' : 'dark',
+        developerMode: Boolean(d.developer_mode),
+        messageDisplayCompact: Boolean(d.message_display_compact),
+        defaultGuildsRestricted: Boolean(d.default_guilds_restricted),
+        showCurrentGame: d.show_current_game !== false,
+        allowAccessibilityDetection: Boolean(d.allow_accessibility_detection),
+        inlineEmbedMedia: d.inline_embed_media !== false,
+        gifAutoPlay: d.gif_auto_play !== false,
+      };
+      res.json({ settings });
     } catch {
-      res.status(502).json({ error: 'تعذر الوصول إلى الويبهوك.' });
+      res.status(502).json({ error: 'تعذر تحميل إعدادات الحساب من ديسكورد.' });
     }
   });
 
-  app.patch('/api/tools/webhook-edit', requireSession, async (req: AuthedRequest, res) => {
-    const safeUrl = isSafeDiscordWebhookUrl(typeof req.body?.webhookUrl === 'string' ? req.body.webhookUrl : '');
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 80) : '';
-    if (!safeUrl || !name) {
-      res.status(400).json({ error: 'أدخل رابط ويبهوك صالحاً والاسم الجديد.' });
-      return;
-    }
-    try {
-      const r = await fetch(safeUrl, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-        signal: AbortSignal.timeout(7000),
-      });
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'رفض ديسكورد تعديل الويبهوك.' });
-        return;
-      }
-      const d = (await r.json()) as { id?: string; name?: string; channel_id?: string | null; guild_id?: string | null; type?: number };
-      res.json({
-        webhook: {
-          id: d.id ?? '',
-          name: d.name ?? name,
-          avatarUrl: null,
-          channelId: d.channel_id ?? null,
-          guildId: d.guild_id ?? null,
-          type: Number(d.type ?? 1),
-        } satisfies WebhookInspectionResult,
-      });
-    } catch {
-      res.status(502).json({ error: 'تعذر تعديل الويبهوك.' });
-    }
-  });
-
-  // 6. Guild Scheduled Events Viewer
-  app.get('/api/tools/guild-events', requireSession, async (req: AuthedRequest, res) => {
+  app.patch('/api/account/settings', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
-    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : '';
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
+    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
     const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
     if (!account) {
       res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
       return;
     }
-    if (!validateSnowflake(guildId)) {
-      res.status(400).json({ error: 'معرّف السيرفر غير صالح.' });
+
+    const patch: Record<string, unknown> = {};
+    const allowedStatuses: DiscordOnlineStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+    if (typeof req.body?.status === 'string' && allowedStatuses.includes(req.body.status as DiscordOnlineStatus)) {
+      patch.status = req.body.status;
+    }
+    if (req.body?.customStatusText !== undefined || req.body?.customStatusEmoji !== undefined) {
+      const txt = typeof req.body?.customStatusText === 'string' ? req.body.customStatusText.trim().slice(0, 128) : '';
+      const emoji = typeof req.body?.customStatusEmoji === 'string' ? req.body.customStatusEmoji.trim().slice(0, 16) : '';
+      patch.custom_status = txt || emoji ? { text: txt, ...(emoji ? { emoji_name: emoji } : {}), expires_at: null } : null;
+    }
+    if (req.body?.theme === 'dark' || req.body?.theme === 'light') patch.theme = req.body.theme;
+    if (typeof req.body?.developerMode === 'boolean') patch.developer_mode = req.body.developerMode;
+    if (typeof req.body?.messageDisplayCompact === 'boolean') patch.message_display_compact = req.body.messageDisplayCompact;
+    if (typeof req.body?.defaultGuildsRestricted === 'boolean') patch.default_guilds_restricted = req.body.defaultGuildsRestricted;
+    if (typeof req.body?.showCurrentGame === 'boolean') patch.show_current_game = req.body.showCurrentGame;
+    if (typeof req.body?.allowAccessibilityDetection === 'boolean') patch.allow_accessibility_detection = req.body.allowAccessibilityDetection;
+    if (typeof req.body?.inlineEmbedMedia === 'boolean') patch.inline_embed_media = req.body.inlineEmbedMedia;
+    if (typeof req.body?.gifAutoPlay === 'boolean') patch.gif_auto_play = req.body.gifAutoPlay;
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'لا توجد إعدادات صالحة للتحديث.' });
       return;
     }
+
     try {
-      const r = await discordUserRestFetch(session, account, `${DISCORD_API_V9}/guilds/${guildId}/scheduled-events?with_user_count=true`, { signal: AbortSignal.timeout(8000) }, 'فعاليات السيرفر');
+      const r = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/users/@me/settings`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+          signal: AbortSignal.timeout(8000),
+        },
+        'تحديث إعدادات الحساب'
+      );
       if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر جلب فعاليات هذا السيرفر.' });
+        res.status(r.status).json({ error: 'رفض ديسكورد تحديث هذه الإعدادات.' });
         return;
       }
-      const raw = (await r.json()) as Array<{
-        id: string;
-        name: string;
-        description?: string | null;
-        scheduled_start_time: string;
-        scheduled_end_time?: string | null;
-        status: number;
-        entity_type: number;
-        user_count?: number;
-        image?: string | null;
-        entity_metadata?: { location?: string | null };
-      }>;
-      const events: GuildScheduledEventItem[] = (Array.isArray(raw) ? raw : []).map((ev) => ({
-        id: ev.id,
-        name: ev.name,
-        description: ev.description ?? null,
-        scheduledStartTime: ev.scheduled_start_time,
-        scheduledEndTime: ev.scheduled_end_time ?? null,
-        status: Number(ev.status ?? 1),
-        entityType: Number(ev.entity_type ?? 3),
-        userCount: typeof ev.user_count === 'number' ? ev.user_count : null,
-        location: ev.entity_metadata?.location ?? null,
-        imageUrl: ev.image && /^[a-zA-Z0-9_-]+$/.test(ev.image)
-          ? `https://cdn.discordapp.com/guild-events/${ev.id}/${ev.image}.png?size=512`
-          : null,
-      }));
-      res.json({ events });
+      const d = (await r.json()) as {
+        status?: string;
+        custom_status?: { text?: string | null; emoji_name?: string | null } | null;
+        theme?: string;
+        developer_mode?: boolean;
+        message_display_compact?: boolean;
+        default_guilds_restricted?: boolean;
+        show_current_game?: boolean;
+        allow_accessibility_detection?: boolean;
+        inline_embed_media?: boolean;
+        gif_auto_play?: boolean;
+      };
+      if (typeof patch.status === 'string') {
+        session.state.presence.onlineStatus = patch.status as DiscordOnlineStatus;
+        syncAccountPresence(session, account);
+        persistSessionPreferences(session);
+      }
+      const settings: DiscordPersonalSettings = {
+        status: allowedStatuses.includes(d.status as DiscordOnlineStatus) ? (d.status as DiscordOnlineStatus) : 'online',
+        customStatusText: d.custom_status?.text ?? '',
+        customStatusEmoji: d.custom_status?.emoji_name ?? '',
+        theme: d.theme === 'light' ? 'light' : 'dark',
+        developerMode: Boolean(d.developer_mode),
+        messageDisplayCompact: Boolean(d.message_display_compact),
+        defaultGuildsRestricted: Boolean(d.default_guilds_restricted),
+        showCurrentGame: d.show_current_game !== false,
+        allowAccessibilityDetection: Boolean(d.allow_accessibility_detection),
+        inlineEmbedMedia: d.inline_embed_media !== false,
+        gifAutoPlay: d.gif_auto_play !== false,
+      };
+      addLog(session, 'presence', `تم تحديث إعدادات حساب ديسكورد (${account.summary.username}) مباشرة.`, 'success');
+      res.json({ settings, state: session.state });
     } catch {
-      res.status(502).json({ error: 'تعذر الاتصال بديسكورد لجلب الفعاليات.' });
+      res.status(502).json({ error: 'تعذر حفظ إعدادات الحساب في ديسكورد.' });
     }
   });
 
-  // 7. Guild Soundboard Browser
-  app.get('/api/tools/soundboard', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : '';
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account) {
-      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    if (!validateSnowflake(guildId)) {
-      res.status(400).json({ error: 'معرّف السيرفر غير صالح.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(session, account, `${DISCORD_API_V9}/guilds/${guildId}/soundboard-sounds`, { signal: AbortSignal.timeout(8000) }, 'أصوات السيرفر');
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر جلب أصوات Soundboard لهذا السيرفر.' });
-        return;
-      }
-      const data = (await r.json()) as { items?: Array<{ sound_id: string; name: string; volume?: number; emoji_name?: string | null; available?: boolean }> };
-      const sounds: GuildSoundboardItem[] = (Array.isArray(data.items) ? data.items : [])
-        .filter((s) => validateSnowflake(s.sound_id))
-        .map((s) => ({
-          soundId: s.sound_id,
-          name: s.name || 'Sound',
-          volume: Number(s.volume ?? 1),
-          emojiName: s.emoji_name ?? null,
-          available: s.available !== false,
-          audioUrl: `https://cdn.discordapp.com/soundboard-sounds/${s.sound_id}`,
-        }));
-      res.json({ sounds });
-    } catch {
-      res.status(502).json({ error: 'تعذر تحميل أصوات السيرفر.' });
-    }
-  });
 
   // 8. Mutual Guilds & Mutual Friends Inspector
   app.get('/api/tools/user-mutuals', requireSession, async (req: AuthedRequest, res) => {
@@ -9191,237 +9143,7 @@ async function startServer() {
     }
   });
 
-  // 13. Batch Discord Invite Checker
-  app.post('/api/tools/invite-batch', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const rawInputs = Array.isArray(req.body?.codes) ? req.body.codes : [];
-    const list = rawInputs.map((x: unknown) => String(x || '').trim()).filter(Boolean).slice(0, 10);
-    if (list.length === 0) {
-      res.status(400).json({ error: 'أدخل كود أو رابط دعوة واحد على الأقل.' });
-      return;
-    }
-    const selected = getSelectedAccount(session);
-    const headers = selected ? await buildDiscordUserHeaders(selected.token) : { 'User-Agent': DISCORD_DESKTOP_UA };
-    const results: BatchInviteItem[] = [];
-    for (let i = 0; i < list.length; i += 1) {
-      const input = list[i];
-      const code = parseDiscordInviteCode(input);
-      if (!code) {
-        results.push({ input, code: null, valid: false, guildName: null, memberCount: null, onlineCount: null, boostCount: null, vanityUrlCode: null, error: 'صيغة غير صالحة' });
-        continue;
-      }
-      if (i > 0) await new Promise((r) => setTimeout(r, 200));
-      try {
-        const r = await fetch(`${DISCORD_API_V9}/invites/${encodeURIComponent(code)}?with_counts=true`, {
-          headers,
-          signal: AbortSignal.timeout(5500),
-        });
-        if (!r.ok) {
-          results.push({ input, code, valid: false, guildName: null, memberCount: null, onlineCount: null, boostCount: null, vanityUrlCode: null, error: 'منتهي أو غير موجود' });
-          continue;
-        }
-        const d = (await r.json()) as {
-          approximate_member_count?: number;
-          approximate_presence_count?: number;
-          guild?: { name?: string; premium_subscription_count?: number; vanity_url_code?: string | null };
-        };
-        results.push({
-          input,
-          code,
-          valid: true,
-          guildName: d.guild?.name ?? 'سيرفر ديسكورد',
-          memberCount: typeof d.approximate_member_count === 'number' ? d.approximate_member_count : null,
-          onlineCount: typeof d.approximate_presence_count === 'number' ? d.approximate_presence_count : null,
-          boostCount: typeof d.guild?.premium_subscription_count === 'number' ? d.guild.premium_subscription_count : null,
-          vanityUrlCode: d.guild?.vanity_url_code ?? null,
-        });
-      } catch {
-        results.push({ input, code, valid: false, guildName: null, memberCount: null, onlineCount: null, boostCount: null, vanityUrlCode: null, error: 'تعذر الفحص' });
-      }
-    }
-    res.json({ results });
-  });
-
-  // 14. Pure TypeScript Store ZIP Packager for Server Emojis & Stickers
-  app.post('/api/tools/pack-assets-zip', requireSession, async (req: AuthedRequest, res) => {
-    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 60) : [];
-    const safeEntries: Array<{ name: string; url: string }> = [];
-    for (const raw of items) {
-      if (!raw || typeof raw !== 'object') continue;
-      const obj = raw as { name?: unknown; url?: unknown };
-      const urlStr = typeof obj.url === 'string' ? obj.url.trim() : '';
-      const rawName = typeof obj.name === 'string' ? obj.name.trim() : 'asset.png';
-      try {
-        const parsed = new URL(urlStr);
-        if (
-          parsed.protocol === 'https:' &&
-          (parsed.hostname === 'cdn.discordapp.com' || parsed.hostname === 'media.discordapp.net')
-        ) {
-          const cleanName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'asset.png';
-          safeEntries.push({ name: cleanName, url: parsed.toString() });
-        }
-      } catch {
-        // Ignore unsafe URL
-      }
-    }
-    if (safeEntries.length === 0) {
-      res.status(400).json({ error: 'لا توجد أصول صالحة للحفظ.' });
-      return;
-    }
-
-    const crcTable = new Uint32Array(256);
-    for (let n = 0; n < 256; n += 1) {
-      let c = n;
-      for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      crcTable[n] = c >>> 0;
-    }
-    const crc32 = (buf: Buffer) => {
-      let c = 0xffffffff;
-      for (let i = 0; i < buf.length; i += 1) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-      return (c ^ 0xffffffff) >>> 0;
-    };
-
-    const files: Array<{ nameBuf: Buffer; data: Buffer; crc: number; offset: number }> = [];
-    const localChunks: Buffer[] = [];
-    let offset = 0;
-
-    for (let i = 0; i < safeEntries.length; i += 1) {
-      const entry = safeEntries[i];
-      try {
-        const imgRes = await fetch(entry.url, { signal: AbortSignal.timeout(5000) });
-        if (!imgRes.ok) continue;
-        const data = Buffer.from(await imgRes.arrayBuffer());
-        const nameBuf = Buffer.from(`${String(i + 1).padStart(2, '0')}_${entry.name}`, 'utf8');
-        const crc = crc32(data);
-
-        const localHeader = Buffer.alloc(30 + nameBuf.length);
-        localHeader.writeUInt32LE(0x04034b50, 0);
-        localHeader.writeUInt16LE(20, 4);
-        localHeader.writeUInt16LE(0, 6);
-        localHeader.writeUInt16LE(0, 8);
-        localHeader.writeUInt16LE(0, 10);
-        localHeader.writeUInt16LE(0, 12);
-        localHeader.writeUInt32LE(crc, 14);
-        localHeader.writeUInt32LE(data.length, 18);
-        localHeader.writeUInt32LE(data.length, 22);
-        localHeader.writeUInt16LE(nameBuf.length, 26);
-        localHeader.writeUInt16LE(0, 28);
-        nameBuf.copy(localHeader, 30);
-
-        files.push({ nameBuf, data, crc, offset });
-        localChunks.push(localHeader, data);
-        offset += localHeader.length + data.length;
-      } catch {
-        // Skip single failed asset
-      }
-    }
-
-    if (files.length === 0) {
-      res.status(502).json({ error: 'تعذر تحميل الصور لإنشاء ملف ZIP.' });
-      return;
-    }
-
-    const centralChunks: Buffer[] = [];
-    let centralSize = 0;
-    for (const f of files) {
-      const ch = Buffer.alloc(46 + f.nameBuf.length);
-      ch.writeUInt32LE(0x02014b50, 0);
-      ch.writeUInt16LE(20, 4);
-      ch.writeUInt16LE(20, 6);
-      ch.writeUInt16LE(0, 8);
-      ch.writeUInt16LE(0, 10);
-      ch.writeUInt16LE(0, 12);
-      ch.writeUInt16LE(0, 14);
-      ch.writeUInt32LE(f.crc, 16);
-      ch.writeUInt32LE(f.data.length, 20);
-      ch.writeUInt32LE(f.data.length, 24);
-      ch.writeUInt16LE(f.nameBuf.length, 28);
-      ch.writeUInt16LE(0, 30);
-      ch.writeUInt16LE(0, 32);
-      ch.writeUInt16LE(0, 34);
-      ch.writeUInt16LE(0, 36);
-      ch.writeUInt32LE(0, 38);
-      ch.writeUInt32LE(f.offset, 42);
-      f.nameBuf.copy(ch, 46);
-      centralChunks.push(ch);
-      centralSize += ch.length;
-    }
-
-    const eocd = Buffer.alloc(22);
-    eocd.writeUInt32LE(0x06054b50, 0);
-    eocd.writeUInt16LE(0, 4);
-    eocd.writeUInt16LE(0, 6);
-    eocd.writeUInt16LE(files.length, 8);
-    eocd.writeUInt16LE(files.length, 10);
-    eocd.writeUInt32LE(centralSize, 12);
-    eocd.writeUInt32LE(offset, 16);
-    eocd.writeUInt16LE(0, 20);
-
-    const zipBuf = Buffer.concat([...localChunks, ...centralChunks, eocd]);
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="damnit-guild-assets.zip"');
-    res.send(zipBuf);
-  });
-
-  // 15. Live Channel Slowmode Updater
-  app.post('/api/tools/channel-slowmode', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-    const channelId = typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : '';
-    const seconds = Math.max(0, Math.min(21600, Math.round(Number(req.body?.seconds) || 0)));
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account || !validateSnowflake(channelId)) {
-      res.status(400).json({ error: 'بيانات القناة أو الحساب غير صالحة.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/channels/${channelId}`,
-        { method: 'PATCH', body: JSON.stringify({ rate_limit_per_user: seconds }), signal: AbortSignal.timeout(7000) },
-        'تعديل تباطؤ القناة'
-      );
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر تعديل التباطؤ — تأكد من امتلاك صلاحية Manage Channel.' });
-        return;
-      }
-      addLog(session, 'bot', `تم ضبط تباطؤ القناة (${channelId}) على ${seconds} ثانية.`, 'success');
-      res.json({ ok: true, seconds });
-    } catch {
-      res.status(502).json({ error: 'تعذر تعديل تباطؤ القناة.' });
-    }
-  });
-
-  // 16. Quick Channel / Markdown / Variable Announcement Sender
-  app.post('/api/tools/channel-send-quick', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-    const channelId = typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : '';
-    const content = typeof req.body?.content === 'string' ? req.body.content.trim().slice(0, 2000) : '';
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account || !validateSnowflake(channelId) || !content) {
-      res.status(400).json({ error: 'حدد القناة والنص المراد إرساله.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/channels/${channelId}/messages`,
-        { method: 'POST', body: JSON.stringify({ content }), signal: AbortSignal.timeout(8000) },
-        'إرسال إعلان للقناة'
-      );
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر الإرسال للقناة — تأكد من صلاحية Send Messages.' });
-        return;
-      }
-      addLog(session, 'bot', `تم نشر الرسالة المنسقة في القناة (${channelId}).`, 'success');
-      res.json({ ok: true });
-    } catch {
-      res.status(502).json({ error: 'تعذر إرسال الرسالة إلى ديسكورد.' });
-    }
-  });
+  // End of personal account Discord routes
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

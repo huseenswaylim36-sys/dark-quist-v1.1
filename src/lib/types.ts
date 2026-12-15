@@ -547,94 +547,6 @@ export interface DiscordUserLookupResult {
   badges: string[];
 }
 
-export interface QuickWebhookPayload {
-  webhookUrl: string;
-  content: string;
-  username?: string;
-  avatarUrl?: string;
-}
-
-export interface GuildRoleSummary {
-  id: string;
-  name: string;
-  colorHex: string;
-  position: number;
-  permissions: string;
-  hoist: boolean;
-  mentionable: boolean;
-}
-
-export interface GuildDeepInspectorResult {
-  id: string;
-  name: string;
-  description: string | null;
-  iconUrl: string | null;
-  bannerUrl: string | null;
-  ownerId: string;
-  vanityUrlCode: string | null;
-  verificationLevel: number;
-  premiumTier: number;
-  premiumSubscriptionCount: number;
-  approximateMemberCount: number | null;
-  approximatePresenceCount: number | null;
-  features: string[];
-  channelsSummary: {
-    total: number;
-    text: number;
-    voice: number;
-    stage: number;
-    category: number;
-    forum: number;
-  };
-  textChannels: Array<{ id: string; name: string; rateLimitPerUser: number; topic: string | null }>;
-  roles: GuildRoleSummary[];
-}
-
-export interface ChannelMessageItem {
-  id: string;
-  authorId: string;
-  authorUsername: string;
-  authorAvatarUrl: string | null;
-  content: string;
-  timestamp: string;
-  pinned: boolean;
-  attachmentsCount: number;
-  embedsCount: number;
-}
-
-export interface GuildThreadItem {
-  id: string;
-  name: string;
-  parentId: string | null;
-  messageCount: number;
-  memberCount: number;
-  archived: boolean;
-  locked: boolean;
-  createdTimestamp: string | null;
-}
-
-export interface GuildScheduledEventItem {
-  id: string;
-  name: string;
-  description: string | null;
-  scheduledStartTime: string;
-  scheduledEndTime: string | null;
-  status: number;
-  entityType: number;
-  userCount: number | null;
-  location: string | null;
-  imageUrl: string | null;
-}
-
-export interface GuildSoundboardItem {
-  soundId: string;
-  name: string;
-  volume: number;
-  emojiName: string | null;
-  available: boolean;
-  audioUrl: string;
-}
-
 export interface DiscordConnectionItem {
   id: string;
   type: string;
@@ -654,27 +566,35 @@ export interface DiscordMutualsResult {
   mutualFriends: Array<{ id: string; username: string; globalName: string; avatarUrl: string | null }>;
 }
 
-export interface WebhookInspectionResult {
+export interface DiscordOAuthTokenItem {
   id: string;
-  name: string;
-  avatarUrl: string | null;
-  channelId: string | null;
-  guildId: string | null;
-  type: number;
+  applicationId: string;
+  applicationName: string;
+  applicationIconUrl: string | null;
+  applicationDescription: string | null;
+  botVerified: boolean;
+  scopes: string[];
 }
 
-export interface BatchInviteItem {
-  input: string;
-  code: string | null;
-  valid: boolean;
-  guildName: string | null;
-  memberCount: number | null;
-  onlineCount: number | null;
-  boostCount: number | null;
-  vanityUrlCode: string | null;
-  error?: string;
+export interface DiscordAuthSessionItem {
+  idHash: string;
+  os: string;
+  platform: string;
+  location: string;
+  approximateLastUsedTime: string | null;
+  current: boolean;
 }
 
-
-
-
+export interface DiscordPersonalSettings {
+  status: DiscordOnlineStatus;
+  customStatusText: string;
+  customStatusEmoji: string;
+  theme: 'dark' | 'light';
+  developerMode: boolean;
+  messageDisplayCompact: boolean;
+  defaultGuildsRestricted: boolean;
+  showCurrentGame: boolean;
+  allowAccessibilityDetection: boolean;
+  inlineEmbedMedia: boolean;
+  gifAutoPlay: boolean;
+}

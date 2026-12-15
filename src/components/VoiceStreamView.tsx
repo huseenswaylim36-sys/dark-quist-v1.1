@@ -394,8 +394,8 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
     <div className="space-y-6">
       {/* 24/7 Server & Voice Keep-Alive Sentinel Banner */}
       <section
-        aria-label="حماية بقاء الروم الصوتي 24/7 عند إغلاق الجهاز"
-        className="rounded-xl bg-[#0A0A0A] border border-white/15 p-5 space-y-3"
+        aria-label="حماية بقاء الحساب أونلاين والروم الصوتي 24/7"
+        className="surface-card rounded-xl bg-[#0A0A0A] border border-white/15 p-5 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -403,11 +403,15 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
               <Globe className="h-4 w-4 text-white" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="font-display text-sm font-bold text-white flex items-center gap-2">
-                ثبات الروم الصوتي 24/7 حتى بعد إغلاق المتصفح وإطفاء جهازك
+              <h2 className="font-display text-sm font-bold text-white flex flex-wrap items-center gap-2">
+                <span>ثبات الأونلاين + الروم الصوتي AFK 24/7 معاً حتى بعد إغلاق المتصفح</span>
+                <span className="inline-flex items-center gap-1 rounded border border-white/20 bg-white/8 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  <span className="h-1.5 w-1.5 rounded-full bg-white damnit-live-dot" aria-hidden="true" />
+                  ONLINE + VOICE
+                </span>
               </h2>
               <p className="mt-1 text-xs text-zinc-300 leading-relaxed max-w-3xl">
-                عند إغلاقك للمتصفح، تقوم الاستضافة السحابية بإدخال الخادم في وضع السكون بعد 30 دقيقة من عدم وجود زيارات خارجية. لمنع ذلك وإبقاء حسابك بالروم 24 ساعة للأبد، انسخ رابط الفحص التالي وأضفه في خدمة مجانية مثل{' '}
+                يحافظ الخادم على اتصالك أونلاين بالـ Gateway وتثبيت حضورك الصوتي (Voice v8) في نفس الوقت حتى لو فتحت ديسكورد من جهاز آخر أو أغلقت المتصفح. لمنع سكون السحابة المجانية بعد 30 دقيقة، أضف رابط الفحص التالي في{' '}
                 <span dir="ltr" className="font-mono text-white">UptimeRobot</span> أو{' '}
                 <span dir="ltr" className="font-mono text-white">cron-job.org</span> (كل 5 دقائق).
               </p>
@@ -633,9 +637,11 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
                       >
                         {acc.voiceConnected
                           ? acc.voiceWsConnected
-                            ? 'AFK متصل 24/7 (WS)'
+                            ? 'أونلاين + AFK 24/7 (WS)'
                             : 'جاري مزامنة الصوت'
-                          : 'جاهز'}
+                          : acc.gatewayStatus === 'ready'
+                            ? 'أونلاين 24/7'
+                            : 'جاهز'}
                       </span>
                       {(acc.voiceReconnectCount ?? 0) > 0 && (
                         <p className="text-[10px] text-zinc-400 font-mono-tabular">

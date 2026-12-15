@@ -1,11 +1,13 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import {
+  Cloud,
   LayoutDashboard,
   ListChecks,
   LogOut,
   PlugZap,
   Radio,
+  RefreshCw,
   Sparkles,
   UserCheck,
   Wrench,
@@ -43,9 +45,10 @@ interface SidebarNavProps {
   authUserLabel: string;
   authUserAvatar: string | null;
   discordOAuthUser: DiscordOAuthUser | null;
-  cloudSyncStatus: 'synced' | 'syncing' | 'discord-session';
+  cloudSyncStatus: 'synced' | 'syncing' | 'error' | 'discord-session';
   cloudSyncError?: string | null;
   onLinkGoogle?: () => void;
+  onSyncNow?: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -67,6 +70,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   cloudSyncStatus,
   cloudSyncError,
   onLinkGoogle,
+  onSyncNow,
   onSignOut,
 }) => {
   const activeActivitiesCount = presence.active
@@ -138,8 +142,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     },
     {
       id: 'tools',
-      label: 'مركز الحساب والأدوات',
-      subtitle: 'المجدول · الإيمبد والتوقيت · المنظف',
+      label: 'أمان وإعدادات الحساب',
+      subtitle: 'الأمان · التطبيقات · الخصوصية · الخاص',
       icon: <Wrench className="h-4 w-4 shrink-0" />,
     },
     {
@@ -175,9 +179,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               >
                 Damnit
               </span>
-              <span className="text-[11px] text-zinc-400">
-                {cloudSyncError
-                  ? 'خزنة محلية مشفرة (سحابة متأخرة)'
+              <span
+                className={`text-[11px] block ${
+                  cloudSyncStatus === 'error' || cloudSyncError ? 'text-red-300' : 'text-zinc-400'
+                }`}
+              >
+                {cloudSyncStatus === 'error' || cloudSyncError
+                  ? 'تعذرت المزامنة السحابية'
                   : cloudSyncStatus === 'syncing'
                     ? 'جاري المزامنة السحابية...'
                     : cloudSyncStatus === 'synced'
@@ -271,11 +279,40 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         </div>
 
         <div className="flex items-center justify-between rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-zinc-200">
-          <span>حماية AES-256 · اتصال 24/7</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-white damnit-live-dot" aria-hidden="true" />
+            أونلاين + فويس AFK 24/7
+          </span>
           <span className="font-mono text-[10px] text-white" dir="ltr">
-            LOCKED
+            AES-256
           </span>
         </div>
+
+        {cloudSyncStatus !== 'discord-session' && onSyncNow && (
+          <button
+            type="button"
+            disabled={cloudSyncStatus === 'syncing'}
+            onClick={onSyncNow}
+            className={`w-full inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+              cloudSyncStatus === 'error'
+                ? 'border-red-500/40 bg-red-500/10 text-red-200 hover:bg-red-500/20'
+                : 'border-white/20 bg-white/8 text-white hover:bg-white/15'
+            }`}
+          >
+            {cloudSyncStatus === 'syncing' ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>
+              {cloudSyncStatus === 'syncing'
+                ? 'جاري حفظ السحابة...'
+                : cloudSyncStatus === 'error'
+                  ? 'إعادة محاولة الحفظ السحابي'
+                  : 'مزامنة السحابة الآن'}
+            </span>
+          </button>
+        )}
 
         {cloudSyncStatus === 'discord-session' && onLinkGoogle && (
           <button

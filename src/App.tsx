@@ -99,7 +99,7 @@ export default function App() {
     user: null,
     callbackUrls: [],
   });
-  const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'discord-session'>('synced');
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'error' | 'discord-session'>('synced');
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
   const sessionTokenRef = useRef<string | null>(null);
@@ -286,6 +286,8 @@ export default function App() {
     const bindAndHydrate = async () => {
       setCloudSyncError(null);
       setCloudSyncStatus(firebaseUser ? 'syncing' : 'discord-session');
+      lastSyncedSignatureRef.current = '';
+      let syncFailed = false;
       try {
         const boundState = await bindAuthenticatedSession(
           firebaseUser,
@@ -295,10 +297,9 @@ export default function App() {
           return;
         }
         boundOwnerKeyRef.current = activeOwnerKey;
-        hydratedOwnerKeyRef.current = activeOwnerKey;
 
         const localMirror = readLocalOwnerMirror(activeOwnerKey);
-        let localVault = await loadLocalEncryptedVault(activeOwnerKey);
+        const localVault = await loadLocalEncryptedVault(activeOwnerKey);
         if (cancelled) return;
 
         // If user linked both Google and Discord, also reconcile any tokens saved under dc:<discordId>
@@ -342,27 +343,91 @@ export default function App() {
           if (savedBotToken) {
             localBotTokenRef.current = savedBotToken;
           }
-          // Push any local/extra Discord vault tokens missing from Firestore right away
+
+          // Export sealed tokens from the server session/vault so accounts added via another device or Discord session also reach Firestore
+          try {
+            const idToken = await firebaseUser.getIdToken();
+            const sealedRes = await authorizedFetch('/api/workspace/sealed-cloud-export', {
+              method: 'POST',
+              body: JSON.stringify({ idToken }),
+            });
+            if (sealedRes.ok && !cancelled) {
+              const sealedData = (await sealedRes.json()) as {
+                accounts?: Array<{
+                  discordId: string;
+                  username: string;
+                  globalName: string;
+                  avatarUrl: string | null;
+                  encryptedToken: string;
+                  completedQuestsCount: number;
+                }>;
+                sealedBotToken?: string | null;
+                botUsername?: string | null;
+              };
+              for (const sAcc of sealedData.accounts ?? []) {
+                if (!cloudSavedIds.has(sAcc.discordId)) {
+                  await saveDiscordAccountToCloud({
+                    uid: firebaseUser.uid,
+                    discordId: sAcc.discordId,
+                    username: sAcc.username,
+                    globalName: sAcc.globalName,
+                    avatarUrl: sAcc.avatarUrl,
+                    encryptedTokenOverride: sAcc.encryptedToken,
+                    completedQuestsCount: sAcc.completedQuestsCount,
+                    fallbackState: boundState,
+                  });
+                  cloudSavedIds.add(sAcc.discordId);
+                }
+              }
+              if (!savedBotToken && sealedData.sealedBotToken) {
+                const botId = boundState.bot.username ? extractDiscordIdFromToken(localBotTokenRef.current ?? '') : null;
+                if (botId) {
+                  await saveBotTokenToCloud({
+                    uid: firebaseUser.uid,
+                    botId,
+                    encryptedTokenOverride: sealedData.sealedBotToken,
+                    botUsername: sealedData.botUsername ?? boundState.bot.username,
+                    fallbackState: boundState,
+                  });
+                }
+              }
+            }
+          } catch (sealErr) {
+            console.error('Sealed cloud token export warning:', sealErr);
+          }
+
+          // Push any local browser vault tokens still missing from Firestore
           for (const localTok of localTokensRef.current.values()) {
             if (!cloudSavedIds.has(localTok.discordId)) {
-              await saveDiscordAccountToCloud({
-                uid: firebaseUser.uid,
-                discordId: localTok.discordId,
-                username: localTok.username,
-                globalName: localTok.globalName,
-                avatarUrl: localTok.avatarUrl,
-                token: localTok.token,
-                fallbackState: boundState,
-              }).catch(() => undefined);
+              try {
+                await saveDiscordAccountToCloud({
+                  uid: firebaseUser.uid,
+                  discordId: localTok.discordId,
+                  username: localTok.username,
+                  globalName: localTok.globalName,
+                  avatarUrl: localTok.avatarUrl,
+                  token: localTok.token,
+                  fallbackState: boundState,
+                });
+                cloudSavedIds.add(localTok.discordId);
+              } catch (saveErr) {
+                syncFailed = true;
+                console.error('Cloud save missing account failed:', saveErr);
+              }
             }
           }
           if (!savedBotToken && localBotTokenRef.current) {
-            await saveBotTokenToCloud({
-              uid: firebaseUser.uid,
-              botToken: localBotTokenRef.current,
-              botUsername: boundState.bot.username,
-              fallbackState: boundState,
-            }).catch(() => undefined);
+            try {
+              await saveBotTokenToCloud({
+                uid: firebaseUser.uid,
+                botToken: localBotTokenRef.current,
+                botUsername: boundState.bot.username,
+                fallbackState: boundState,
+              });
+            } catch (botSaveErr) {
+              syncFailed = true;
+              console.error('Cloud save bot token failed:', botSaveErr);
+            }
           }
 
           const baseVoice = boundState.voiceConfig;
@@ -386,6 +451,17 @@ export default function App() {
               (workspace.presenceOnlineStatus && workspace.presenceOnlineStatus !== 'online')
           );
 
+          const serverHasConfiguredVoice = Boolean(
+            boundState.voiceConfig.guildId && boundState.voiceConfig.channelId
+          );
+          const cloudHasConfiguredWorkspace = Boolean(
+            (workspace.voiceGuildId && workspace.voiceChannelId) ||
+              workspace.voiceConnected ||
+              workspace.statusRotator?.enabled ||
+              workspace.alertConfig?.webhookUrl ||
+              (workspace.scheduledMessages?.length ?? 0) > 0
+          );
+
           const hydratePayload: Record<string, unknown> = {
             badgeHoursTotal: Math.max(
               workspace.badgeHoursTotal || 0,
@@ -395,24 +471,30 @@ export default function App() {
             accountVoiceConfigs: mergedAccountVoice,
           };
 
-          if (!boundState.security?.lastSavedAt) {
+          if (!boundState.security?.lastSavedAt || (!serverHasConfiguredVoice && cloudHasConfiguredWorkspace)) {
             hydratePayload.safeQuestMode = workspace.safeQuestMode;
             hydratePayload.autoSolveNewQuests = workspace.autoSolveNewQuests;
             hydratePayload.includeDesktopPlayInAutoSolve =
               typeof workspace.includeDesktopPlayInAutoSolve === 'boolean'
                 ? workspace.includeDesktopPlayInAutoSolve
                 : Boolean(localMirror.includeDesktopPlayInAutoSolve);
-            hydratePayload.voiceConfig = nextVoice;
-            if (workspace.voiceConnected) {
+            if (!serverHasConfiguredVoice && workspace.voiceGuildId && workspace.voiceChannelId) {
+              hydratePayload.voiceConfig = nextVoice;
+            }
+            if (workspace.voiceConnected && !boundState.voiceSession.connected) {
               hydratePayload.autoJoinVoice = true;
             }
-            if (workspace.statusRotator) {
+            if (workspace.statusRotator && !boundState.statusRotator?.enabled) {
               hydratePayload.statusRotator = workspace.statusRotator;
             }
-            if (workspace.alertConfig) {
+            if (workspace.alertConfig && !boundState.alertConfig?.webhookUrl) {
               hydratePayload.alertConfig = workspace.alertConfig;
             }
-            if (Array.isArray(workspace.scheduledMessages) && workspace.scheduledMessages.length > 0) {
+            if (
+              Array.isArray(workspace.scheduledMessages) &&
+              workspace.scheduledMessages.length > 0 &&
+              (boundState.scheduledMessages?.length ?? 0) === 0
+            ) {
               hydratePayload.scheduledMessages = workspace.scheduledMessages;
             }
           }
@@ -474,7 +556,6 @@ export default function App() {
             }
           }
 
-          // Apply saved primaryAccountId once all saved accounts have finished loading
           if (
             workspace.primaryAccountId &&
             latestBound.primaryAccountId !== workspace.primaryAccountId &&
@@ -515,12 +596,18 @@ export default function App() {
 
           if (!cancelled) {
             await persistLocalVault(activeOwnerKey, latestBound);
+            if (discordStatus.user) {
+              await linkDiscordIdentityInCloud(firebaseUser.uid, discordStatus.user).catch(() => undefined);
+            }
             try {
               await syncWorkspaceProgressToCloud(firebaseUser.uid, latestBound);
-              setCloudSyncError(null);
+              setCloudSyncError(
+                syncFailed ? 'تعذر حفظ بعض التوكنات في السحابة — أعد المحاولة من زر المزامنة.' : null
+              );
             } catch (syncErr) {
+              syncFailed = true;
               console.error('Firestore initial sync warning:', syncErr);
-              setCloudSyncError('تعذر تحديث السحابة مؤقتاً — تم الحفظ في الخزنة المشفرة.');
+              setCloudSyncError('تعذر مزامنة السحابة حالياً — تحقق من الاتصال أو اضغط «مزامنة السحابة».');
             }
           }
         } else {
@@ -661,11 +748,21 @@ export default function App() {
             await persistLocalVault(activeOwnerKey, latestBound);
           }
         }
+
+        if (!cancelled) {
+          hydratedOwnerKeyRef.current = activeOwnerKey;
+        }
       } catch (err) {
+        syncFailed = true;
         console.error('Owner session bind/hydration error:', err);
+        if (!cancelled && firebaseUser) {
+          setCloudSyncError('حدث خطأ أثناء تحميل أو مزامنة مساحة جوجل السحابية — اضغط «مزامنة الآن».');
+        }
       } finally {
         if (!cancelled) {
-          setCloudSyncStatus(firebaseUser ? 'synced' : 'discord-session');
+          setCloudSyncStatus(
+            firebaseUser ? (syncFailed ? 'error' : 'synced') : 'discord-session'
+          );
         }
       }
     };
@@ -694,12 +791,6 @@ export default function App() {
     writeLocalOwnerMirror(activeOwnerKey, engineState);
     void persistLocalVault(activeOwnerKey, engineState);
   }, [engineState, activeOwnerKey, persistLocalVault]);
-
-  // Link Discord OAuth user metadata into Firebase doc if user links Discord after Google sign-in
-  useEffect(() => {
-    if (!firebaseUser || !discordStatus.user) return;
-    void linkDiscordIdentityInCloud(firebaseUser.uid, discordStatus.user).catch(() => undefined);
-  }, [firebaseUser, discordStatus.user]);
 
   // Non-cancelling trailing cloud progress sync whenever meaningful workspace state changes
   useEffect(() => {
@@ -759,12 +850,15 @@ export default function App() {
         lastSyncedSignatureRef.current = pendingCloudSigRef.current;
         setCloudSyncStatus('syncing');
         void syncWorkspaceProgressToCloud(targetUid, targetState)
-          .then(() => setCloudSyncError(null))
+          .then(() => {
+            setCloudSyncError(null);
+            setCloudSyncStatus('synced');
+          })
           .catch((err) => {
             console.error('Firestore sync error:', err);
-            setCloudSyncError('تعذر مزامنة السحابة — بياناتك محفوظة محلياً بأمان.');
-          })
-          .finally(() => setCloudSyncStatus('synced'));
+            setCloudSyncError('تعذر مزامنة السحابة — اضغط «مزامنة الآن» لإعادة المحاولة.');
+            setCloudSyncStatus('error');
+          });
       }, 1500);
     }
   }, [firebaseUser, engineState]);
@@ -1160,9 +1254,11 @@ export default function App() {
             });
             await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state);
             setCloudSyncError(null);
+            setCloudSyncStatus('synced');
           } catch (err) {
             console.error('Firestore save account error:', err);
             setCloudSyncError('تم الحفظ بالخزنة المشفرة المحلية، وتعذر الوصول للسحابة مؤقتاً.');
+            setCloudSyncStatus('error');
           }
         }
       }
@@ -1188,6 +1284,7 @@ export default function App() {
         const id = extractDiscordIdFromToken(tok);
         if (id) tokenById.set(id, tok);
       }
+      let cloudHadErr = false;
       for (const acc of data.state.accounts) {
         const tok = tokenById.get(acc.id);
         if (!tok) continue;
@@ -1199,19 +1296,32 @@ export default function App() {
           token: tok,
         });
         if (firebaseUser) {
-          await saveDiscordAccountToCloud({
-            uid: firebaseUser.uid,
-            discordId: acc.id,
-            username: acc.username,
-            globalName: acc.globalName,
-            avatarUrl: acc.avatarUrl,
-            token: tok,
-            completedQuestsCount: acc.quests.filter((q) => q.status === 'completed').length,
-            fallbackState: data.state,
-          }).catch(() => undefined);
+          try {
+            await saveDiscordAccountToCloud({
+              uid: firebaseUser.uid,
+              discordId: acc.id,
+              username: acc.username,
+              globalName: acc.globalName,
+              avatarUrl: acc.avatarUrl,
+              token: tok,
+              completedQuestsCount: acc.quests.filter((q) => q.status === 'completed').length,
+              fallbackState: data.state,
+            });
+          } catch {
+            cloudHadErr = true;
+          }
         }
       }
       await persistLocalVault(activeOwnerKey, data.state);
+      if (firebaseUser) {
+        if (cloudHadErr) {
+          setCloudSyncStatus('error');
+          setCloudSyncError('تعذر حفظ بعض التوكنات في السحابة — اضغط «مزامنة الآن».');
+        } else {
+          setCloudSyncStatus('synced');
+          setCloudSyncError(null);
+        }
+      }
     }
     return { addedCount: data.addedCount ?? 0, failed: data.failed ?? [] };
   };
@@ -1225,7 +1335,9 @@ export default function App() {
       `/api/accounts/${encodeURIComponent(accountId)}/set-primary`
     );
     if (data.state && firebaseUser) {
-      await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state).catch(() => undefined);
+      await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state).catch(() => {
+        setCloudSyncStatus('error');
+      });
     }
   };
 
@@ -1411,12 +1523,19 @@ export default function App() {
     if (data.state) {
       await persistLocalVault(activeOwnerKey, data.state);
       if (firebaseUser) {
-        await saveBotTokenToCloud({
-          uid: firebaseUser.uid,
-          botToken: cleanBot,
-          botUsername: data.state.bot.username,
-          fallbackState: data.state,
-        }).catch(() => undefined);
+        try {
+          await saveBotTokenToCloud({
+            uid: firebaseUser.uid,
+            botToken: cleanBot,
+            botUsername: data.state.bot.username,
+            fallbackState: data.state,
+          });
+          setCloudSyncStatus('synced');
+          setCloudSyncError(null);
+        } catch {
+          setCloudSyncStatus('error');
+          setCloudSyncError('تعذر حفظ توكن البوت في السحابة مؤقتاً.');
+        }
       }
     }
   };
@@ -1453,8 +1572,11 @@ export default function App() {
       await persistLocalVault(activeOwnerKey, data.state);
       if (firebaseUser) {
         setCloudSyncStatus('syncing');
+        let hadCloudError = false;
         try {
           await syncWorkspaceProgressToCloud(firebaseUser.uid, data.state);
+
+          const syncedIds = new Set<string>();
           for (const entry of localTokensRef.current.values()) {
             const matchedAcc = data.state.accounts.find((a) => a.id === entry.discordId);
             await saveDiscordAccountToCloud({
@@ -1468,7 +1590,44 @@ export default function App() {
                 matchedAcc?.quests.filter((q) => q.status === 'completed').length ?? 0,
               fallbackState: data.state,
             });
+            syncedIds.add(entry.discordId);
           }
+
+          // Also export any server-held tokens missing from localTokensRef
+          const idToken = await firebaseUser.getIdToken();
+          const sealedRes = await authorizedFetch('/api/workspace/sealed-cloud-export', {
+            method: 'POST',
+            body: JSON.stringify({ idToken }),
+          });
+          if (sealedRes.ok) {
+            const sealedData = (await sealedRes.json()) as {
+              accounts?: Array<{
+                discordId: string;
+                username: string;
+                globalName: string;
+                avatarUrl: string | null;
+                encryptedToken: string;
+                completedQuestsCount: number;
+              }>;
+              sealedBotToken?: string | null;
+              botUsername?: string | null;
+            };
+            for (const sAcc of sealedData.accounts ?? []) {
+              if (!syncedIds.has(sAcc.discordId)) {
+                await saveDiscordAccountToCloud({
+                  uid: firebaseUser.uid,
+                  discordId: sAcc.discordId,
+                  username: sAcc.username,
+                  globalName: sAcc.globalName,
+                  avatarUrl: sAcc.avatarUrl,
+                  encryptedTokenOverride: sAcc.encryptedToken,
+                  completedQuestsCount: sAcc.completedQuestsCount,
+                  fallbackState: data.state,
+                });
+              }
+            }
+          }
+
           if (localBotTokenRef.current) {
             await saveBotTokenToCloud({
               uid: firebaseUser.uid,
@@ -1478,10 +1637,16 @@ export default function App() {
             });
           }
           setCloudSyncError(null);
-        } catch {
-          setCloudSyncError('تم الحفظ بالخزنة المحلية المشفرة وتعذر التحديث السحابي مؤقتاً.');
-        } finally {
           setCloudSyncStatus('synced');
+        } catch (err) {
+          hadCloudError = true;
+          console.error('Manual cloud sync error:', err);
+          setCloudSyncError('تعذر تحديث سحابة جوجل حالياً — تأكد من الاتصال وأعد المحاولة.');
+          setCloudSyncStatus('error');
+        } finally {
+          if (!hadCloudError) {
+            setCloudSyncStatus('synced');
+          }
         }
       }
     }
@@ -1677,6 +1842,7 @@ export default function App() {
           discordOAuthUser={discordStatus.user}
           cloudSyncStatus={firebaseUser ? cloudSyncStatus : 'discord-session'}
           cloudSyncError={cloudSyncError}
+          onSyncNow={firebaseUser ? () => void handleSaveWorkspaceNow() : undefined}
           onLinkGoogle={!firebaseUser ? () => void handleSignInGoogle() : undefined}
           onSignOut={handleSignOut}
         />
@@ -1991,7 +2157,7 @@ export default function App() {
                     { id: 'presence' as const, label: 'استوديو الحالات والأنشطة', icon: <Sparkles className="h-4 w-4 text-white" /> },
                     { id: 'profile' as const, label: 'البروفايل والشارات', icon: <UserCheck className="h-4 w-4 text-white" /> },
                     { id: 'voice' as const, label: 'الروم الصوتي 24/7 والبث', icon: <Radio className="h-4 w-4 text-white" /> },
-                    { id: 'tools' as const, label: 'الأدوات الذكية (+10 أدوات جديدة)', icon: <Wrench className="h-4 w-4 text-white" /> },
+                    { id: 'tools' as const, label: 'إعدادات وأمان الحساب الشخصي', icon: <Wrench className="h-4 w-4 text-white" /> },
                     { id: 'connect' as const, label: 'إدارة الحسابات واستضافة Java', icon: <PlugZap className="h-4 w-4 text-white" /> },
                   ].map((item) => (
                     <button

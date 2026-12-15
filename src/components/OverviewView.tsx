@@ -194,9 +194,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     },
     {
       tab: 'tools',
-      title: 'مركز الحساب والأدوات الذكية',
-      desc: 'المجدول التلقائي للرومات 24/7، فاحص الدعوات والإيموجيات، خانات البوست، تدوير الحالة، ومنظف الخاص.',
-      badge: statusRotatorEnabled ? 'التدوير التلقائي نشط' : '8 أدوات متكاملة',
+      title: 'أمان وإعدادات الحساب الشخصي',
+      desc: 'درجة أمان الحساب، التطبيقات المصرحة (OAuth2)، الأجهزة النشطة، الخصوصية، فحص الأشخاص، وتنظيف الخاص.',
+      badge: statusRotatorEnabled ? 'التدوير التلقائي نشط' : '6 وحدات شخصية',
       icon: <Wrench className="h-4 w-4 text-white" aria-hidden="true" />,
     },
     {
@@ -211,18 +211,27 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Diagnostic Action Strip */}
-      <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+      >
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-display text-base font-bold text-white">
               مركز قيادة ديميت
             </h2>
-            <span className="text-[11px] font-medium text-zinc-300">
-              · خزنة {security?.cipherSuite || 'AES-256'} · درع الليميت نشط
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/8 px-2 py-0.5 text-[11px] font-semibold text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-white damnit-live-dot" aria-hidden="true" />
+              متصل أونلاين 24/7 · فويس AFK 24/7
+            </span>
+            <span className="text-[11px] font-medium text-zinc-400">
+              خزنة {security?.cipherSuite || 'AES-256'} · درع الليميت
             </span>
           </div>
           <p className="text-xs text-zinc-400">
-            متابعة اتصال حساباتك، بث الحالة، مهام 30 ثانية، والرومات الصوتية من شاشة واحدة.
+            إبقاء حساباتك أونلاين وفي الرومات الصوتية معاً 24 ساعة مع مزامنة سحابية كاملة عبر جوجل وديسكورد.
           </p>
         </div>
 
@@ -247,7 +256,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {broadcasting ? 'جاري البث...' : 'إعادة بث الحالة لديسكورد'}
           </button>
         </div>
-      </section>
+      </motion.section>
 
       {statusFeedback && (
         <div
@@ -422,15 +431,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                             }
                           >
                             {acc.gatewayStatus === 'ready'
-                              ? `متصل${typeof acc.gatewayPingMs === 'number' ? ` (${acc.gatewayPingMs}ms)` : ''}`
+                              ? `أونلاين 24/7${typeof acc.gatewayPingMs === 'number' ? ` (${acc.gatewayPingMs}ms)` : ''}`
                               : acc.gatewayStatus === 'error'
                                 ? 'خطأ بالتوكن'
                                 : 'جاري الوصل'}
                           </span>
                           <span>· مهام {done}/{acc.quests.length}</span>
                           {acc.voiceConnected && (
-                            <span className={acc.voiceWsConnected ? 'text-zinc-200' : 'text-amber-300'}>
-                              · {acc.voiceWsConnected ? 'AFK صلب 24/7' : 'صوتي قيد الربط'}
+                            <span className={acc.voiceWsConnected ? 'text-white font-medium' : 'text-amber-300'}>
+                              · {acc.voiceWsConnected ? 'فويس AFK 24/7 معاً' : 'صوتي قيد الربط'}
                             </span>
                           )}
                         </p>
