@@ -290,8 +290,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
         <div className="flex items-center justify-between rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] text-zinc-200">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-white damnit-live-dot" aria-hidden="true" />
-            أونلاين + فويس AFK 24/7
+            <span
+              className={`h-2 w-2 rounded-full ${
+                readyCount > 0 ? 'bg-white damnit-live-dot' : 'bg-zinc-500'
+              }`}
+              aria-hidden="true"
+            />
+            {readyCount > 0 && voiceConnected
+              ? 'أونلاين + فويس AFK 24/7'
+              : readyCount > 0
+                ? 'أونلاين 24/7'
+                : 'بانتظار ربط الحساب'}
           </span>
           <span className="font-mono text-[10px] text-white" dir="ltr">
             AES-256

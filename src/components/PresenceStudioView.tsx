@@ -454,9 +454,12 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
 
   const handleMusicSearch = async () => {
     setMusicSearching(true);
+    setErrorMsg(null);
     try {
       const tracks = await onSearchMusic(musicQuery.trim() || 'Fairuz');
       setMusicResults(tracks);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر البحث عن الأغاني حالياً.');
     } finally {
       setMusicSearching(false);
     }
@@ -464,9 +467,12 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
 
   const handleShowSearch = async () => {
     setShowSearching(true);
+    setErrorMsg(null);
     try {
       const shows = await onSearchShows(showQuery.trim() || 'Attack on Titan');
       setShowResults(shows);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر البحث عن الأعمال والأنمي حالياً.');
     } finally {
       setShowSearching(false);
     }
@@ -564,6 +570,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
           button1Url: firstEp.url || show.url || '',
         });
       }
+    } catch {
+      // Base show preset already applied cleanly
     } finally {
       setLoadingEpisodes(false);
     }
@@ -573,6 +581,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
     const targetCat = catOverride ?? artCategory;
     if (catOverride) setArtCategory(catOverride);
     setArtSearching(true);
+    setErrorMsg(null);
     try {
       const defaultQuery =
         targetCat === 'luxury'
@@ -584,6 +593,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
               : 'gaming cyberpunk';
       const items = await onSearchProfiles(artQuery.trim() || defaultQuery, targetCat);
       setArtResults(items.filter((i) => Boolean(i.avatarUrl) && i.category !== 'music').slice(0, 12));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر البحث عن الصور حالياً.');
     } finally {
       setArtSearching(false);
     }

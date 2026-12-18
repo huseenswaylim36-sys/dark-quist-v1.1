@@ -1990,7 +1990,7 @@ export default function App() {
         />
 
         <div className="flex-1 min-w-0 flex flex-col">
-          <header className="border-b border-white/12 bg-black/95 px-5 lg:px-8 py-4 flex items-center justify-between gap-4">
+          <header className="sticky top-0 z-20 border-b border-white/10 bg-black/90 backdrop-blur-md px-5 lg:px-8 h-16 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -2001,10 +2001,10 @@ export default function App() {
                 <Menu className="h-4 w-4" />
               </button>
               <div className="min-w-0">
-                <p className="hidden sm:block text-xs text-zinc-400 truncate">
+                <p className="hidden sm:block text-[11px] text-zinc-500 truncate leading-tight">
                   <span dir="ltr">Damnit</span> / {pageTitleMap[activeTab]}
                 </p>
-                <h1 className="font-display text-base sm:text-lg font-bold text-white truncate">
+                <h1 className="font-display text-sm sm:text-base font-bold text-white truncate">
                   {pageTitleMap[activeTab]}
                 </h1>
               </div>

@@ -214,7 +214,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const anyConnected = accounts.length > 0 || bot.connected;

@@ -67,6 +67,8 @@ import {
   isQuestAutoSolveEligible,
   parseDiscordInviteCode,
   parseDiscordQuestsWithStats,
+  pickNextEligibleAutoQuest,
+  pickRunningQuestActivityForPresence,
   resolveAccountEffectivePresence,
   resolveAccountRole,
   resolveActiveScheduledActivities,
@@ -141,8 +143,10 @@ const FIREBASE_PROJECT_ID = (() => {
 
 const DISCORD_DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const DISCORD_ELECTRON_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9175 Chrome/128.0.6613.186 Electron/32.2.2 Safari/537.36';
 
-let cachedBuildNumber = 495000;
+let cachedBuildNumber = 698700;
 let cachedBuildNumberAt = 0;
 
 async function getLiveClientBuildNumber(): Promise<number> {
@@ -157,7 +161,9 @@ async function getLiveClientBuildNumber(): Promise<number> {
     });
     if (res.ok) {
       const html = await res.text();
-      const match = html.match(/build_number["':\s]+(\d{5,7})/);
+      const match =
+        html.match(/build_number["':\s=]+(\d{5,7})/i) ??
+        html.match(/BUILD_NUMBER["':\s=]+(\d{5,7})/i);
       if (match && match[1]) {
         const parsed = Number(match[1]);
         if (parsed >= 300000 && parsed <= 9999999) {
@@ -194,6 +200,27 @@ async function getDiscordClientProperties() {
   };
 }
 
+async function getDiscordDesktopQuestProperties() {
+  const buildNumber = await getLiveClientBuildNumber();
+  return {
+    os: 'Windows',
+    browser: 'Discord Client',
+    release_channel: 'stable',
+    client_version: '1.0.9175',
+    os_version: '10.0.26100',
+    os_arch: 'x64',
+    app_arch: 'x64',
+    system_locale: 'en-US',
+    has_client_mods: false,
+    browser_user_agent: DISCORD_ELECTRON_UA,
+    browser_version: '32.2.2',
+    client_build_number: buildNumber,
+    native_build_number: 56907,
+    client_event_source: null,
+    design_id: 0,
+  };
+}
+
 async function buildDiscordUserHeaders(token: string): Promise<Record<string, string>> {
   const props = await getDiscordClientProperties();
   const superProps = Buffer.from(JSON.stringify(props)).toString('base64');
@@ -213,6 +240,25 @@ async function buildDiscordUserHeaders(token: string): Promise<Record<string, st
     'Sec-Fetch-Site': 'same-origin',
     Origin: 'https://discord.com',
     Referer: 'https://discord.com/channels/@me',
+  };
+}
+
+async function buildDiscordDesktopQuestHeaders(token: string): Promise<Record<string, string>> {
+  const props = await getDiscordDesktopQuestProperties();
+  const superProps = Buffer.from(JSON.stringify(props)).toString('base64');
+
+  return {
+    Authorization: token,
+    Accept: '*/*',
+    'Accept-Language': 'en-US',
+    'Content-Type': 'application/json',
+    'User-Agent': DISCORD_ELECTRON_UA,
+    'X-Super-Properties': superProps,
+    'X-Discord-Locale': 'en-US',
+    'X-Discord-Timezone': 'Asia/Riyadh',
+    'X-Debug-Options': 'bugReporterEnabled',
+    Origin: 'https://discord.com',
+    Referer: 'https://discord.com/quests',
   };
 }
 
@@ -361,6 +407,8 @@ interface AccountRuntime {
   voice: VoiceGatewayHandle;
   summary: ManagedAccountSummary;
   nextQuestTickAt: Map<string, number>;
+  questCooldownUntilMs: Map<string, number>;
+  lastQuestErrorById: Map<string, string>;
   nextAutoQueueAt: number;
   rateLimitedUntilMs: number;
   lastQuestsFetchMs: number;
@@ -1355,12 +1403,29 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   const sinceVal = status === 'idle' ? nowMs : 0;
   const isSelectedView = account.id === (session.state.selectedAccountId ?? session.state.primaryAccountId);
 
+  const questPlayingActivity = pickRunningQuestActivityForPresence(
+    account.summary.quests,
+    nowMs
+  );
+
   if (shouldUseCustomPresence) {
     const activitiesPayload = buildGatewayActivitiesPayload(
       effective,
       (appId, imageUrl) => externalAssetCache.get(`${appId}::${imageUrl}`) ?? null,
       nowMs
     );
+    if (
+      questPlayingActivity &&
+      activitiesPayload.length < 5 &&
+      !activitiesPayload.some(
+        (a) =>
+          (questPlayingActivity.application_id &&
+            a.application_id === questPlayingActivity.application_id) ||
+          a.type === 0
+      )
+    ) {
+      activitiesPayload.push(questPlayingActivity);
+    }
     const sent = sendGatewayPayload(account.gw, 3, {
       since: sinceVal,
       status,
@@ -1388,11 +1453,12 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
     return;
   }
 
+  const fallbackActivities = questPlayingActivity ? [questPlayingActivity] : [];
   const sentIdle = sendGatewayPayload(account.gw, 3, {
     since: sinceVal,
     status,
     afk: status === 'idle',
-    activities: [],
+    activities: fallbackActivities,
   });
   if (sentIdle && (isSelectedView || session.state.presence.applyToAllAccounts)) {
     session.state.presence.lastBroadcastAt = new Date(nowMs).toISOString();
@@ -2411,6 +2477,52 @@ function connectBotGateway(session: ServerSession, token: string, useResume = tr
   });
 }
 
+function getActiveQuestCooldownIds(
+  account: AccountRuntime,
+  nowMs: number = Date.now()
+): Set<string> {
+  const active = new Set<string>();
+  for (const [qid, untilMs] of account.questCooldownUntilMs.entries()) {
+    if (untilMs > nowMs) {
+      active.add(qid);
+    } else {
+      account.questCooldownUntilMs.delete(qid);
+    }
+  }
+  return active;
+}
+
+function formatDiscordQuestRejection(status: number, rawBody: string, questType: DiscordQuest['type']): string {
+  let msg = '';
+  let code: number | string | null = null;
+  if (rawBody) {
+    try {
+      const parsed = JSON.parse(rawBody) as { message?: string; code?: number | string };
+      if (typeof parsed.message === 'string') msg = parsed.message.trim();
+      if (parsed.code !== undefined) code = parsed.code;
+    } catch {
+      msg = rawBody.replace(/\s+/g, ' ').trim().slice(0, 80);
+    }
+  }
+  const detail = [code !== null ? `#${code}` : null, msg].filter(Boolean).join(' · ');
+  if (
+    (status === 401 || status === 403) &&
+    (questType === 'PLAY_ON_DESKTOP' || questType === 'ACHIEVEMENT_IN_GAME')
+  ) {
+    return detail
+      ? `يتطلب عميل ديسكورد الرسمي على الكمبيوتر (HTTP ${status} — ${detail})`
+      : `يتطلب عميل ديسكورد الرسمي على الكمبيوتر (HTTP ${status})`;
+  }
+  if ((status === 401 || status === 403) && questType === 'ACHIEVEMENT_IN_ACTIVITY') {
+    return detail
+      ? `يتطلب تنفيذ الإنجاز من داخل النشاط نفسه (HTTP ${status} — ${detail})`
+      : `يتطلب تنفيذ الإنجاز من داخل النشاط نفسه (HTTP ${status})`;
+  }
+  return detail
+    ? `توقف احترازي (HTTP ${status} — ${detail})`
+    : `توقف احترازي (HTTP ${status})`;
+}
+
 async function fetchRealQuests(
   session: ServerSession,
   account: AccountRuntime
@@ -2420,6 +2532,7 @@ async function fetchRealQuests(
     throw new Error(`الحساب في فترة تهدئة مؤقتة (${secs} ثانية) لحمايته من تقييد ديسكورد.`);
   }
 
+  const prevById = new Map(account.summary.quests.map((q) => [q.id, q]));
   const runningIds = new Set(
     account.summary.quests.filter((q) => q.status === 'running').map((q) => q.id)
   );
@@ -2445,6 +2558,21 @@ async function fetchRealQuests(
   const { quests: parsed, expiredHiddenCount } = parseDiscordQuestsWithStats(data, runningIds, Date.now(), {
     excludePlayQuests: false,
   });
+
+  for (const q of parsed) {
+    const prev = prevById.get(q.id);
+    if (q.status === 'completed' || (prev && q.progressSeconds > prev.progressSeconds)) {
+      account.questCooldownUntilMs.delete(q.id);
+      account.lastQuestErrorById.delete(q.id);
+      q.lastError = null;
+    } else if (q.status === 'available') {
+      const storedErr = account.lastQuestErrorById.get(q.id);
+      if (storedErr) {
+        q.lastError = storedErr;
+      }
+    }
+  }
+
   account.summary.quests = parsed;
   account.summary.expiredHiddenCount = expiredHiddenCount;
   account.summary.lastQuestsSyncAt = new Date().toISOString();
@@ -2462,19 +2590,34 @@ async function enrollQuestOnDiscord(
   if (Date.now() < account.rateLimitedUntilMs) return false;
 
   try {
-    const res = await discordUserRestFetch(
-      session,
-      account,
-      `${DISCORD_API_V9}/quests/${quest.id}/enroll`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ location: 11, is_targeted: false, metadata_raw: null }),
-      },
-      'التسجيل في مهمة'
-    );
+    const sendEnroll = async (base: string, body: Record<string, unknown>, useDesktop = false) => {
+      const extraHeaders = useDesktop ? await buildDiscordDesktopQuestHeaders(account.token) : undefined;
+      return discordUserRestFetch(
+        session,
+        account,
+        `${base}/quests/${quest.id}/enroll`,
+        {
+          method: 'POST',
+          ...(extraHeaders ? { headers: extraHeaders } : {}),
+          body: JSON.stringify(body),
+        },
+        'التسجيل في مهمة'
+      );
+    };
+
+    let res = await sendEnroll(DISCORD_API_V9, { location: 11, is_targeted: false, metadata_raw: null });
+    if (res.status === 400 || res.status === 404) {
+      res = await sendEnroll(DISCORD_API_V9, { location: 11, is_targeted: false });
+    }
+    if (res.status === 400 || res.status === 404 || res.status === 401 || res.status === 403) {
+      res = await sendEnroll(DISCORD_API_V10, { location: 11, is_targeted: false }, true);
+    }
+
     if (res.ok) {
       quest.enrolled = true;
       quest.lastError = null;
+      account.lastQuestErrorById.delete(quest.id);
+      account.questCooldownUntilMs.delete(quest.id);
       addLog(
         session,
         'quests',
@@ -2488,15 +2631,18 @@ async function enrollQuestOnDiscord(
       return false;
     }
     const errText = await res.text().catch(() => '');
-    quest.lastError = `تعذر التسجيل (${res.status})`;
+    const formattedErr = formatDiscordQuestRejection(res.status, errText, quest.type);
+    quest.lastError = formattedErr;
+    account.lastQuestErrorById.set(quest.id, formattedErr);
     if (res.status === 401 || res.status === 403 || res.status === 400) {
       quest.status = 'available';
-      account.nextAutoQueueAt = 0;
+      account.questCooldownUntilMs.set(quest.id, Date.now() + 8 * 60_000);
+      account.nextAutoQueueAt = session.state.safeQuestMode ? Date.now() + 2000 : 0;
     }
     addLog(
       session,
       'quests',
-      `تم إيقاف مهمة «${quest.title}» احترازياً عند التسجيل (${res.status}): ${errText.slice(0, 120)}`,
+      `تعذر التسجيل في مهمة «${quest.title}» (${res.status}): ${errText.slice(0, 120)}`,
       'warning'
     );
     return false;
@@ -2512,8 +2658,8 @@ function scheduleNextQuestTick(
 ) {
   const isVideo =
     quest.type === 'WATCH_VIDEO' || quest.type === 'WATCH_VIDEO_ON_MOBILE';
-  // Conservative Discord Desktop intervals (~26-31s for Play/Stream, ~4.5-6.5s for Video)
-  const baseMs = isVideo ? 4600 : 25_500;
+  // Conservative Discord Desktop intervals (~26-31s for Play/Stream, ~4.8-6.8s for Video)
+  const baseMs = isVideo ? 4800 : 25_500;
   const jitterMs = isVideo
     ? Math.floor(Math.random() * 1900)
     : Math.floor(Math.random() * 5200);
@@ -2542,12 +2688,30 @@ async function sendRealQuestTick(
     const ok = await enrollQuestOnDiscord(session, account, quest);
     if (!ok) return;
     if (session.state.safeQuestMode) {
-      await new Promise((r) => setTimeout(r, 1800));
+      await new Promise((r) => setTimeout(r, 2200));
     }
   }
 
   const isVideo =
     quest.type === 'WATCH_VIDEO' || quest.type === 'WATCH_VIDEO_ON_MOBILE';
+
+  const postQuestEndpoint = async (
+    base: string,
+    suffix: 'video-progress' | 'heartbeat',
+    body: Record<string, unknown>,
+    desktopHeaders?: Record<string, string>
+  ) =>
+    discordUserRestFetch(
+      session,
+      account,
+      `${base}/quests/${quest.id}/${suffix}`,
+      {
+        method: 'POST',
+        ...(desktopHeaders ? { headers: desktopHeaders } : {}),
+        body: JSON.stringify(body),
+      },
+      `${isVideo ? 'تقدم فيديو' : 'نبض مهمة'} «${quest.title}»`
+    );
 
   try {
     let resp: globalThis.Response;
@@ -2555,16 +2719,20 @@ async function sendRealQuestTick(
     if (isVideo) {
       const step = session.state.safeQuestMode ? 5 : 6;
       const nextTimestamp = Math.min(quest.targetSeconds, quest.progressSeconds + step);
-      resp = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/quests/${quest.id}/video-progress`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ timestamp: nextTimestamp }),
-        },
-        `تقدم فيديو «${quest.title}»`
-      );
+      resp = await postQuestEndpoint(DISCORD_API_V9, 'video-progress', {
+        timestamp: nextTimestamp,
+      });
+      if (resp.status === 400 || resp.status === 404) {
+        const conservativeTs = Math.min(quest.targetSeconds, quest.progressSeconds + 3);
+        resp = await postQuestEndpoint(DISCORD_API_V9, 'video-progress', {
+          timestamp: conservativeTs,
+        });
+      }
+      if (resp.status === 400 || resp.status === 404) {
+        resp = await postQuestEndpoint(DISCORD_API_V10, 'video-progress', {
+          timestamp: Math.min(quest.targetSeconds, quest.progressSeconds + 3),
+        });
+      }
     } else if (quest.type === 'STREAM_ON_DESKTOP') {
       const accVoice = session.state.accountVoiceConfigs[account.id];
       const streamGuildId =
@@ -2581,61 +2749,119 @@ async function sendRealQuestTick(
           ? `guild:${streamGuildId}:${streamChannelId}:${account.id}`
           : `call:${account.id}:1`;
 
-      resp = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            stream_key: streamKey,
-            terminal: false,
-          }),
-        },
-        `نبض بث «${quest.title}»`
+      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
+      resp = await postQuestEndpoint(
+        DISCORD_API_V9,
+        'heartbeat',
+        { stream_key: streamKey, terminal: false },
+        desktopHeaders
       );
-    } else {
-      const primaryPayload: Record<string, unknown> = {
-        stream_key: `call:${account.id}:1`,
-        terminal: false,
-      };
-      if (quest.applicationId && validateSnowflake(quest.applicationId)) {
-        primaryPayload.application_id = quest.applicationId;
-      }
-
-      resp = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
-        {
-          method: 'POST',
-          body: JSON.stringify(primaryPayload),
-        },
-        `نبض مهمة «${quest.title}»`
-      );
-
-      if (resp.status === 400) {
-        resp = await discordUserRestFetch(
-          session,
-          account,
-          `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ stream_key: `call:${account.id}:1`, terminal: false }),
-          },
-          `نبض مهمة «${quest.title}»`
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 404) {
+        resp = await postQuestEndpoint(
+          DISCORD_API_V9,
+          'heartbeat',
+          { stream_key: `call:${account.id}:1`, terminal: false },
+          desktopHeaders
         );
       }
-      if (resp.status === 400) {
-        resp = await discordUserRestFetch(
-          session,
-          account,
-          `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ terminal: false }),
-          },
-          `نبض مهمة «${quest.title}»`
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 404) {
+        resp = await postQuestEndpoint(DISCORD_API_V10, 'heartbeat', {
+          stream_key: streamKey,
+          terminal: false,
+        });
+      }
+    } else if (quest.type === 'PLAY_ON_DESKTOP' || quest.type === 'ACHIEVEMENT_IN_GAME') {
+      // Ensure Discord Gateway presence advertises the quest game while solving desktop quests
+      syncAccountPresence(session, account);
+      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
+      const hasValidAppId = Boolean(quest.applicationId && validateSnowflake(quest.applicationId));
+
+      const candidateBodies: Array<{ base: string; body: Record<string, unknown>; desktop: boolean }> = [];
+      if (hasValidAppId) {
+        candidateBodies.push(
+          { base: DISCORD_API_V9, body: { application_id: quest.applicationId, terminal: false }, desktop: true },
+          { base: DISCORD_API_V10, body: { application_id: quest.applicationId, terminal: false }, desktop: true }
+        );
+      }
+      candidateBodies.push(
+        { base: DISCORD_API_V9, body: { stream_key: `call:${account.id}:1`, terminal: false }, desktop: true },
+        {
+          base: DISCORD_API_V9,
+          body: hasValidAppId
+            ? { stream_key: `call:${account.id}:1`, application_id: quest.applicationId, terminal: false }
+            : { stream_key: `call:${account.id}:1`, terminal: false },
+          desktop: false,
+        }
+      );
+
+      resp = await postQuestEndpoint(
+        candidateBodies[0].base,
+        'heartbeat',
+        candidateBodies[0].body,
+        candidateBodies[0].desktop ? desktopHeaders : undefined
+      );
+      for (let idx = 1; idx < candidateBodies.length; idx += 1) {
+        if (resp.ok || resp.status === 429) break;
+        const cand = candidateBodies[idx];
+        resp = await postQuestEndpoint(
+          cand.base,
+          'heartbeat',
+          cand.body,
+          cand.desktop ? desktopHeaders : undefined
+        );
+      }
+    } else {
+      // PLAY_ACTIVITY / ACHIEVEMENT_IN_ACTIVITY (Embedded Activities inside Discord)
+      const accVoice = session.state.accountVoiceConfigs[account.id];
+      const activeGuildId =
+        accVoice?.enabled && validateSnowflake(accVoice.guildId)
+          ? accVoice.guildId
+          : session.state.voiceConfig.guildId;
+      const activeChannelId =
+        accVoice?.enabled && validateSnowflake(accVoice.channelId)
+          ? accVoice.channelId
+          : session.state.voiceConfig.channelId;
+      const hasValidAppId = Boolean(quest.applicationId && validateSnowflake(quest.applicationId));
+      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
+
+      const candidates: Array<{ base: string; body: Record<string, unknown>; desktop: boolean }> = [
+        { base: DISCORD_API_V9, body: { stream_key: `call:${account.id}:1`, terminal: false }, desktop: false },
+        { base: DISCORD_API_V9, body: { stream_key: `call:${account.id}:1`, terminal: false }, desktop: true },
+      ];
+      if (validateSnowflake(activeGuildId) && validateSnowflake(activeChannelId)) {
+        candidates.push({
+          base: DISCORD_API_V9,
+          body: { stream_key: `guild:${activeGuildId}:${activeChannelId}:${account.id}`, terminal: false },
+          desktop: false,
+        });
+      }
+      if (hasValidAppId) {
+        candidates.push({
+          base: DISCORD_API_V9,
+          body: { application_id: quest.applicationId, terminal: false },
+          desktop: true,
+        });
+      }
+      candidates.push({
+        base: DISCORD_API_V10,
+        body: { stream_key: `call:${account.id}:1`, terminal: false },
+        desktop: true,
+      });
+
+      resp = await postQuestEndpoint(
+        candidates[0].base,
+        'heartbeat',
+        candidates[0].body,
+        candidates[0].desktop ? desktopHeaders : undefined
+      );
+      for (let idx = 1; idx < candidates.length; idx += 1) {
+        if (resp.ok || resp.status === 429) break;
+        const cand = candidates[idx];
+        resp = await postQuestEndpoint(
+          cand.base,
+          'heartbeat',
+          cand.body,
+          cand.desktop ? desktopHeaders : undefined
         );
       }
     }
@@ -2647,22 +2873,34 @@ async function sendRealQuestTick(
 
     if (resp.status === 401 || resp.status === 403) {
       const errBody = await resp.text().catch(() => '');
+      const formattedErr = formatDiscordQuestRejection(resp.status, errBody, quest.type);
       quest.status = 'available';
-      account.nextAutoQueueAt = 0;
-      quest.lastError = `توقف احترازي (HTTP ${resp.status})`;
+      quest.lastError = formattedErr;
+      account.lastQuestErrorById.set(quest.id, formattedErr);
+      account.questCooldownUntilMs.set(quest.id, Date.now() + 8 * 60_000);
+      // Immediately advance safe queue to another eligible quest (e.g. Video / Activity) instead of deadlocking
+      account.nextAutoQueueAt = session.state.safeQuestMode ? Date.now() + 2000 : 0;
       addLog(
         session,
         'quests',
-        `حماية الحساب: تم إيقاف مهمة «${quest.title}» تلقائياً بعد استجابة ${resp.status}: ${errBody.slice(0, 100)}`,
+        `تم تخطي مهمة «${quest.title}» مؤقتاً: ${formattedErr}`,
         'warning'
       );
+      syncAccountsArray(session);
       syncAccountPresence(session, account);
       return;
     }
 
     if (!resp.ok) {
       const errBody = await resp.text().catch(() => '');
-      quest.lastError = `استجابة ديسكورد (${resp.status})`;
+      const formattedErr = formatDiscordQuestRejection(resp.status, errBody, quest.type);
+      quest.lastError = formattedErr;
+      account.lastQuestErrorById.set(quest.id, formattedErr);
+      if (resp.status === 400 || resp.status === 404) {
+        quest.status = 'available';
+        account.questCooldownUntilMs.set(quest.id, Date.now() + 5 * 60_000);
+        account.nextAutoQueueAt = session.state.safeQuestMode ? Date.now() + 2000 : 0;
+      }
       addLog(
         session,
         'quests',
@@ -2675,12 +2913,21 @@ async function sendRealQuestTick(
     const payload = (await resp.json()) as {
       completed_at?: string | null;
       progress?: Record<string, { value?: number }>;
+      user_status?: {
+        completed_at?: string | null;
+        progress?: Record<string, { value?: number }>;
+      } | null;
     };
 
     quest.lastError = null;
-    const directVal = Number(payload.progress?.[quest.type]?.value);
-    const fallbackVal = payload.progress
-      ? Number(Object.values(payload.progress)[0]?.value)
+    account.lastQuestErrorById.delete(quest.id);
+    account.questCooldownUntilMs.delete(quest.id);
+
+    const progressMap = payload.progress ?? payload.user_status?.progress;
+    const completedAt = payload.completed_at ?? payload.user_status?.completed_at;
+    const directVal = Number(progressMap?.[quest.type]?.value);
+    const fallbackVal = progressMap
+      ? Number(Object.values(progressMap)[0]?.value)
       : NaN;
     const reportedVal = Number.isFinite(directVal) ? directVal : fallbackVal;
     if (Number.isFinite(reportedVal)) {
@@ -2692,21 +2939,30 @@ async function sendRealQuestTick(
       quest.progressSeconds = Math.min(quest.targetSeconds, quest.progressSeconds + 5);
     }
 
-    if (payload.completed_at || quest.progressSeconds >= quest.targetSeconds) {
-      quest.completedAt = payload.completed_at ?? new Date().toISOString();
+    if (completedAt || quest.progressSeconds >= quest.targetSeconds) {
+      quest.completedAt = completedAt ?? new Date().toISOString();
       quest.progressSeconds = quest.targetSeconds;
       quest.status = 'completed';
 
       if (!isVideo) {
-        await discordUserRestFetch(
-          session,
-          account,
-          `${DISCORD_API_V9}/quests/${quest.id}/heartbeat`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ terminal: true }),
-          },
-          `إنهاء مهمة «${quest.title}»`
+        const isDesktopTask =
+          quest.type === 'PLAY_ON_DESKTOP' ||
+          quest.type === 'ACHIEVEMENT_IN_GAME' ||
+          quest.type === 'STREAM_ON_DESKTOP';
+        const finishHeaders = isDesktopTask
+          ? await buildDiscordDesktopQuestHeaders(account.token)
+          : undefined;
+        const finishBody =
+          (quest.type === 'PLAY_ON_DESKTOP' || quest.type === 'ACHIEVEMENT_IN_GAME') &&
+          quest.applicationId &&
+          validateSnowflake(quest.applicationId)
+            ? { application_id: quest.applicationId, terminal: true }
+            : { stream_key: `call:${account.id}:1`, terminal: true };
+        await postQuestEndpoint(
+          DISCORD_API_V9,
+          'heartbeat',
+          finishBody,
+          finishHeaders
         ).catch(() => undefined);
       }
 
@@ -2723,12 +2979,15 @@ async function sendRealQuestTick(
         `الحساب: **${account.summary.username}**\nالمكافأة: **${quest.rewardName}**`,
         0x10b981
       );
+      syncAccountsArray(session);
       syncAccountPresence(session, account);
 
-      // In safeQuestMode, wait 7-11 seconds before queueing next active quest
+      // In safeQuestMode, wait 6-9 seconds before queueing next active quest
       if (session.state.safeQuestMode) {
-        account.nextAutoQueueAt = Date.now() + 7000 + Math.floor(Math.random() * 4000);
+        account.nextAutoQueueAt = Date.now() + 6000 + Math.floor(Math.random() * 3500);
       }
+    } else {
+      syncAccountsArray(session);
     }
   } catch {
     quest.lastError = 'تعذر الاتصال بخوادم ديسكورد';
@@ -3319,7 +3578,10 @@ async function autoScanAndSolveAccountQuests(
     session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
 
     const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
-    const eligibleQuests = quests.filter((q) => isQuestAutoSolveEligible(q.type, includeDesktop));
+    const cooldownIds = getActiveQuestCooldownIds(account);
+    const eligibleQuests = quests.filter(
+      (q) => isQuestAutoSolveEligible(q.type, includeDesktop) && !cooldownIds.has(q.id)
+    );
     const newQuests = eligibleQuests.filter((q) => !prevIds.has(q.id) && q.status === 'available');
     const availableQuests = eligibleQuests.filter((q) => q.status === 'available');
     const runningQuests = eligibleQuests.filter((q) => q.status === 'running');
@@ -3332,14 +3594,15 @@ async function autoScanAndSolveAccountQuests(
       account.summary.quests = startAllIncompleteQuests(
         account.summary.quests,
         session.state.safeQuestMode,
-        includeDesktop
+        includeDesktop,
+        cooldownIds
       );
       syncAccountsArray(session);
       syncAccountPresence(session, account);
 
       const startedList = account.summary.quests.filter((q) => q.status === 'running');
       for (const q of startedList) {
-        if (!account.nextQuestTickAt.has(q.id)) {
+        if (!account.nextQuestTickAt.has(q.id) || (account.nextQuestTickAt.get(q.id) ?? 0) === 0) {
           account.nextQuestTickAt.set(q.id, 0);
           void sendRealQuestTick(session, account, q);
         }
@@ -3473,6 +3736,8 @@ async function connectDiscordAccountToSession(
       voice: createVoiceGatewayHandle(),
       summary,
       nextQuestTickAt: existing?.nextQuestTickAt ?? new Map(),
+      questCooldownUntilMs: existing?.questCooldownUntilMs ?? new Map(),
+      lastQuestErrorById: existing?.lastQuestErrorById ?? new Map(),
       nextAutoQueueAt: existing?.nextAutoQueueAt ?? 0,
       rateLimitedUntilMs: existing?.rateLimitedUntilMs ?? 0,
       lastQuestsFetchMs: existing?.lastQuestsFetchMs ?? 0,
@@ -3983,8 +4248,11 @@ setInterval(() => {
         now >= account.nextAutoQueueAt
       ) {
         account.nextAutoQueueAt = 0;
-        const nextAvail = account.summary.quests.find(
-          (q) => q.status === 'available' && isQuestAutoSolveEligible(q.type, includeDesktop)
+        const cooldownIds = getActiveQuestCooldownIds(account, now);
+        const nextAvail = pickNextEligibleAutoQuest(
+          account.summary.quests,
+          includeDesktop,
+          cooldownIds
         );
         if (nextAvail) {
           nextAvail.status = 'running';
@@ -6306,6 +6574,8 @@ async function startServer() {
 
   const handleStartAllForAccount = (session: ServerSession, account: AccountRuntime): number => {
     const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
+    account.questCooldownUntilMs.clear();
+    account.lastQuestErrorById.clear();
     const incomplete = account.summary.quests.filter(
       (q) => q.status === 'available' && isQuestAutoSolveEligible(q.type, includeDesktop)
     );
@@ -6411,6 +6681,8 @@ async function startServer() {
     const nextStatus = quest.status === 'running' ? 'available' : 'running';
     quest.status = nextStatus;
     quest.lastError = null;
+    account.questCooldownUntilMs.delete(quest.id);
+    account.lastQuestErrorById.delete(quest.id);
     syncAccountsArray(session);
     syncAccountPresence(session, account);
 
@@ -9093,6 +9365,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.use('/src/assets/images', express.static(path.resolve(process.cwd(), 'src/assets/images')));
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {

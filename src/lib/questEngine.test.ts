@@ -33,6 +33,8 @@ import {
   isQuestAutoSolveEligible,
   parseDiscordInviteCode,
   parseDiscordQuestsResponse,
+  pickNextEligibleAutoQuest,
+  pickRunningQuestActivityForPresence,
   resolveAccountEffectivePresence,
   resolveAccountRole,
   resolveActiveScheduledActivities,
@@ -1108,5 +1110,66 @@ test('resolveAccountEffectivePresence isolates per-account presence and persists
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('pickNextEligibleAutoQuest and startAllIncompleteQuests skip cooled-down desktop quests and advance to runnable quests like ACHIEVEMENT_IN_ACTIVITY', () => {
+  const fixedNow = Date.parse('2026-12-18T12:00:00Z');
+  const quests = parseDiscordQuestsResponse(
+    [
+      {
+        id: '1310482910482930001',
+        config: {
+          application: { id: '888111222333444555', name: 'Invokers: Titan Legacy' },
+          messages: { quest_name: 'Invokers: Titan Legacy', game_title: 'Invokers' },
+          expires_at: '2027-01-01T00:00:00Z',
+          task_config_v2: { tasks: { PLAY_ON_DESKTOP: { target: 900 } } },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482930002',
+        config: {
+          application: { id: '888111222333444556', name: 'Build a Bakery' },
+          messages: { quest_name: 'Build a Bakery', game_title: 'Build a Bakery' },
+          expires_at: '2026-12-28T00:00:00Z',
+          task_config_v2: { tasks: { PLAY_ON_DESKTOP: { target: 900 } } },
+        },
+        user_status: null,
+      },
+      {
+        id: '1310482910482930003',
+        config: {
+          application: { id: '888111222333444557', name: 'WERWULF : LA BETE MAUDITE' },
+          messages: { quest_name: 'WERWULF : LA BETE MAUDITE', game_title: 'WERWULF' },
+          expires_at: '2026-12-22T00:00:00Z',
+          task_config_v2: { tasks: { ACHIEVEMENT_IN_ACTIVITY: { target: 5 } } },
+        },
+        user_status: null,
+      },
+    ],
+    new Set(),
+    fixedNow
+  );
+
+  // Even when includeDesktopPlay=true, ACHIEVEMENT_IN_ACTIVITY has higher reliability priority than PLAY_ON_DESKTOP
+  const pickedFirst = pickNextEligibleAutoQuest(quests, true);
+  assert.equal(pickedFirst?.id, '1310482910482930003');
+
+  // If 1 & 2 are cooled down after 401 and we start incomplete quests safely, #3 runs instead of starving
+  const cooldownIds = new Set(['1310482910482930001', '1310482910482930002']);
+  const started = startAllIncompleteQuests(quests, true, true, cooldownIds);
+  assert.equal(started[0].status, 'available');
+  assert.equal(started[1].status, 'available');
+  assert.equal(started[2].status, 'running');
+
+  // pickRunningQuestActivityForPresence emits Discord Gateway Playing payload only when a desktop quest is running
+  assert.equal(pickRunningQuestActivityForPresence(started, fixedNow), null);
+  const desktopRunning = started.map((q, i) => (i === 0 ? { ...q, status: 'running' as const } : q));
+  const gwActivity = pickRunningQuestActivityForPresence(desktopRunning, fixedNow);
+  assert.ok(gwActivity);
+  assert.equal(gwActivity.type, 0);
+  assert.equal(gwActivity.application_id, '888111222333444555');
+  assert.equal(gwActivity.name, 'Invokers');
+});
+
 
 

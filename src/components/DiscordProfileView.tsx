@@ -33,6 +33,11 @@ import {
   getDiscordAchievementCatalog,
   sanitizeHttpUrl,
 } from '../lib/questEngine';
+import {
+  getPresetFallbackAvatar,
+  getPresetFallbackBanner,
+  resolveLocalAssetUrl,
+} from '../lib/localAssets';
 import type {
   ActivityItem,
   DiscordOnlineStatus,
@@ -150,6 +155,19 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   const [searchCategory, setSearchCategory] = useState<SearchCategoryTab>('all');
   const [internetProfiles, setInternetProfiles] = useState<ProfileIdeaResult[]>([]);
   const [searchingProfiles, setSearchingProfiles] = useState(false);
+
+  useEffect(() => {
+    setAvatarUrlInput('');
+    setAvatarDataUri(null);
+    setBannerUrlInput('');
+    setBannerDataUri(null);
+    setProfileError(null);
+    setProfileMsg(null);
+    setProfileWarning(null);
+    setPreviewAvatarOverride(null);
+    setPreviewBannerOverride(null);
+    setPreviewAccentOverride(null);
+  }, [selectedAccount?.id]);
 
   useEffect(() => {
     const nextName =
@@ -905,7 +923,7 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     }`}
                   >
                     <img
-                      src={item.iconUrl}
+                      src={resolveLocalAssetUrl(item.iconUrl)}
                       alt={item.titleAr}
                       referrerPolicy="no-referrer"
                       onError={(e) => {
@@ -1027,10 +1045,16 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     className="sr-only"
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
+                      e.currentTarget.value = '';
                       if (!f) return;
-                      const data = await readFileAsDataUri(f);
-                      setAvatarDataUri(data);
-                      setPreviewAvatarOverride(data);
+                      try {
+                        setProfileError(null);
+                        const data = await readFileAsDataUri(f);
+                        setAvatarDataUri(data);
+                        setPreviewAvatarOverride(data);
+                      } catch (err) {
+                        setProfileError(err instanceof Error ? err.message : 'تعذر قراءة ملف الصورة.');
+                      }
                     }}
                   />
                 </label>
@@ -1063,10 +1087,16 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     className="sr-only"
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
+                      e.currentTarget.value = '';
                       if (!f) return;
-                      const data = await readFileAsDataUri(f);
-                      setBannerDataUri(data);
-                      setPreviewBannerOverride(data);
+                      try {
+                        setProfileError(null);
+                        const data = await readFileAsDataUri(f);
+                        setBannerDataUri(data);
+                        setPreviewBannerOverride(data);
+                      } catch (err) {
+                        setProfileError(err instanceof Error ? err.message : 'تعذر قراءة ملف البنر.');
+                      }
                     }}
                   />
                 </label>
@@ -1243,9 +1273,15 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   style={{ backgroundColor: preset.accentHex }}
                 >
                   <img
-                    src={preset.bannerUrl}
+                    src={resolveLocalAssetUrl(preset.bannerUrl) || getPresetFallbackBanner(preset.categoryId)}
                     alt={`بنر ${preset.titleAr}`}
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.dataset.fallbackApplied) return;
+                      img.dataset.fallbackApplied = '1';
+                      img.src = getPresetFallbackBanner(preset.categoryId);
+                    }}
                     className="h-full w-full object-cover"
                   />
                 </div>
@@ -1253,9 +1289,15 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 <div className="px-4 pb-4">
                   <div className="flex items-end justify-between -mt-8 mb-3 relative z-10">
                     <img
-                      src={preset.avatarUrl}
+                      src={resolveLocalAssetUrl(preset.avatarUrl) || getPresetFallbackAvatar(preset.categoryId)}
                       alt={preset.titleAr}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackApplied) return;
+                        img.dataset.fallbackApplied = '1';
+                        img.src = getPresetFallbackAvatar(preset.categoryId);
+                      }}
                       className="h-16 w-16 rounded-full object-cover border-4 border-black bg-[#0A0A0A] shrink-0"
                     />
                     <span className="text-[11px] text-zinc-300 bg-[#0A0A0A]/95 border border-white/10 px-2.5 py-1 rounded-md">
@@ -1397,9 +1439,15 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     style={{ backgroundColor: preset.accentHex }}
                   >
                     <img
-                      src={preset.bannerUrl}
+                      src={resolveLocalAssetUrl(preset.bannerUrl) || getPresetFallbackBanner(preset.categoryId)}
                       alt={`بنر ${preset.titleAr}`}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackApplied) return;
+                        img.dataset.fallbackApplied = '1';
+                        img.src = getPresetFallbackBanner(preset.categoryId);
+                      }}
                       className="h-full w-full object-cover"
                     />
                   </div>
@@ -1407,9 +1455,15 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                   <div className="px-4 pb-4">
                     <div className="flex items-end justify-between -mt-8 mb-3 relative z-10">
                       <img
-                        src={preset.avatarUrl}
+                        src={resolveLocalAssetUrl(preset.avatarUrl) || getPresetFallbackAvatar(preset.categoryId)}
                         alt={preset.titleAr}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (img.dataset.fallbackApplied) return;
+                          img.dataset.fallbackApplied = '1';
+                          img.src = getPresetFallbackAvatar(preset.categoryId);
+                        }}
                         className="h-16 w-16 rounded-full object-cover border-4 border-black bg-[#0A0A0A] shrink-0"
                       />
                       <span className="text-[11px] text-zinc-300 bg-[#0A0A0A]/95 border border-white/10 px-2.5 py-1 rounded-md">
@@ -1602,9 +1656,15 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     <div className="h-24 w-full bg-[#141414] relative overflow-hidden">
                       {item.bannerUrl ? (
                         <img
-                          src={item.bannerUrl}
+                          src={resolveLocalAssetUrl(item.bannerUrl) || getPresetFallbackBanner(item.category)}
                           alt={`بنر ${item.title}`}
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.dataset.fallbackApplied) return;
+                            img.dataset.fallbackApplied = '1';
+                            img.src = getPresetFallbackBanner(item.category);
+                          }}
                           className="h-full w-full object-cover"
                         />
                       ) : (
@@ -1620,9 +1680,15 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                     <div className="px-4 pb-3">
                       <div className="flex items-end justify-between -mt-7 mb-2 relative z-10">
                         <img
-                          src={item.avatarUrl}
+                          src={resolveLocalAssetUrl(item.avatarUrl) || getPresetFallbackAvatar(item.category)}
                           alt={item.title}
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.dataset.fallbackApplied) return;
+                            img.dataset.fallbackApplied = '1';
+                            img.src = getPresetFallbackAvatar(item.category);
+                          }}
                           className="h-14 w-14 rounded-full object-cover border-4 border-black bg-[#141414] shrink-0"
                         />
                         {safeSource && (

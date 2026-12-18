@@ -24,6 +24,7 @@ import {
   resolveActiveScheduledActivities,
   validateDiscordTokenFormat,
 } from '../lib/questEngine';
+import { FALLBACK_QUEST_COVER, resolveLocalAssetUrl } from '../lib/localAssets';
 import type {
   ManagedAccountSummary,
   PresenceConfig,
@@ -420,19 +421,22 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
         )}
       </section>
 
-      {/* 4-Column KPI Strip */}
-      <section aria-label="ملخص المهام الحقيقية" className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
+      {/* Unified 4-Column Connected KPI Strip */}
+      <section
+        aria-label="ملخص المهام الحقيقية"
+        className="rounded-2xl border border-white/12 overflow-hidden grid grid-cols-2 xl:grid-cols-4 gap-px bg-white/10"
+      >
+        <div className="bg-[#0A0A0A] p-5">
           <p className="text-xs text-zinc-400">مهام غير منجزة</p>
-          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
+          <p className="mt-2 font-mono-tabular text-2xl font-bold text-white">
             {counts.incomplete}
           </p>
           <p className="mt-1 text-xs text-zinc-400">على حساب {selectedAccount.username}</p>
         </div>
 
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
+        <div className="bg-[#0A0A0A] p-5">
           <p className="text-xs text-zinc-400">قيد الإنجاز الآن</p>
-          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
+          <p className="mt-2 font-mono-tabular text-2xl font-bold text-white">
             {counts.running}
           </p>
           <p className="mt-1 text-xs text-zinc-400">
@@ -440,15 +444,15 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5">
+        <div className="bg-[#0A0A0A] p-5">
           <p className="text-xs text-zinc-400">مهام منجزة</p>
-          <p className="mt-2 font-mono-tabular text-2xl font-semibold text-white">
+          <p className="mt-2 font-mono-tabular text-2xl font-bold text-white">
             {counts.completed}
           </p>
           <p className="mt-1 text-xs text-zinc-400">مكتملة على حسابك</p>
         </div>
 
-        <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col justify-between">
+        <div className="bg-[#0A0A0A] p-5 flex flex-col justify-between">
           <div>
             <p className="text-xs text-zinc-400">الحالات المخصصة النشطة</p>
             <p className="mt-2 text-sm font-semibold text-white truncate">
@@ -466,7 +470,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           <button
             type="button"
             onClick={onGoPresence}
-            className="mt-1 text-right text-xs text-white hover:underline truncate"
+            className="mt-1 text-right text-xs text-zinc-300 hover:text-white hover:underline truncate"
           >
             {activePresenceList.length > 0
               ? activePresenceList.map((a) => a.name).join(' · ')
@@ -756,7 +760,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                 <div>
                   <div className="relative h-44 w-full bg-[#141414] overflow-hidden">
                     <img
-                      src={quest.coverImage}
+                      src={resolveLocalAssetUrl(quest.coverImage) || FALLBACK_QUEST_COVER}
                       alt={quest.gameTitle}
                       referrerPolicy="no-referrer"
                       onError={(e) => {
@@ -771,7 +775,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                         img.src =
                           quest.gameTileUrl && quest.gameTileUrl !== img.src
                             ? quest.gameTileUrl
-                            : '/src/assets/images/quest_tactical_arena_1796928690834.jpg';
+                            : FALLBACK_QUEST_COVER;
                       }}
                       className="h-full w-full object-cover"
                     />
@@ -837,7 +841,9 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                     </div>
 
                     {quest.lastError && (
-                      <p className="text-xs text-amber-400">{quest.lastError}</p>
+                      <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 leading-relaxed">
+                        {quest.lastError}
+                      </div>
                     )}
 
                     <div className="space-y-2">
@@ -881,9 +887,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       ? 'تم استيفاء المطلوب على حسابك'
                       : isRunning
                         ? 'يرسل نبضات طبيعية آمنة إلى ديسكورد'
-                        : quest.enrolled
-                          ? 'مسجّل وجاهز للتشغيل'
-                          : 'سيتم التسجيل والإنجاز تلقائياً'}
+                        : quest.lastError
+                          ? 'انقر إعادة المحاولة أو دع الطابور الآمن يكمل المهام الأخرى'
+                          : quest.enrolled
+                            ? 'مسجّل وجاهز للتشغيل'
+                            : 'سيتم التسجيل والإنجاز تلقائياً'}
                   </span>
 
                   {isCompleted ? (

@@ -223,34 +223,40 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Diagnostic Action Strip */}
+      {/* Top Command Header */}
       <motion.section
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-        className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+        className="rounded-2xl bg-[#0A0A0A] border border-white/12 p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
       >
         <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="font-display text-base font-bold text-white">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-display text-lg font-bold text-white">
               {isDarkHussein
                 ? 'نظرة دارك حسين الشاملة — مركز القيادة الموحد'
-                : 'مركز قيادة ديميت — النظرة الشاملة'}
+                : 'مركز قيادة Damnit — النظرة الشاملة'}
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/8 px-2 py-0.5 text-[11px] font-semibold text-white">
-              <span className="h-1.5 w-1.5 rounded-full bg-white damnit-live-dot" aria-hidden="true" />
-              متصل أونلاين 24/7 · فويس AFK 24/7
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  readyAccounts.length > 0 ? 'bg-white damnit-live-dot' : 'bg-zinc-500'
+                }`}
+                aria-hidden="true"
+              />
+              {readyAccounts.length > 0 && anyVoiceActive
+                ? 'أونلاين + فويس 24/7'
+                : readyAccounts.length > 0
+                  ? 'أونلاين 24/7'
+                  : 'بانتظار ربط الحساب'}
             </span>
             {ownerEmail && (
-              <span
-                dir="ltr"
-                className="text-[11px] font-mono text-zinc-300 border border-white/12 bg-black px-2 py-0.5 rounded-md"
-              >
-                {ownerEmail}
+              <span dir="ltr" className="text-[11px] font-mono text-zinc-400">
+                · {ownerEmail}
               </span>
             )}
-            <span className="text-[11px] font-medium text-zinc-400">
-              خزنة {security?.cipherSuite || 'AES-256'} · درع الليميت
+            <span className="text-[11px] font-mono text-zinc-500" dir="ltr">
+              · {security?.cipherSuite || 'AES-256'}
             </span>
           </div>
           <p className="text-xs text-zinc-400">
@@ -290,9 +296,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       )}
 
-      {/* 4 Core KPI Cards */}
-      <section aria-label="ملخص الحالة الشاملة" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+      {/* Unified 4-Column Connected KPI Strip (EnzoCord Architecture) */}
+      <section
+        aria-label="ملخص الحالة الشاملة"
+        className="rounded-2xl border border-white/12 overflow-hidden grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-px bg-white/10"
+      >
+        <div className="bg-[#0A0A0A] p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>صحة اتصال ديسكورد 24/7</span>
             <Wifi
@@ -311,7 +320,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </p>
         </div>
 
-        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="bg-[#0A0A0A] p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>إنجاز المهام والكويستات</span>
             <CheckCircle2 className="h-4 w-4 text-white" aria-hidden="true" />
@@ -333,7 +342,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="bg-[#0A0A0A] p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>الحالة والبث الشخصي</span>
             <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
@@ -353,7 +362,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </p>
         </div>
 
-        <div className="surface-card rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-2">
+        <div className="bg-[#0A0A0A] p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>الشارة الصوتية وساعات البث</span>
             <Radio
@@ -635,23 +644,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </button>
       </section>
 
-      {/* Quick Module Shortcuts */}
-      <section aria-label="أقسام المنصة" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {moduleCards.map((card, idx) => (
-          <motion.button
+      {/* Quick Module Shortcuts (Unified EnzoCord Connected Matrix) */}
+      <section
+        aria-label="أقسام المنصة"
+        className="rounded-2xl border border-white/12 overflow-hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-px bg-white/10"
+      >
+        {moduleCards.map((card) => (
+          <button
             key={card.tab}
             type="button"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, delay: Math.min(idx * 0.04, 0.2) }}
             onClick={() => onSelectTab(card.tab)}
-            className="surface-card group rounded-xl bg-[#0A0A0A] border border-white/12 p-5 text-right hover:border-white/40 flex flex-col justify-between gap-4"
+            className="group bg-[#0A0A0A] hover:bg-[#111111] p-5 sm:p-6 text-right flex flex-col justify-between gap-4 transition-colors"
           >
             <div className="flex items-center justify-between gap-2 w-full">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 border border-white/15">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-black border border-white/12">
                 {card.icon}
               </span>
-              <span className="text-[11px] text-zinc-300 font-medium">
+              <span className="text-[11px] text-zinc-400 font-medium">
                 {card.badge}
               </span>
             </div>
@@ -666,7 +675,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">{card.desc}</p>
             </div>
-          </motion.button>
+          </button>
         ))}
       </section>
     </div>

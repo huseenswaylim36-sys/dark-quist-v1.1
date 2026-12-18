@@ -269,10 +269,10 @@ export interface RawDiscordQuest {
 }
 
 const KNOWN_TASK_PRIORITY: QuestType[] = [
-  'PLAY_ACTIVITY',
-  'ACHIEVEMENT_IN_ACTIVITY',
   'WATCH_VIDEO',
   'WATCH_VIDEO_ON_MOBILE',
+  'PLAY_ACTIVITY',
+  'ACHIEVEMENT_IN_ACTIVITY',
   'STREAM_ON_DESKTOP',
   'PLAY_ON_DESKTOP',
   'ACHIEVEMENT_IN_GAME',
@@ -518,22 +518,94 @@ export function isQuestAutoSolveEligible(
   return true;
 }
 
+export function getQuestAutoSolvePriority(type: QuestType): number {
+  switch (type) {
+    case 'WATCH_VIDEO':
+    case 'WATCH_VIDEO_ON_MOBILE':
+      return 1;
+    case 'PLAY_ACTIVITY':
+      return 2;
+    case 'ACHIEVEMENT_IN_ACTIVITY':
+      return 3;
+    case 'STREAM_ON_DESKTOP':
+      return 4;
+    case 'PLAY_ON_DESKTOP':
+    case 'ACHIEVEMENT_IN_GAME':
+    default:
+      return 5;
+  }
+}
+
+export function pickNextEligibleAutoQuest(
+  quests: DiscordQuest[],
+  includeDesktopPlay = false,
+  cooldownIds?: ReadonlySet<string>
+): DiscordQuest | null {
+  const candidates = quests.filter(
+    (q) =>
+      q.status === 'available' &&
+      isQuestAutoSolveEligible(q.type, includeDesktopPlay) &&
+      (!cooldownIds || !cooldownIds.has(q.id))
+  );
+  if (candidates.length === 0) return null;
+  candidates.sort(
+    (a, b) => getQuestAutoSolvePriority(a.type) - getQuestAutoSolvePriority(b.type)
+  );
+  return candidates[0] ?? null;
+}
+
 export function startAllIncompleteQuests(
   quests: DiscordQuest[],
   safeMode = true,
-  includeDesktopPlay = false
+  includeDesktopPlay = false,
+  cooldownIds?: ReadonlySet<string>
 ): DiscordQuest[] {
-  let startedAny = false;
+  if (safeMode) {
+    const picked = pickNextEligibleAutoQuest(quests, includeDesktopPlay, cooldownIds);
+    if (!picked) return quests;
+    return quests.map((quest) =>
+      quest.id === picked.id ? { ...quest, status: 'running', lastError: null } : quest
+    );
+  }
+
   return quests.map((quest) => {
-    if (quest.status !== 'available' || !isQuestAutoSolveEligible(quest.type, includeDesktopPlay)) {
+    if (
+      quest.status !== 'available' ||
+      !isQuestAutoSolveEligible(quest.type, includeDesktopPlay) ||
+      (cooldownIds && cooldownIds.has(quest.id))
+    ) {
       return quest;
     }
-    if (safeMode && startedAny) {
-      return quest;
-    }
-    startedAny = true;
     return { ...quest, status: 'running', lastError: null };
   });
+}
+
+export function pickRunningQuestActivityForPresence(
+  quests: DiscordQuest[],
+  nowMs: number = Date.now()
+): Record<string, unknown> | null {
+  const runningQuest = quests.find(
+    (q) =>
+      q.status === 'running' &&
+      (q.type === 'PLAY_ON_DESKTOP' ||
+        q.type === 'ACHIEVEMENT_IN_GAME' ||
+        q.type === 'STREAM_ON_DESKTOP')
+  );
+  if (!runningQuest) return null;
+
+  const gameName = (runningQuest.gameTitle || runningQuest.title || 'Discord Game').trim().slice(0, 128);
+  const startMs = Math.max(0, Math.floor(nowMs - runningQuest.progressSeconds * 1000));
+  const payload: Record<string, unknown> = {
+    id: `damnit-quest-${runningQuest.id}`,
+    name: gameName,
+    type: 0,
+    created_at: startMs,
+    timestamps: { start: startMs },
+  };
+  if (runningQuest.applicationId && validateSnowflake(runningQuest.applicationId)) {
+    payload.application_id = runningQuest.applicationId.trim();
+  }
+  return payload;
 }
 
 export function sanitizeHttpUrl(raw: string): string {

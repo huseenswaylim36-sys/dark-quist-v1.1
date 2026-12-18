@@ -20,6 +20,7 @@ import {
   formatDuration,
   validateSnowflake,
 } from '../lib/questEngine';
+import { STREAMING_BADGE_EMBLEM } from '../lib/localAssets';
 import type {
   AccountVoiceConfig,
   AppEngineState,
@@ -1098,7 +1099,7 @@ export const VoiceStreamView: React.FC<VoiceStreamViewProps> = ({
           <div className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
             <div className="flex items-center gap-4">
               <img
-                src="/src/assets/images/streaming_badge_emblem_1796928688834.jpg"
+                src={STREAMING_BADGE_EMBLEM}
                 alt="شارة الستريمنغ"
                 referrerPolicy="no-referrer"
                 className="h-16 w-16 rounded-xl object-cover border border-white/10 shrink-0"
