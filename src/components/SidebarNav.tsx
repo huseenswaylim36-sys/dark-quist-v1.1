@@ -53,6 +53,7 @@ interface SidebarNavProps {
   googleLoading?: boolean;
   authError?: string | null;
   onLinkGoogle?: () => void;
+  onCancelGoogleSignIn?: () => void;
   onSyncNow?: () => void;
   onSignOut: () => Promise<void>;
 }
@@ -77,6 +78,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   googleLoading = false,
   authError,
   onLinkGoogle,
+  onCancelGoogleSignIn,
   onSyncNow,
   onSignOut,
 }) => {
@@ -150,17 +152,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     },
     {
       id: 'tools',
-      label: 'أمان وإعدادات الحساب',
-      subtitle: 'الأمان · التطبيقات · الخصوصية · الخاص',
+      label: 'مركز الحساب والأدوات',
+      subtitle: 'فحص الحساب · الأشخاص · الخاص · التدوير',
       icon: <Wrench className="h-4 w-4 shrink-0" />,
     },
     {
       id: 'connect',
-      label: 'الحسابات واستضافة جافا',
+      label: 'الحسابات والخزنة والسكربتات',
       subtitle:
         accounts.length > 0 || bot.connected
           ? `${accounts.length} حساب · ${bot.connected ? 'بوت متصل' : 'بدون بوت'}`
-          : 'ربط الحسابات وتصدير Java',
+          : 'ربط الحسابات وسكربتات Node.js',
       icon: <PlugZap className="h-4 w-4 shrink-0" />,
     },
   ];
@@ -324,17 +326,29 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
         {cloudSyncStatus === 'discord-session' && onLinkGoogle && (
           <div className="space-y-2">
-            <button
-              type="button"
-              disabled={googleLoading}
-              onClick={onLinkGoogle}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/8 px-3 py-2 text-[11px] font-semibold text-white hover:bg-white/15 disabled:opacity-50 transition-colors"
-            >
-              {googleLoading && <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              <span>
-                {googleLoading ? 'جاري فتح نافذة جوجل...' : 'ربط جوجل للمزامنة السحابية بين الأجهزة'}
-              </span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={googleLoading}
+                onClick={onLinkGoogle}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/8 px-3 py-2 text-[11px] font-semibold text-white hover:bg-white/15 disabled:opacity-50 transition-colors"
+              >
+                {googleLoading && <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                <span>
+                  {googleLoading ? 'جاري فتح نافذة جوجل...' : 'ربط جوجل للمزامنة السحابية بين الأجهزة'}
+                </span>
+              </button>
+              {googleLoading && onCancelGoogleSignIn && (
+                <button
+                  type="button"
+                  onClick={onCancelGoogleSignIn}
+                  data-testid="cancel-google-sync-btn"
+                  className="rounded-lg border border-white/25 bg-black px-2.5 py-2 text-[11px] font-semibold text-zinc-200 hover:bg-white/10 hover:text-white shrink-0"
+                >
+                  إلغاء
+                </button>
+              )}
+            </div>
             {authError && (
               <div
                 role="alert"

@@ -603,6 +603,56 @@ export function createDefaultActivityItem(
   };
 }
 
+export function createDefaultPresenceConfig(
+  overrides: Partial<PresenceConfig> = {}
+): PresenceConfig {
+  return {
+    active: false,
+    onlineStatus: 'online',
+    applyToAllAccounts: false,
+    scheduleMode: 'simultaneous',
+    timezone: 'Asia/Riyadh',
+    keepAlive247: true,
+    customStatusText: '',
+    customStatusEmoji: '',
+    activities: [
+      createDefaultActivityItem(0),
+      createDefaultActivityItem(2),
+      createDefaultActivityItem(3),
+      createDefaultActivityItem(1),
+      createDefaultActivityItem(5),
+    ],
+    startedAt: null,
+    ...overrides,
+  };
+}
+
+export function resolveAccountEffectivePresence(
+  accountPresences: Record<string, PresenceConfig> | undefined,
+  globalPresence: PresenceConfig,
+  accountId?: string | null
+): PresenceConfig {
+  if (!globalPresence.applyToAllAccounts && accountId && accountPresences?.[accountId]) {
+    const specific = accountPresences[accountId];
+    return {
+      ...createDefaultPresenceConfig(),
+      ...specific,
+      activities:
+        Array.isArray(specific.activities) && specific.activities.length > 0
+          ? specific.activities
+          : createDefaultPresenceConfig().activities,
+    };
+  }
+  return {
+    ...createDefaultPresenceConfig(),
+    ...globalPresence,
+    activities:
+      Array.isArray(globalPresence.activities) && globalPresence.activities.length > 0
+        ? globalPresence.activities
+        : createDefaultPresenceConfig().activities,
+  };
+}
+
 export function decodeDiscordPublicFlagsBadges(
   publicFlags: number,
   premiumType = 0
@@ -1705,24 +1755,8 @@ export function createInitialEngineState(): AppEngineState {
       reconnectCount: 0,
       lastHeartbeatAt: null,
     },
-    presence: {
-      active: false,
-      onlineStatus: 'online',
-      applyToAllAccounts: false,
-      scheduleMode: 'simultaneous',
-      timezone: 'Asia/Riyadh',
-      keepAlive247: true,
-      customStatusText: '',
-      customStatusEmoji: '',
-      activities: [
-        createDefaultActivityItem(0),
-        createDefaultActivityItem(2),
-        createDefaultActivityItem(3),
-        createDefaultActivityItem(1),
-        createDefaultActivityItem(5),
-      ],
-      startedAt: null,
-    },
+    presence: createDefaultPresenceConfig(),
+    accountPresences: {},
     statusRotator: {
       enabled: false,
       intervalSeconds: 60,

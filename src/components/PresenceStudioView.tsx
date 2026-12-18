@@ -32,6 +32,7 @@ import {
   getEffectiveDurationSeconds,
   getTimePartsInTimezone,
   isActivityTimerExpired,
+  resolveAccountEffectivePresence,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
 } from '../lib/questEngine';
@@ -57,6 +58,7 @@ interface PresenceStudioViewProps {
   accounts: ManagedAccountSummary[];
   selectedAccount: ManagedAccountSummary | null;
   presence: PresenceConfig;
+  accountPresences?: Record<string, PresenceConfig>;
   onSearchGames: (query: string) => Promise<DetectableGame[]>;
   onSearchMusic: (query: string) => Promise<MusicTrackResult[]>;
   onFetchRelatedMusic: (
@@ -257,6 +259,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   accounts,
   selectedAccount,
   presence,
+  accountPresences,
   onSearchGames,
   onSearchMusic,
   onFetchRelatedMusic,
@@ -270,34 +273,40 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   onBroadcastPresence,
   onGoConnect,
 }) => {
+  const effectivePresence = useMemo(
+    () => resolveAccountEffectivePresence(accountPresences, presence, selectedAccount?.id),
+    [accountPresences, presence, selectedAccount?.id]
+  );
+
   const [selectedTab, setSelectedTab] = useState<ActivityType>(() => {
-    const activeSlot = presence.activities.find((a) => a.enabled && a.name.trim());
+    const activeSlot = effectivePresence.activities.find((a) => a.enabled && a.name.trim());
     return activeSlot?.activityType ?? 0;
   });
   const [onlineStatus, setOnlineStatus] = useState<DiscordOnlineStatus>(
-    presence.onlineStatus || 'online'
+    effectivePresence.onlineStatus || 'online'
   );
   const [applyToAllAccounts, setApplyToAllAccounts] = useState(
     presence.applyToAllAccounts
   );
   const [scheduleMode, setScheduleMode] = useState<PresenceScheduleMode>(
-    presence.scheduleMode ?? 'simultaneous'
+    effectivePresence.scheduleMode ?? 'simultaneous'
   );
   const [timezone, setTimezone] = useState<string>(
-    () => presence.timezone || detectBrowserTimezone()
+    () => effectivePresence.timezone || detectBrowserTimezone()
   );
   const [keepAlive247, setKeepAlive247] = useState<boolean>(
-    () => presence.keepAlive247 !== false
+    () => effectivePresence.keepAlive247 !== false
   );
   const [customStatusText, setCustomStatusText] = useState<string>(
-    () => presence.customStatusText ?? ''
+    () => effectivePresence.customStatusText ?? ''
   );
   const [customStatusEmoji, setCustomStatusEmoji] = useState<string>(
-    () => presence.customStatusEmoji ?? ''
+    () => effectivePresence.customStatusEmoji ?? ''
   );
   const [activities, setActivities] = useState<ActivityItem[]>(() =>
-    mergePresenceActivities(presence.activities)
+    mergePresenceActivities(effectivePresence.activities)
   );
+  const [copySourceId, setCopySourceId] = useState<string>('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [gameQuery, setGameQuery] = useState('');
@@ -329,7 +338,8 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [assetWarningMsg, setAssetWarningMsg] = useState<string | null>(null);
 
-  const lastSyncedJsonRef = useRef<string>(JSON.stringify(presence));
+  const lastSyncedJsonRef = useRef<string>(JSON.stringify(effectivePresence));
+  const lastAccountIdRef = useRef<string | null>(selectedAccount?.id ?? null);
   const localDirtyRef = useRef<boolean>(false);
 
   // Tick every 1 second so Count-Up timers increment smoothly live in UI
@@ -339,19 +349,28 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
   }, []);
 
   useEffect(() => {
-    const serialized = JSON.stringify(presence);
-    if (serialized === lastSyncedJsonRef.current) return;
+    const currentAccId = selectedAccount?.id ?? null;
+    const switchedAccount = currentAccId !== lastAccountIdRef.current;
+    const serialized = JSON.stringify(effectivePresence);
+    if (!switchedAccount && serialized === lastSyncedJsonRef.current) return;
+
+    lastAccountIdRef.current = currentAccId;
     lastSyncedJsonRef.current = serialized;
-    if (localDirtyRef.current) return;
-    setOnlineStatus(presence.onlineStatus || 'online');
+    if (switchedAccount) {
+      localDirtyRef.current = false;
+    } else if (localDirtyRef.current) {
+      return;
+    }
+
+    setOnlineStatus(effectivePresence.onlineStatus || 'online');
     setApplyToAllAccounts(presence.applyToAllAccounts);
-    setScheduleMode(presence.scheduleMode ?? 'simultaneous');
-    if (presence.timezone) setTimezone(presence.timezone);
-    setKeepAlive247(presence.keepAlive247 !== false);
-    setCustomStatusText(presence.customStatusText ?? '');
-    setCustomStatusEmoji(presence.customStatusEmoji ?? '');
-    setActivities(mergePresenceActivities(presence.activities));
-  }, [presence]);
+    setScheduleMode(effectivePresence.scheduleMode ?? 'simultaneous');
+    if (effectivePresence.timezone) setTimezone(effectivePresence.timezone);
+    setKeepAlive247(effectivePresence.keepAlive247 !== false);
+    setCustomStatusText(effectivePresence.customStatusText ?? '');
+    setCustomStatusEmoji(effectivePresence.customStatusEmoji ?? '');
+    setActivities(mergePresenceActivities(effectivePresence.activities));
+  }, [effectivePresence, presence.applyToAllAccounts, selectedAccount?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -776,10 +795,41 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
     [activities, nowMs]
   );
 
+  const otherAccounts = useMemo(
+    () => accounts.filter((a) => a.id !== selectedAccount?.id),
+    [accounts, selectedAccount?.id]
+  );
+  const resolvedCopySourceId =
+    otherAccounts.some((a) => a.id === copySourceId)
+      ? copySourceId
+      : otherAccounts[0]?.id ?? '';
+
+  const handleCopyFromAccount = () => {
+    if (!resolvedCopySourceId) return;
+    const sourceAcc = accounts.find((a) => a.id === resolvedCopySourceId);
+    const sourcePresence = resolveAccountEffectivePresence(
+      accountPresences,
+      presence,
+      resolvedCopySourceId
+    );
+    localDirtyRef.current = true;
+    setOnlineStatus(sourcePresence.onlineStatus || 'online');
+    setScheduleMode(sourcePresence.scheduleMode ?? 'simultaneous');
+    if (sourcePresence.timezone) setTimezone(sourcePresence.timezone);
+    setKeepAlive247(sourcePresence.keepAlive247 !== false);
+    setCustomStatusText(sourcePresence.customStatusText ?? '');
+    setCustomStatusEmoji(sourcePresence.customStatusEmoji ?? '');
+    setActivities(mergePresenceActivities(sourcePresence.activities));
+    setErrorMsg(null);
+    setSavedMsg(
+      `تم نسخ حالة ونشاط «${sourceAcc?.globalName || sourceAcc?.username || 'الحساب'}» — اضغط حفظ وبث لتطبيقها على الحساب الحالي.`
+    );
+  };
+
   const previewActivities = useMemo(() => {
     return resolveActiveScheduledActivities(
       {
-        ...presence,
+        ...effectivePresence,
         active: true,
         onlineStatus,
         applyToAllAccounts,
@@ -789,7 +839,7 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
       },
       nowMs
     );
-  }, [presence, onlineStatus, applyToAllAccounts, scheduleMode, timezone, activities, nowMs]);
+  }, [effectivePresence, onlineStatus, applyToAllAccounts, scheduleMode, timezone, activities, nowMs]);
 
   const activeNowTypeSet = useMemo(
     () => new Set(previewActivities.map((a) => a.activityType)),
@@ -833,12 +883,24 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
       <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-5 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Timer className="h-4 w-4 text-white" aria-hidden="true" />
-              خيارات الحالات والمؤقت التصاعدي المباشر
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <Timer className="h-4 w-4 text-white" aria-hidden="true" />
+                خيارات الحالات والمؤقت التصاعدي المباشر
+              </h2>
+              <span
+                data-testid="presence-storage-target"
+                className="rounded-md border border-white/20 bg-white/8 px-2.5 py-0.5 text-[11px] font-medium text-white"
+              >
+                {applyToAllAccounts
+                  ? 'مطبق ومخزن لكل الحسابات'
+                  : selectedAccount
+                    ? `مخزن لحساب: ${selectedAccount.globalName || selectedAccount.username}`
+                    : 'معاينة محلية'}
+              </span>
+            </div>
             <p className="mt-1 text-xs text-zinc-400">
-              اختر النشاط لتخصيصه وتفعيله بعدّ تصاعدي أو مجدول بالوقت مع إمكانية الإيقاف بضغطة زر.
+              تُحفظ الحالة والنشاط لكل حساب على حدة (أو للجميع معاً) مع عدّ تصاعدي أو جدول زمني وإيقاف بضغطة زر.
             </p>
           </div>
 
@@ -863,6 +925,31 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 <PowerOff className="h-3.5 w-3.5" aria-hidden="true" />
                 إلغاء وفصل جميع المؤقتات
               </button>
+            )}
+
+            {otherAccounts.length > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-black px-2 py-1">
+                <select
+                  aria-label="نسخ الحالة والنشاط من حساب آخر"
+                  value={resolvedCopySourceId}
+                  onChange={(e) => setCopySourceId(e.target.value)}
+                  className="bg-transparent text-[11px] text-white focus:outline-none max-w-[140px]"
+                >
+                  {otherAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id} className="bg-black text-white">
+                      {acc.globalName || acc.username}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleCopyFromAccount}
+                  data-testid="copy-presence-from-account-btn"
+                  className="rounded bg-white/12 hover:bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap"
+                >
+                  نسخ حالة ونشاط
+                </button>
+              </div>
             )}
 
             {accounts.length === 0 && (
@@ -1180,6 +1267,33 @@ export const PresenceStudioView: React.FC<PresenceStudioViewProps> = ({
                 stateText: 'تعالوا الدردشة',
                 customEmoji: '🔴',
                 customText: 'مباشر الآن 24/7',
+              },
+              {
+                label: 'منافسة بطولة',
+                type: 5 as ActivityType,
+                name: 'Valorant Premier Cup',
+                details: 'Grand Finals',
+                stateText: 'Top Seed · Live',
+                customEmoji: '🏆',
+                customText: 'في وضع البطولات',
+              },
+              {
+                label: 'ستريم لو-فاي 24/7',
+                type: 2 as ActivityType,
+                name: 'Lofi Midnight Radio',
+                details: 'Chill Beats Studio',
+                stateText: 'Focus 24/7',
+                customEmoji: '🌙',
+                customText: 'مزاج ليلي هادئ',
+              },
+              {
+                label: 'وضع التركيز والصمت',
+                type: 0 as ActivityType,
+                name: 'Deep Focus Session',
+                details: 'Private Workspace',
+                stateText: 'DND Active',
+                customEmoji: '🖤',
+                customText: 'تركيز عالٍ الآن',
               },
             ].map((preset) => (
               <button

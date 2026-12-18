@@ -13,6 +13,7 @@ import {
   computeRateLimitBackoffMs,
   computeStreamingBadgeState,
   createDefaultActivityItem,
+  createDefaultPresenceConfig,
   createInitialEngineState,
   decodeDiscordPublicFlagsBadges,
   decodeDiscordSnowflakeTimestamp,
@@ -32,6 +33,7 @@ import {
   isQuestAutoSolveEligible,
   parseDiscordInviteCode,
   parseDiscordQuestsResponse,
+  resolveAccountEffectivePresence,
   resolveAccountRole,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -40,9 +42,12 @@ import {
   validateDiscordTokenFormat,
   validateSnowflake,
 } from './questEngine';
-import { generateDecoratedNames, PROFILE_PRESET_IDEAS } from './nameDecorator';
+import {
+  generateDecoratedNames,
+  generateUnlimitedProfilePresets,
+  PROFILE_PRESET_IDEAS,
+} from './nameDecorator';
 import { buildZipBytes } from './zipBuilder';
-import { generateJavaHostFiles } from './javaHostGenerator';
 import {
   buildProfileBackupScopeKey,
   clearOwnerVaultTokens,
@@ -403,12 +408,17 @@ test('decodeDiscordPublicFlagsBadges, deriveAdditionalDiscordBadges, and getDisc
     )
   );
 
-  const init = createInitialEngineState();
-  const javaFiles = generateJavaHostFiles(init.voiceConfig, init.presence);
-  assert.equal(javaFiles.some((f) => f.path.endsWith('Main.java')), true);
-  assert.equal(javaFiles.some((f) => f.path === 'pom.xml'), true);
+  const unlimitedBatchA = generateUnlimitedProfilePresets(0, 'all', 8);
+  const unlimitedBatchB = generateUnlimitedProfilePresets(1, 'anime', 6);
+  assert.equal(unlimitedBatchA.length, 8);
+  assert.equal(unlimitedBatchB.length, 6);
+  assert.notEqual(unlimitedBatchA[0].id, unlimitedBatchB[0].id);
+  assert.ok(unlimitedBatchB.every((p) => p.categoryId === 'anime' && p.avatarUrl && p.bannerUrl));
 
-  const zipBytes = buildZipBytes(javaFiles);
+  const zipBytes = buildZipBytes([
+    { path: 'damnit-config.json', content: JSON.stringify({ ok: true }) },
+    { path: 'README.txt', content: 'Damnit Archive' },
+  ]);
   assert.equal(zipBytes[0], 0x50);
   assert.equal(zipBytes[1], 0x4b);
   assert.equal(zipBytes[2], 0x03);
@@ -1048,4 +1058,55 @@ test('computeRateLimitBackoffMs calculates proactive header backoff and 429 retr
   assert.equal(computeRateLimitBackoffMs(null, null, 12.5), 14500);
   assert.equal(computeRateLimitBackoffMs(null, null, 999), 300000);
 });
+
+test('resolveAccountEffectivePresence isolates per-account presence and persists across workspaceStore', () => {
+  const init = createInitialEngineState();
+  const customA = createDefaultPresenceConfig({
+    active: true,
+    onlineStatus: 'dnd',
+    customStatusText: 'Account A Custom',
+  });
+  const customB = createDefaultPresenceConfig({
+    active: true,
+    onlineStatus: 'idle',
+    customStatusText: 'Account B Custom',
+  });
+  const accountPresences = {
+    '111111111111111111': customA,
+    '222222222222222222': customB,
+  };
+
+  assert.equal(
+    resolveAccountEffectivePresence(accountPresences, init.presence, '111111111111111111').customStatusText,
+    'Account A Custom'
+  );
+  assert.equal(
+    resolveAccountEffectivePresence(accountPresences, init.presence, '222222222222222222').onlineStatus,
+    'idle'
+  );
+
+  const overrideAll = { ...init.presence, applyToAllAccounts: true, customStatusText: 'Broadcast All' };
+  assert.equal(
+    resolveAccountEffectivePresence(accountPresences, overrideAll, '111111111111111111').customStatusText,
+    'Broadcast All'
+  );
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'damnit-acc-presence-'));
+  try {
+    const ownerKey = 'fb:test-owner-presences';
+    const nextState = {
+      ...init,
+      selectedAccountId: '111111111111111111',
+      presence: customA,
+      accountPresences,
+    };
+    assert.equal(saveOwnerPreferences(ownerKey, nextState, tempDir), true);
+    const loaded = loadOwnerPreferences(ownerKey, tempDir);
+    assert.equal(loaded.accountPresences?.['111111111111111111']?.customStatusText, 'Account A Custom');
+    assert.equal(loaded.accountPresences?.['222222222222222222']?.onlineStatus, 'idle');
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 

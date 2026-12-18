@@ -10,17 +10,15 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Gauge,
-  KeyRound,
   Layers,
   ListChecks,
   Lock,
   Radio,
-  Shield,
   ShieldCheck,
   Sparkles,
   UserSearch,
   Users,
+  Wand2,
   Webhook,
   X,
   Zap,
@@ -33,6 +31,7 @@ interface AuthGateViewProps {
   authError: string | null;
   discordStatus: DiscordOAuthStatus;
   onSignInGoogle: () => Promise<void>;
+  onCancelGoogleSignIn?: () => void;
   onDiscordConnected: () => Promise<void>;
 }
 
@@ -149,52 +148,28 @@ const EXAMPLE_TABS: ExampleShowcaseItem[] = [
 
 const POWER_TOOLS_SHOWCASE: PowerToolFeatureCard[] = [
   {
-    id: 'security_score',
-    title: 'تقييم أمان الحساب وكشف المخاطر',
-    tag: 'Security Audit',
-    summary: 'مقياس أمان 0-100 يفحص التحقق الثنائي 2FA، البريد، الهاتف، والتطبيقات الخطرة.',
+    id: 'account_presences',
+    title: 'تخزين الحالة والنشاط لكل حساب',
+    tag: 'Per-Account Presence',
+    summary: 'حفظ حالة الأونلاين والـ Custom Status والأنشطة بشكل مستقل لكل حساب أو نسخها بضغطة زر.',
     details: [
-      'تقييم شامل لحالة التحقق الثنائي 2FA وتوثيق البريد الإلكتروني ورقم الهاتف.',
-      'تنبيهات فورية لأي تطبيقات خارجية تملك صلاحية إدخالك سيرفرات (guilds.join).',
-      'توصيات واضحة لرفع أمان حسابك الشخصي إلى 100/100.',
+      'إعداد مختلف لكل حساب ديسكورد يُحفظ تلقائياً في السحابة وفي الجلسة المشفرة.',
+      'زر نسخ فوري لنقل الحالة والنشاط من أي حساب مربوط إلى آخر دون إعادة الكتابة.',
+      'مزامنة حية مع البوابة 24/7 مع إمكانية التطبيق على كل الحسابات أو حساب محدد.',
     ],
-    icon: <ShieldCheck className="h-4 w-4 text-white" aria-hidden="true" />,
+    icon: <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />,
   },
   {
-    id: 'oauth_apps',
-    title: 'التطبيقات المصرحة وسحب الصلاحيات',
-    tag: 'OAuth2 Apps',
-    summary: 'استعراض كل البوتات والتطبيقات المرتبطة بحسابك وإلغاء أي تطبيق مشبوه فوراً.',
+    id: 'unlimited_profiles',
+    title: 'بروفايلات جاهزة ومولّد لا محدود',
+    tag: 'Infinite Profiles',
+    summary: 'تبويبات منظمة للبروفايل والشارات مع مولّد لا محدود للصور والبنرات والأسماء المزخرفة.',
     details: [
-      'عرض اسم كل تطبيق وصلاحياته الدقيقة الممنوحة على حسابك الشخصي.',
-      'تمييز الصلاحيات الحساسة مثل قراءة بريدك أو ضمك لسيرفرات تلقائياً.',
-      'سحب التصريح بضغطة زر لتنظيف حسابك وحمايته من الاختراق.',
+      'توليد دفعات جديدة لا محدودة من البروفايلات (ألعاب، أنمي، مسلسلات، فاخر أبيض وأسود).',
+      'معاينة فورية وحفظ نسخة احتياطية كاملة لبروفايلك السابق قبل كل تغيير على ديسكورد.',
+      'تحميل مباشر للصور والبنرات 4K وبحث موسّع عبر مصادر ديسكورد وWallhaven وAniList.',
     ],
-    icon: <KeyRound className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'active_sessions',
-    title: 'الأجهزة النشطة وطرد الجلسات',
-    tag: 'Devices Audit',
-    summary: 'كشف جميع الهواتف والأجهزة المسجلة دخول على حسابك وتسجيل خروج أي جهاز عن بُعد.',
-    details: [
-      'عرض نظام التشغيل والمنصة وموقع الاتصال التقريبي وآخر وقت نشاط.',
-      'تسجيل خروج أي جلسة غير معروفة أو مشبوهة عن بُعد بضغطة واحدة.',
-      'مراقبة فورية لتأمين حسابك دون الحاجة لتغيير التوكن يدوياً.',
-    ],
-    icon: <Shield className="h-4 w-4 text-white" aria-hidden="true" />,
-  },
-  {
-    id: 'live_settings',
-    title: 'إعدادات الحساب والخصوصية الحية',
-    tag: 'Privacy & Status',
-    summary: 'تعديل الحالة (Online/DND/Idle)، وضع المطور، خصوصية الخاص، وحالة الثبات المباشرة.',
-    details: [
-      'تحكم مباشر في حالة الظهور الأونلاين على ديسكورد مع تثبيتها 24/7.',
-      'تفعيل أو إيقاف رسائل الخاص من أعضاء السيرفرات ووضع المطور Developer Mode.',
-      'حفظ ومزامنة مباشرة مع خوادم ديسكورد فور التعديل.',
-    ],
-    icon: <Gauge className="h-4 w-4 text-white" aria-hidden="true" />,
+    icon: <Wand2 className="h-4 w-4 text-white" aria-hidden="true" />,
   },
   {
     id: 'people_mutuals',
@@ -287,7 +262,7 @@ const POWER_TOOLS_SHOWCASE: PowerToolFeatureCard[] = [
     summary: 'نافذة منبثقة تفاعلية للقفز بين أقسام حسابك أو تثبيت اتصال 24/7 فوراً.',
     details: [
       'تفتح من الزر العلوي أو باختصار لوحة المفاتيح Ctrl + K.',
-      'انتقال سلس برسوم Spring Pop-up إلى المهام، الصوت، البروفايل، أو أمان الحساب.',
+      'انتقال سلس برسوم Spring Pop-up إلى المهام، الصوت، البروفايل، أو مركز الأدوات.',
       'تشغيل فحص وإعادة وصل الحسابات أونلاين والصوت 24/7 بضغطة واحدة.',
     ],
     icon: <Zap className="h-4 w-4 text-white" aria-hidden="true" />,
@@ -298,6 +273,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   googleLoading,
   authError,
   onSignInGoogle,
+  onCancelGoogleSignIn,
   onDiscordConnected,
 }) => {
   const [discordLoading, setDiscordLoading] = useState(false);
@@ -450,8 +426,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             <a href="#power-tools" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               أدوات الحساب الشخصي
             </a>
-            <a href="#security" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              الأمان والحسابات
+            <a href="#cloud-vault" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+              الحفظ السحابي والحسابات
             </a>
           </nav>
 
@@ -548,7 +524,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 ديميت لإدارة حسابك الشخصي أونلاين وفويس 24/7.
               </h1>
               <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-2xl mx-auto">
-                تثبيت الأونلاين والروم الصوتي AFK معاً 24 ساعة، فحص وحل الكويستات كل 30 ثانية، تقييم أمان الحساب ومراجعة الأجهزة والتطبيقات، مع حفظ سحابي مشفر عبر جوجل وديسكورد.
+                تثبيت الأونلاين والروم الصوتي AFK معاً 24 ساعة، فحص وحل الكويستات كل 30 ثانية، تخصيص حالة مستقلة وبروفايلات لا محدودة لكل حساب، مع حفظ سحابي مشفر عبر جوجل وديسكورد.
               </p>
             </motion.div>
 
@@ -598,28 +574,40 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </motion.button>
 
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -2, scale: 1.01 }}
-                  whileTap={{ scale: 0.98 }}
-                  data-testid="login-google-firebase"
-                  disabled={googleLoading || discordLoading}
-                  onClick={() => void onSignInGoogle()}
-                  className="w-full flex items-center justify-between gap-2.5 rounded-xl border border-white/22 bg-black text-white hover:bg-white/10 disabled:opacity-50 px-4 py-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  <span className="flex items-center gap-2 min-w-0 truncate">
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                      <path
-                        fill="currentColor"
-                        d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
-                      />
-                    </svg>
-                    <span className="truncate">
-                      {googleLoading ? 'جاري الربط...' : 'دخول عبر جوجل السحابي'}
+                <div className="flex items-center gap-2">
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -2, scale: 1.01 }}
+                    whileTap={{ scale: 0.98 }}
+                    data-testid="login-google-firebase"
+                    disabled={googleLoading || discordLoading}
+                    onClick={() => void onSignInGoogle()}
+                    className="flex-1 flex items-center justify-between gap-2.5 rounded-xl border border-white/22 bg-black text-white hover:bg-white/10 disabled:opacity-50 px-4 py-3 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <span className="flex items-center gap-2 min-w-0 truncate">
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+                        <path
+                          fill="currentColor"
+                          d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"
+                        />
+                      </svg>
+                      <span className="truncate">
+                        {googleLoading ? 'جاري الربط...' : 'دخول عبر جوجل السحابي'}
+                      </span>
                     </span>
-                  </span>
-                  <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
-                </motion.button>
+                    <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+                  </motion.button>
+                  {googleLoading && onCancelGoogleSignIn && (
+                    <button
+                      type="button"
+                      onClick={onCancelGoogleSignIn}
+                      data-testid="cancel-google-auth-btn"
+                      className="rounded-xl border border-white/25 bg-black px-3.5 py-3 text-xs font-semibold text-zinc-200 hover:bg-white/10 hover:text-white shrink-0"
+                    >
+                      إلغاء
+                    </button>
+                  )}
+                </div>
               </div>
 
               {authError && (
@@ -680,7 +668,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               whileHover={{ y: 2 }}
               className="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
             >
-              <span>استعرض حالة السيرفر وأدوات أمان حسابك بالأسفل</span>
+              <span>استعرض حالة السيرفر وأدوات حسابك بالأسفل</span>
               <ArrowDown className="h-3.5 w-3.5 text-white" aria-hidden="true" />
             </motion.button>
           </div>
@@ -991,10 +979,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             >
               <div className="space-y-2 max-w-2xl">
                 <p className="text-xs font-mono text-zinc-400 tracking-wider" dir="ltr">
-                  PERSONAL ACCOUNT SUITE · SECURITY &amp; 24/7 ENGINE
+                  PERSONAL ACCOUNT SUITE · 24/7 ENGINE
                 </p>
                 <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  أدوات حقيقية مخصصة لحسابك الشخصي وأمانه
+                  أدوات حقيقية مخصصة لحسابك الشخصي 24/7
                 </h2>
                 <p className="text-sm text-zinc-400">
                   اضغط على أي أداة لاستعراض مميزاتها بالتفصيل قبل تسجيل الدخول بحسابك.
@@ -1046,25 +1034,25 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           </div>
         </section>
 
-        {/* SECTION 5: Core Capabilities + Accounts & Security */}
-        <section id="security" className="scroll-mt-16 border-t border-white/10 bg-[#050505] py-16">
+        {/* SECTION 5: Core Capabilities + Accounts & Cloud Vault */}
+        <section id="cloud-vault" className="scroll-mt-16 border-t border-white/10 bg-[#050505] py-16">
           <div className="max-w-7xl mx-auto px-5 sm:px-8 space-y-10">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {[
                 {
                   icon: <Clock className="h-4 w-4 text-white" aria-hidden="true" />,
-                  title: 'أمان الحساب والخصوصية الحية',
-                  desc: 'فحص التطبيقات المصرحة، الجلسات النشطة على أجهزتك، تعديل إعدادات ديسكورد، وتنظيف الخاص.',
+                  title: 'الحالة والنشاط المستقل لكل حساب',
+                  desc: 'تخزين حالة الأونلاين والـ Custom Status والأنشطة لكل حساب على حدة مع نسخ الإعدادات بينها.',
                 },
                 {
                   icon: <Layers className="h-4 w-4 text-white" aria-hidden="true" />,
-                  title: 'البروفايل، الشارات، والنسخ الاحتياطي',
-                  desc: 'استعراض شاراتك وتعديل الاسم والبايو والأفاتار مع حفظ نسخة احتياطية قبل أي تغيير.',
+                  title: 'البروفايل، الشارات، والمولّد اللامحدود',
+                  desc: 'استعراض شاراتك، توليد بروفايلات جاهزة بلا حدود، وحفظ نسخة احتياطية قبل أي تغيير.',
                 },
                 {
-                  icon: <KeyRound className="h-4 w-4 text-white" aria-hidden="true" />,
-                  title: 'تصدير استضافة Java مستقلة',
-                  desc: 'احصل على مشروع Java 17 كامل مع لوحة تحكم لتشغيل بوتك وحساباتك على أي VPS.',
+                  icon: <Zap className="h-4 w-4 text-white" aria-hidden="true" />,
+                  title: 'خزنة .damnit وسكربتات Node.js',
+                  desc: 'حفظ التوكنات المشفرة AES-256 في نسخة محمولة مع سكربتات Node.js للتشغيل 24/7.',
                 },
               ].map((card, i) => (
                 <motion.article

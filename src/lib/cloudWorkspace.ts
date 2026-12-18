@@ -19,6 +19,7 @@ import type {
   AppEngineState,
   DiscordOAuthUser,
   DiscordOnlineStatus,
+  PresenceConfig,
   PresenceScheduleMode,
   ScheduledMessageTask,
   StatusRotatorConfig,
@@ -58,6 +59,7 @@ export interface CloudWorkspacePayload {
   voiceWatcherEnabled?: boolean;
   primaryAccountId?: string | null;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+  accountPresences?: Record<string, PresenceConfig>;
   statusRotator?: StatusRotatorConfig;
   alertConfig?: WebhookAlertConfig;
   scheduledMessages?: ScheduledMessageTask[];
@@ -98,6 +100,7 @@ interface EmbeddedWorkspaceMeta {
   includeDesktopPlayInAutoSolve?: boolean;
   voiceConnected?: boolean;
   accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
+  accountPresences?: Record<string, PresenceConfig>;
   statusRotator?: StatusRotatorConfig;
   alertConfig?: WebhookAlertConfig;
   scheduledMessages?: ScheduledMessageTask[];
@@ -120,27 +123,44 @@ export function extractDiscordIdFromToken(token: string): string | null {
   }
 }
 
+const aesKeyCache = new Map<string, Promise<CryptoKey>>();
+
 async function deriveUserAesKey(uid: string): Promise<CryptoKey> {
-  const enc = new TextEncoder();
-  const baseKey = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(`${uid}:${KEY_DERIVE_SALT}`),
-    'PBKDF2',
-    false,
-    ['deriveKey']
-  );
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt: enc.encode(KEY_DERIVE_SALT),
-      iterations: 60000,
-      hash: 'SHA-256',
-    },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const cached = aesKeyCache.get(uid);
+  if (cached) {
+    return cached;
+  }
+
+  const task = (async () => {
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(`${uid}:${KEY_DERIVE_SALT}`),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    return crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(KEY_DERIVE_SALT),
+        iterations: 60000,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  })();
+
+  aesKeyCache.set(uid, task);
+  try {
+    return await task;
+  } catch (err) {
+    aesKeyCache.delete(uid);
+    throw err;
+  }
 }
 
 async function derivePassphraseAesKey(
@@ -400,6 +420,7 @@ export function buildWorkspaceSnapshotFromState(state: AppEngineState): CloudWor
     voiceGoLiveEnabled: Boolean(state.voiceConfig.goLiveEnabled),
     voiceWatcherEnabled: Boolean(state.voiceConfig.watcherEnabled),
     accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
+    accountPresences: sanitizeAccountPresencesForFirestore(state.accountPresences),
     statusRotator: state.statusRotator,
     alertConfig: state.alertConfig,
     scheduledMessages: sanitizeScheduledMessagesForFirestore(state.scheduledMessages),
@@ -454,6 +475,36 @@ function sanitizeAccountVoiceConfigsForFirestore(
       selfDeaf: Boolean(cfg.selfDeaf),
       autoReconnect: cfg.autoReconnect !== false,
       goLiveEnabled: Boolean(cfg.goLiveEnabled),
+    };
+  }
+  return result;
+}
+
+function sanitizeAccountPresencesForFirestore(
+  configs: Record<string, PresenceConfig> | undefined
+): Record<string, PresenceConfig> {
+  if (!configs || typeof configs !== 'object') return {};
+  const result: Record<string, PresenceConfig> = {};
+  for (const [accountId, cfg] of Object.entries(configs).slice(0, 15)) {
+    if (!/^[0-9]{10,32}$/.test(accountId) || !cfg || typeof cfg !== 'object') continue;
+    const rawActs = Array.isArray(cfg.activities) ? cfg.activities.slice(0, 5) : [];
+    const safeActivities = rawActs.map((act) =>
+      sanitizeActivityForFirestore(act)
+    ) as unknown as ActivityItem[];
+    result[accountId] = {
+      active: Boolean(cfg.active),
+      onlineStatus:
+        cfg.onlineStatus === 'idle' || cfg.onlineStatus === 'dnd' || cfg.onlineStatus === 'invisible'
+          ? cfg.onlineStatus
+          : 'online',
+      applyToAllAccounts: Boolean(cfg.applyToAllAccounts),
+      scheduleMode: cfg.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
+      timezone: String(cfg.timezone || 'Asia/Riyadh').slice(0, 64),
+      keepAlive247: cfg.keepAlive247 !== false,
+      customStatusText: String(cfg.customStatusText || '').slice(0, 128),
+      customStatusEmoji: String(cfg.customStatusEmoji || '').slice(0, 16),
+      activities: safeActivities,
+      startedAt: typeof cfg.startedAt === 'string' ? cfg.startedAt.slice(0, 64) : null,
     };
   }
   return result;
@@ -540,6 +591,9 @@ function buildPresenceActivitiesWithMeta(state: AppEngineState): Array<Record<st
       includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
       voiceConnected: Boolean(state.voiceSession.connected),
       accountVoiceConfigs: sanitizeAccountVoiceConfigsForFirestore(state.accountVoiceConfigs),
+      ...(state.accountPresences && Object.keys(state.accountPresences).length > 0
+        ? { accountPresences: sanitizeAccountPresencesForFirestore(state.accountPresences) }
+        : {}),
       ...(state.statusRotator ? { statusRotator: state.statusRotator } : {}),
       ...(state.alertConfig ? { alertConfig: state.alertConfig } : {}),
       ...(safeScheduled.length > 0 ? { scheduledMessages: safeScheduled } : {}),
@@ -900,6 +954,10 @@ export async function ensureAndLoadCloudWorkspace(params: {
       meta.accountVoiceConfigs && typeof meta.accountVoiceConfigs === 'object'
         ? sanitizeAccountVoiceConfigsForFirestore(meta.accountVoiceConfigs)
         : fallbackState.accountVoiceConfigs,
+    accountPresences:
+      meta.accountPresences && typeof meta.accountPresences === 'object'
+        ? sanitizeAccountPresencesForFirestore(meta.accountPresences)
+        : fallbackState.accountPresences ?? {},
     statusRotator: meta.statusRotator ?? fallbackState.statusRotator,
     alertConfig: meta.alertConfig ?? fallbackState.alertConfig,
     scheduledMessages: sanitizeScheduledMessagesForFirestore(

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   Check,
@@ -10,6 +11,7 @@ import {
   Gamepad2,
   History,
   Image as ImageIcon,
+  Layers,
   Lock,
   Radio,
   RefreshCw,
@@ -22,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   generateDecoratedNames,
+  generateUnlimitedProfilePresets,
   PROFILE_PRESET_IDEAS,
   type ProfilePresetIdea,
 } from '../lib/nameDecorator';
@@ -78,6 +81,7 @@ interface DiscordProfileViewProps {
 type SearchCategoryTab = ProfileSearchCategory;
 type PresetCategoryTab = 'all' | 'luxury' | 'gaming' | 'anime' | 'video';
 type AchievementFilterTab = 'all' | 'unlocked';
+type ProfileSubTab = 'overview' | 'badges' | 'editor' | 'library';
 
 function readFileAsDataUri(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -125,8 +129,13 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
   const [previewBannerOverride, setPreviewBannerOverride] = useState<string | null>(null);
   const [previewAccentOverride, setPreviewAccentOverride] = useState<string | null>(null);
 
+  const [activeProfileTab, setActiveProfileTab] = useState<ProfileSubTab>('overview');
   const [achievementFilter, setAchievementFilter] = useState<AchievementFilterTab>('unlocked');
   const [presetCategory, setPresetCategory] = useState<PresetCategoryTab>('all');
+  const [unlimitedSeed, setUnlimitedSeed] = useState(1);
+  const [unlimitedPresets, setUnlimitedPresets] = useState<ProfilePresetIdea[]>(() =>
+    generateUnlimitedProfilePresets(1, 'all', 9)
+  );
 
   const [refreshing, setRefreshing] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -577,8 +586,79 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
             </p>
           )}
 
-          {/* Bio + Previous Profile Backups */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-white/12">
+          {/* Organized 4-Tab Sub-Navigation inside Profile & Badges */}
+          <div
+            role="tablist"
+            aria-label="أقسام البروفايل والشارات"
+            className="flex flex-wrap items-center gap-2 pt-4 pb-4 border-t border-b border-white/12"
+          >
+            {(
+              [
+                {
+                  id: 'overview' as const,
+                  label: `النبذة والنسخ (${backups.length})`,
+                  icon: <History className="h-3.5 w-3.5" aria-hidden="true" />,
+                },
+                {
+                  id: 'badges' as const,
+                  label: `الشارات والإنجازات (${unlockedCount})`,
+                  icon: <Award className="h-3.5 w-3.5" aria-hidden="true" />,
+                },
+                {
+                  id: 'editor' as const,
+                  label: 'تعديل البروفايل والزخرفة',
+                  icon: <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />,
+                },
+                {
+                  id: 'library' as const,
+                  label: 'البروفايلات اللامحدودة والبحث',
+                  icon: <Layers className="h-3.5 w-3.5" aria-hidden="true" />,
+                },
+              ]
+            ).map((tab) => {
+              const active = activeProfileTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveProfileTab(tab.id)}
+                  className={`relative inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap overflow-hidden ${
+                    active
+                      ? 'text-black'
+                      : 'bg-black border border-white/12 text-zinc-300 hover:text-white hover:border-white/30'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="profileSubTabBg"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-white"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-2">
+                    {tab.icon}
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeProfileTab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="pt-5"
+            >
+              {activeProfileTab === 'overview' && (
+                /* Bio + Previous Profile Backups */
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 space-y-2">
               <h3 className="text-xs font-semibold text-zinc-300">النبذة التعريفية (Bio)</h3>
               <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line bg-black border border-white/12 rounded-lg p-3.5 min-h-[82px]">
@@ -641,9 +721,11 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               )}
             </div>
           </div>
+              )}
 
-          {/* Complete Discord Achievements, Gaming Hours & Streaming Badges Section */}
-          <div className="mt-6 pt-5 border-t border-white/12 space-y-5">
+              {activeProfileTab === 'badges' && (
+                /* Complete Discord Achievements, Gaming Hours & Streaming Badges Section */
+                <div className="space-y-5">
             {/* Gaming & Streaming Hours Badge Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-xl bg-black border border-white/10 p-4 flex items-center gap-3.5">
@@ -852,10 +934,14 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 ))}
             </div>
           </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </section>
 
       {/* Section 2: Name Decorator, Custom Avatar/Banner & Direct Discord Account Update */}
+      {activeProfileTab === 'editor' && (
       <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
         <div>
           <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
@@ -1082,17 +1168,20 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           ))}
         </div>
       </section>
+      )}
 
-      {/* Section 3: Curated Ready-Made Real Profiles from Official & 4K Sources */}
+      {/* Section 3: Curated + Unlimited Generated Profiles & External Search */}
+      {activeProfileTab === 'library' && (
+      <div className="space-y-6">
       <section className="rounded-xl bg-[#0A0A0A] border border-white/12 p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
-              بروفايلات أصلية وفخمة جاهزة ({filteredPresets.length})
+              بروفايلات أصلية وفخمة جاهزة ({filteredPresets.length} + {unlimitedPresets.length} مولّد)
             </h2>
             <p className="mt-1 text-xs text-zinc-400">
-              مجموعة مختارة من أعمال Wallhaven 4K وSteam وRiot Games وAniList وTVMaze — يمكنك تفعيلها مباشرة أو تحميل الصورة والبنر على جهازك.
+              مجموعة مختارة من أعمال Wallhaven 4K وSteam وRiot Games وAniList وTVMaze + مولّد بروفايلات لا محدود جاهز للتفعيل أو التحميل.
             </p>
           </div>
 
@@ -1115,7 +1204,12 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={presetCategory === tab.id}
-                onClick={() => setPresetCategory(tab.id)}
+                onClick={() => {
+                  setPresetCategory(tab.id);
+                  const nextSeed = unlimitedSeed + 1;
+                  setUnlimitedSeed(nextSeed);
+                  setUnlimitedPresets(generateUnlimitedProfilePresets(nextSeed, tab.id, 9));
+                }}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                   presetCategory === tab.id
                     ? 'bg-white text-black'
@@ -1244,6 +1338,161 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
               </div>
             </article>
           ))}
+        </div>
+
+        {/* Unlimited Profile Presets Generator Section */}
+        <div className="pt-6 border-t border-white/12 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                <Wand2 className="h-4 w-4 text-white" aria-hidden="true" />
+                مولّد البروفايلات الجاهزة بلا حدود ({unlimitedPresets.length} قالب جاهز حالياً)
+              </h3>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                اضغط لتوليد دفعات جديدة غير محدودة من البروفايلات (اسم مزخرف + بايو + صورة + بنر + نشاط مخصص) حسب التصنيف المختار.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="generate-unlimited-profiles-btn"
+                onClick={() => {
+                  const nextSeed = unlimitedSeed + 1;
+                  setUnlimitedSeed(nextSeed);
+                  setUnlimitedPresets((prev) => [
+                    ...generateUnlimitedProfilePresets(nextSeed, presetCategory, 9),
+                    ...prev,
+                  ]);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200 whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                توليد بروفايلات جديدة بلا حدود
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextSeed = unlimitedSeed + 1;
+                  setUnlimitedSeed(nextSeed);
+                  setUnlimitedPresets(generateUnlimitedProfilePresets(nextSeed, presetCategory, 9));
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-black px-3 py-2 text-xs font-medium text-zinc-200 hover:text-white whitespace-nowrap"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                دفعة جديدة فقط
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {unlimitedPresets.map((preset) => (
+              <article
+                key={preset.id}
+                data-testid={`unlimited-profile-${preset.id}`}
+                className="rounded-xl bg-black border border-white/12 overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div
+                    className="h-24 w-full relative overflow-hidden"
+                    style={{ backgroundColor: preset.accentHex }}
+                  >
+                    <img
+                      src={preset.bannerUrl}
+                      alt={`بنر ${preset.titleAr}`}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+
+                  <div className="px-4 pb-4">
+                    <div className="flex items-end justify-between -mt-8 mb-3 relative z-10">
+                      <img
+                        src={preset.avatarUrl}
+                        alt={preset.titleAr}
+                        referrerPolicy="no-referrer"
+                        className="h-16 w-16 rounded-full object-cover border-4 border-black bg-[#0A0A0A] shrink-0"
+                      />
+                      <span className="text-[11px] text-zinc-300 bg-[#0A0A0A]/95 border border-white/10 px-2.5 py-1 rounded-md">
+                        {preset.categoryAr}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h4 className="font-display text-sm font-bold text-white truncate">
+                        {preset.titleAr}
+                      </h4>
+                      <p className="text-xs text-white font-medium truncate">
+                        الاسم: {preset.nameTemplate(baseName)}
+                      </p>
+                      <p className="text-xs text-zinc-300 whitespace-pre-line">{preset.bio}</p>
+                      <p className="text-xs text-zinc-400 truncate">
+                        النشاط: {preset.activities.map((a) => a.name).join(' · ')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-4 pb-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewAvatarOverride(preset.avatarUrl);
+                        setPreviewBannerOverride(preset.bannerUrl);
+                        setPreviewAccentOverride(preset.accentHex);
+                        setDecoratedName(preset.nameTemplate(baseName));
+                        setBioInput(preset.bio);
+                      }}
+                      className="rounded-lg border border-white/12 bg-white/5 hover:bg-white/10 px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap"
+                    >
+                      معاينة
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingProfile}
+                      onClick={() => void handleApplyPreset(preset)}
+                      className="flex-1 rounded-lg bg-white hover:bg-zinc-200 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-black transition-colors whitespace-nowrap"
+                    >
+                      {savingProfile ? 'جاري التفعيل...' : 'تفعيل على ديسكورد'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={downloadingKey === `unlim-av-${preset.id}`}
+                      onClick={() =>
+                        void triggerDownload(
+                          `unlim-av-${preset.id}`,
+                          preset.avatarUrl,
+                          `${preset.id}-avatar.jpg`
+                        )
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
+                    >
+                      <Download className="h-3 w-3 text-white" aria-hidden="true" />
+                      تحميل الصورة
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingKey === `unlim-bn-${preset.id}`}
+                      onClick={() =>
+                        void triggerDownload(
+                          `unlim-bn-${preset.id}`,
+                          preset.bannerUrl,
+                          `${preset.id}-banner.jpg`
+                        )
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/4 hover:bg-white/10 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
+                    >
+                      <Download className="h-3 w-3 text-white" aria-hidden="true" />
+                      تحميل البنر
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -1471,6 +1720,8 @@ export const DiscordProfileView: React.FC<DiscordProfileViewProps> = ({
           </div>
         )}
       </section>
+      </div>
+      )}
     </div>
   );
 };

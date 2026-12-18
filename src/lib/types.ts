@@ -504,6 +504,7 @@ export interface AppEngineState {
   accountVoiceConfigs: Record<string, AccountVoiceConfig>;
   voiceSession: VoiceSessionState;
   presence: PresenceConfig;
+  accountPresences?: Record<string, PresenceConfig>;
   statusRotator?: StatusRotatorConfig;
   alertConfig?: WebhookAlertConfig;
   scheduledMessages?: ScheduledMessageTask[];

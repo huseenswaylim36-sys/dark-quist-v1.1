@@ -17,7 +17,6 @@ import {
   Search,
   Server,
   Shield,
-  ShieldCheck,
   Sparkles,
   Trash2,
   UserCheck,
@@ -26,7 +25,6 @@ import {
   X,
 } from 'lucide-react';
 import { formatDmTranscriptText } from '../lib/discordTools';
-import { AccountSecurityAndSettingsPanel } from './tools/AccountSecurityAndSettingsPanel';
 import { ChannelSchedulerPanel } from './tools/ChannelSchedulerPanel';
 import { PeopleMutualsPanel } from './tools/PeopleMutualsPanel';
 import type {
@@ -65,7 +63,6 @@ interface AccountToolsViewProps {
 }
 
 type ToolsSection =
-  | 'security'
   | 'inspector'
   | 'people'
   | 'explorer'
@@ -125,7 +122,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   onStateUpdate,
   onGoConnect,
 }) => {
-  const [section, setSection] = useState<ToolsSection>('security');
+  const [section, setSection] = useState<ToolsSection>('inspector');
 
   // Inspector state
   const [inspector, setInspector] = useState<AccountInspectorDetails | null>(null);
@@ -674,11 +671,6 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
 
   const sectionTabs: Array<{ id: ToolsSection; label: string; icon: React.ReactNode }> = [
     {
-      id: 'security',
-      label: 'أمان الحساب والإعدادات',
-      icon: <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />,
-    },
-    {
       id: 'inspector',
       label: 'فحص الحساب والنيترو و HypeSquad',
       icon: <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />,
@@ -725,10 +717,10 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
-              مركز حسابك الشخصي والأمان
+              مركز حسابك الشخصي والأدوات الذكية
             </h2>
             <p className="text-xs text-zinc-400">
-              تقييم الأمان، التطبيقات المصرحة، الجلسات النشطة، إعدادات ديسكورد، فحص الأشخاص، وتنظيف الخاص.
+              فحص الحساب والنيترو و HypeSquad، كاشف الأشخاص والمشتركين، منظف رسائل الخاص، وتدوير الحالة والمجدول.
             </p>
           </div>
 
@@ -807,17 +799,6 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         >
-          {/* SECTION SECURITY: Security Audit, Active Sessions, Authorized Apps, Live Account Settings */}
-          {section === 'security' && (
-            <AccountSecurityAndSettingsPanel
-              selectedAccount={selectedAccount}
-              inspector={inspector}
-              authorizedFetch={authorizedFetch}
-              onStateUpdate={onStateUpdate}
-              onGoConnect={onGoConnect}
-            />
-          )}
-
           {/* SECTION PEOPLE: HD Lookup, Mutual Guilds/Friends, Secret Notes, Deep Links */}
           {section === 'people' && (
             <PeopleMutualsPanel

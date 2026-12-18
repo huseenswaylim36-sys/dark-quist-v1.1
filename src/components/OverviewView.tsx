@@ -12,7 +12,6 @@ import {
   PlugZap,
   Radio,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   UserCheck,
   Wifi,
@@ -20,9 +19,11 @@ import {
 } from 'lucide-react';
 import {
   computeStreamingBadgeState,
+  resolveAccountEffectivePresence,
   resolveActiveScheduledActivities,
 } from '../lib/questEngine';
 import type {
+  AccountVoiceConfig,
   AutomationLogEntry,
   BotConnectionSummary,
   DiscordOnlineStatus,
@@ -40,11 +41,14 @@ interface OverviewViewProps {
   primaryAccount?: ManagedAccountSummary | null;
   bot: BotConnectionSummary;
   presence: PresenceConfig;
+  accountPresences?: Record<string, PresenceConfig>;
   voiceConfig: VoiceAnchorConfig;
+  accountVoiceConfigs?: Record<string, AccountVoiceConfig>;
   voiceSession: VoiceSessionState;
   autoSolveNewQuests: boolean;
   statusRotatorEnabled?: boolean;
   security?: WorkspaceSecuritySummary;
+  ownerEmail?: string | null;
   logs: AutomationLogEntry[];
   onSelectTab: (tab: ActiveTab) => void;
   onSelectAccount: (accountId: string) => Promise<void>;
@@ -67,11 +71,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   primaryAccount,
   bot,
   presence,
+  accountPresences,
   voiceConfig,
+  accountVoiceConfigs,
   voiceSession,
   autoSolveNewQuests,
   statusRotatorEnabled = false,
   security,
+  ownerEmail,
   logs,
   onSelectTab,
   onSelectAccount,
@@ -86,6 +93,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [copiedPing, setCopiedPing] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
 
+  const isDarkHussein = ownerEmail?.trim().toLowerCase() === 'swaylimhuseen@gmail.com';
   const uptimePingUrl =
     typeof window !== 'undefined' ? `${window.location.origin}/api/uptime/ping` : '/api/uptime/ping';
 
@@ -110,16 +118,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const questsPct =
     totalQuests > 0 ? Math.round((completedQuests / totalQuests) * 100) : 0;
 
-  const activePresence = presence.active
-    ? resolveActiveScheduledActivities(presence)
+  const selectedPresence = resolveAccountEffectivePresence(
+    accountPresences,
+    presence,
+    selectedAccount?.id
+  );
+  const activePresence = selectedPresence.active
+    ? resolveActiveScheduledActivities(selectedPresence)
     : [];
   const customStatusDisplay = [
-    presence.customStatusEmoji?.trim(),
-    presence.customStatusText?.trim(),
+    selectedPresence.customStatusEmoji?.trim(),
+    selectedPresence.customStatusText?.trim(),
   ]
     .filter(Boolean)
     .join(' ');
-  const statusMeta = STATUS_LABELS[presence.onlineStatus || 'online'];
+  const statusMeta = STATUS_LABELS[selectedPresence.onlineStatus || 'online'];
   const badgeInfo = computeStreamingBadgeState(voiceSession.badgeHoursTotal);
   const anyVoiceActive =
     voiceSession.connected || accounts.some((a) => a.voiceConnected);
@@ -194,15 +207,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     },
     {
       tab: 'tools',
-      title: 'أمان وإعدادات الحساب الشخصي',
-      desc: 'درجة أمان الحساب، التطبيقات المصرحة (OAuth2)، الأجهزة النشطة، الخصوصية، فحص الأشخاص، وتنظيف الخاص.',
-      badge: statusRotatorEnabled ? 'التدوير التلقائي نشط' : '6 وحدات شخصية',
+      title: 'مركز الحساب والأدوات الذكية',
+      desc: 'فحص الحساب والنيترو و HypeSquad، كاشف الأشخاص والمشتركين، منظف الخاص، وتدوير الحالة والمجدول.',
+      badge: statusRotatorEnabled ? 'التدوير التلقائي نشط' : '5 وحدات ذكية',
       icon: <Wrench className="h-4 w-4 text-white" aria-hidden="true" />,
     },
     {
       tab: 'connect',
-      title: 'الحسابات، الخزنة، واستضافة Java',
-      desc: 'إدارة التوكنات المشفرة AES-256، النسخ الاحتياطي المحمول .damnit، ومشروع Java 24/7.',
+      title: 'الحسابات، الخزنة، والسكربتات',
+      desc: 'إدارة التوكنات المشفرة AES-256، النسخ الاحتياطي المحمول .damnit، وسكربتات Node.js 24/7.',
       badge: `${accounts.length} حساب مربوط`,
       icon: <PlugZap className="h-4 w-4 text-white" aria-hidden="true" />,
     },
@@ -220,18 +233,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-display text-base font-bold text-white">
-              مركز قيادة ديميت
+              {isDarkHussein
+                ? 'نظرة دارك حسين الشاملة — مركز القيادة الموحد'
+                : 'مركز قيادة ديميت — النظرة الشاملة'}
             </h2>
             <span className="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/8 px-2 py-0.5 text-[11px] font-semibold text-white">
               <span className="h-1.5 w-1.5 rounded-full bg-white damnit-live-dot" aria-hidden="true" />
               متصل أونلاين 24/7 · فويس AFK 24/7
             </span>
+            {ownerEmail && (
+              <span
+                dir="ltr"
+                className="text-[11px] font-mono text-zinc-300 border border-white/12 bg-black px-2 py-0.5 rounded-md"
+              >
+                {ownerEmail}
+              </span>
+            )}
             <span className="text-[11px] font-medium text-zinc-400">
               خزنة {security?.cipherSuite || 'AES-256'} · درع الليميت
             </span>
           </div>
           <p className="text-xs text-zinc-400">
-            إبقاء حساباتك أونلاين وفي الرومات الصوتية معاً 24 ساعة مع مزامنة سحابية كاملة عبر جوجل وديسكورد.
+            إبقاء حساباتك أونلاين وفي الرومات الصوتية بحالتها ونشاطها الخاص بكل حساب 24 ساعة مع مزامنة سحابية كاملة.
           </p>
         </div>
 
@@ -400,23 +423,65 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   acc.role === 'primary' ||
                   (!primaryAccount && accounts[0]?.id === acc.id);
                 const done = acc.quests.filter((q) => q.status === 'completed').length;
+                const accPresence = resolveAccountEffectivePresence(
+                  accountPresences,
+                  presence,
+                  acc.id
+                );
+                const accActiveAct = accPresence.active
+                  ? resolveActiveScheduledActivities(accPresence)[0]
+                  : undefined;
+                const accCustom = [
+                  accPresence.customStatusEmoji?.trim(),
+                  accPresence.customStatusText?.trim(),
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+                const accStatusShort =
+                  STATUS_LABELS[accPresence.onlineStatus || 'online'].label.split(' ')[0];
+                const accVoice = accountVoiceConfigs?.[acc.id];
+                const voiceLabel =
+                  acc.voiceConnected || accVoice?.enabled
+                    ? [
+                        acc.voiceGuildName || accVoice?.guildName,
+                        acc.voiceChannelName || accVoice?.channelName,
+                      ]
+                        .filter(Boolean)
+                        .join(' · #') || 'فويس AFK 24/7'
+                    : 'بدون فويس';
+
                 return (
                   <div
                     key={acc.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-3"
+                    className="py-3.5 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src={acc.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
-                        alt={acc.username}
-                        referrerPolicy="no-referrer"
-                        className="h-9 w-9 rounded-full object-cover border border-white/20 bg-black shrink-0"
-                      />
-                      <div className="min-w-0">
+                      <span className="relative shrink-0">
+                        <img
+                          src={acc.avatarUrl || '/assets/aistudio/damnit_avatar_3_4048e908.gif'}
+                          alt={acc.username}
+                          referrerPolicy="no-referrer"
+                          className="h-9 w-9 rounded-full object-cover border border-white/20 bg-black"
+                        />
+                        <span
+                          className={`absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#0A0A0A] ${
+                            acc.gatewayStatus === 'ready'
+                              ? 'bg-white damnit-live-dot'
+                              : acc.gatewayStatus === 'error'
+                                ? 'bg-red-500'
+                                : 'bg-amber-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <div className="min-w-0 space-y-1">
                         <p className="text-xs font-bold text-white truncate flex flex-wrap items-center gap-1.5">
                           <span>{acc.globalName || acc.username}</span>
                           <span className={isPrimary ? 'text-white' : 'text-zinc-500'}>
                             · {isPrimary ? 'أساسي' : 'فرعي'}
+                          </span>
+                          <span className="text-[10px] font-normal text-zinc-400 border border-white/12 bg-black px-1.5 py-0.5 rounded">
+                            {accStatusShort}
                           </span>
                         </p>
                         <p className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-2">
@@ -437,12 +502,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                                 : 'جاري الوصل'}
                           </span>
                           <span>· مهام {done}/{acc.quests.length}</span>
-                          {acc.voiceConnected && (
-                            <span className={acc.voiceWsConnected ? 'text-white font-medium' : 'text-amber-300'}>
-                              · {acc.voiceWsConnected ? 'فويس AFK 24/7 معاً' : 'صوتي قيد الربط'}
-                            </span>
-                          )}
+                          <span className={acc.voiceConnected ? 'text-white font-medium' : 'text-zinc-500'}>
+                            · {voiceLabel}
+                          </span>
                         </p>
+                        {(accCustom || accActiveAct) && (
+                          <p className="text-[11px] text-zinc-300 truncate">
+                            النشاط المخزن: {[accCustom, accActiveAct?.name].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
                       </div>
                     </div>
 

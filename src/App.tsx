@@ -112,6 +112,10 @@ export default function App() {
   const pendingCloudSigRef = useRef<string>('');
   const localTokensRef = useRef<Map<string, LocalVaultTokenEntry>>(new Map());
   const localBotTokenRef = useRef<string | null>(null);
+  const localVaultTimerRef = useRef<number | null>(null);
+  const lastLocalVaultSigRef = useRef<string>('');
+  const googleAttemptRef = useRef<number>(0);
+  const googleTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     latestStateRef.current = engineState;
@@ -140,6 +144,38 @@ export default function App() {
       });
     },
     []
+  );
+
+  const scheduleLocalVaultPersist = useCallback(
+    (ownerKey: string, state: AppEngineState) => {
+      const sig = JSON.stringify({
+        accounts: state.accounts.map((a) => ({ id: a.id, role: a.role })),
+        primaryAccountId: state.primaryAccountId ?? null,
+        voiceConfig: state.voiceConfig,
+        accountVoiceConfigs: state.accountVoiceConfigs ?? {},
+        presence: state.presence,
+        accountPresences: state.accountPresences ?? {},
+        statusRotator: state.statusRotator,
+        alertConfig: state.alertConfig,
+        scheduledMessages: state.scheduledMessages ?? [],
+        safeQuestMode: state.safeQuestMode,
+        autoSolveNewQuests: state.autoSolveNewQuests,
+        includeDesktopPlayInAutoSolve: Boolean(state.includeDesktopPlayInAutoSolve),
+      });
+      if (sig === lastLocalVaultSigRef.current) return;
+      lastLocalVaultSigRef.current = sig;
+
+      if (localVaultTimerRef.current !== null) {
+        window.clearTimeout(localVaultTimerRef.current);
+      }
+      localVaultTimerRef.current = window.setTimeout(() => {
+        localVaultTimerRef.current = null;
+        const latest = latestStateRef.current;
+        if (!latest) return;
+        void persistLocalVault(ownerKey, latest);
+      }, 2500);
+    },
+    [persistLocalVault]
   );
 
   const activeOwnerKey = useMemo(() => {
@@ -269,10 +305,11 @@ export default function App() {
   }, [fetchDiscordStatus, initSession]);
 
   const isAuthenticated = Boolean(firebaseUser || discordStatus.connected);
+  const hasEngineState = Boolean(engineState);
 
   // Bind authenticated owner session & hydrate per-owner cloud/local workspace
   useEffect(() => {
-    if (!authReady || !engineState) return;
+    if (!authReady || !hasEngineState) return;
     if (!activeOwnerKey) {
       boundOwnerKeyRef.current = null;
       hydratedOwnerKeyRef.current = null;
@@ -438,6 +475,11 @@ export default function App() {
             ...(workspace.accountVoiceConfigs ?? {}),
             ...(boundState.accountVoiceConfigs ?? {}),
           };
+          const mergedAccountPresences = {
+            ...(localVault?.workspaceSnapshot?.accountPresences ?? {}),
+            ...(workspace.accountPresences ?? {}),
+            ...(boundState.accountPresences ?? {}),
+          };
           const serverHasPresence =
             boundState.presence.active ||
             boundState.presence.activities.some((a) => a.enabled && a.name.trim()) ||
@@ -469,6 +511,7 @@ export default function App() {
               boundState.voiceSession.badgeHoursTotal || 0
             ),
             accountVoiceConfigs: mergedAccountVoice,
+            accountPresences: mergedAccountPresences,
           };
 
           if (!boundState.security?.lastSavedAt || (!serverHasConfiguredVoice && cloudHasConfiguredWorkspace)) {
@@ -629,6 +672,10 @@ export default function App() {
               ...(snap?.accountVoiceConfigs ?? {}),
               ...(boundState.accountVoiceConfigs ?? {}),
             },
+            accountPresences: {
+              ...(snap?.accountPresences ?? {}),
+              ...(boundState.accountPresences ?? {}),
+            },
             includeDesktopPlayInAutoSolve:
               typeof snap?.includeDesktopPlayInAutoSolve === 'boolean'
                 ? snap.includeDesktopPlayInAutoSolve
@@ -777,20 +824,20 @@ export default function App() {
     firebaseUser,
     discordStatus.connected,
     discordStatus.user,
-    engineState,
+    hasEngineState,
     bindAuthenticatedSession,
     authorizedFetch,
     persistLocalVault,
   ]);
 
-  // Keep owner-scoped local mirror AND encrypted vault snapshot updated with state changes
+  // Keep owner-scoped local mirror AND debounced encrypted vault snapshot updated with state changes
   useEffect(() => {
     if (!engineState || !activeOwnerKey || boundOwnerKeyRef.current !== activeOwnerKey) {
       return;
     }
     writeLocalOwnerMirror(activeOwnerKey, engineState);
-    void persistLocalVault(activeOwnerKey, engineState);
-  }, [engineState, activeOwnerKey, persistLocalVault]);
+    scheduleLocalVaultPersist(activeOwnerKey, engineState);
+  }, [engineState, activeOwnerKey, scheduleLocalVaultPersist]);
 
   // Non-cancelling trailing cloud progress sync whenever meaningful workspace state changes
   useEffect(() => {
@@ -827,6 +874,7 @@ export default function App() {
       voiceConnected: engineState.voiceSession.connected,
       voiceConfig: engineState.voiceConfig,
       accountVoiceConfigs: engineState.accountVoiceConfigs,
+      accountPresences: engineState.accountPresences ?? {},
       statusRotator: engineState.statusRotator,
       alertConfig: engineState.alertConfig,
       scheduledMessages: engineState.scheduledMessages ?? [],
@@ -865,6 +913,11 @@ export default function App() {
 
   useEffect(() => {
     const flushOnLeave = () => {
+      if (localVaultTimerRef.current !== null && activeOwnerKey && latestStateRef.current) {
+        window.clearTimeout(localVaultTimerRef.current);
+        localVaultTimerRef.current = null;
+        void persistLocalVault(activeOwnerKey, latestStateRef.current);
+      }
       if (cloudSyncTimerRef.current !== null && pendingCloudUidRef.current && latestStateRef.current) {
         window.clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
@@ -880,8 +933,12 @@ export default function App() {
         window.clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
       }
+      if (localVaultTimerRef.current !== null) {
+        window.clearTimeout(localVaultTimerRef.current);
+        localVaultTimerRef.current = null;
+      }
     };
-  }, []);
+  }, [activeOwnerKey, persistLocalVault]);
 
   // Unthrottled Web-Worker Keep-Alive Ping (every 25s even in background/minimized browser tabs)
   useEffect(() => {
@@ -931,25 +988,26 @@ export default function App() {
     );
   }, [engineState]);
 
-  // Poll server state smoothly when authenticated & bound
+  const accountsCount = engineState?.accounts.length ?? 0;
+  const hasActivePollWork = Boolean(
+    engineState &&
+      (engineState.voiceSession.connected ||
+        engineState.accounts.some(
+          (acc) =>
+            acc.voiceConnected ||
+            acc.gatewayStatus === 'connecting' ||
+            acc.quests.some((q) => q.status === 'running')
+        ))
+  );
+
+  // Poll server state smoothly when authenticated & bound (primitive dependencies prevent interval thrash)
   useEffect(() => {
-    if (!engineState || !isAuthenticated || !activeOwnerKey) return;
+    if (!hasEngineState || !isAuthenticated || !activeOwnerKey) return;
     if (boundOwnerKeyRef.current !== activeOwnerKey) return;
 
-    const anyRunningQuests = engineState.accounts.some((acc) =>
-      acc.quests.some((q) => q.status === 'running')
-    );
-    const anyConnecting = engineState.accounts.some(
-      (acc) => acc.gatewayStatus === 'connecting'
-    );
-    const anyVoiceConnected =
-      engineState.voiceSession.connected ||
-      engineState.accounts.some((a) => a.voiceConnected);
-    const activeWork = anyVoiceConnected || anyRunningQuests || anyConnecting;
-
-    const intervalMs = activeWork
+    const intervalMs = hasActivePollWork
       ? 1500
-      : engineState.accounts.length > 0
+      : accountsCount > 0
         ? 4000
         : 10000;
 
@@ -972,9 +1030,11 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, [
-    engineState,
+    hasEngineState,
     isAuthenticated,
     activeOwnerKey,
+    accountsCount,
+    hasActivePollWork,
     firebaseUser,
     discordStatus.connected,
     authorizedFetch,
@@ -1006,19 +1066,54 @@ export default function App() {
     [authorizedFetch, bindAuthenticatedSession, firebaseUser, discordStatus.connected]
   );
 
+  const handleCancelGoogleSignIn = () => {
+    googleAttemptRef.current += 1;
+    if (googleTimeoutRef.current !== null) {
+      window.clearTimeout(googleTimeoutRef.current);
+      googleTimeoutRef.current = null;
+    }
+    setGoogleLoading(false);
+    const msg =
+      'تم إلغاء محاولة ربط جوجل. إذا لم تفتح النافذة، اسمح بالنوافذ المنبثقة أو افتح اللوحة في تبويب مستقل.';
+    setAuthError(msg);
+    if (isAuthenticated) {
+      setActionBanner(msg);
+    }
+  };
+
   const handleSignInGoogle = async () => {
+    googleAttemptRef.current += 1;
+    const attemptId = googleAttemptRef.current;
+    if (googleTimeoutRef.current !== null) {
+      window.clearTimeout(googleTimeoutRef.current);
+      googleTimeoutRef.current = null;
+    }
+
     setAuthError(null);
     if (isAuthenticated) {
       setActionBanner(null);
     }
     setGoogleLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+      const popupPromise = signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        googleTimeoutRef.current = window.setTimeout(() => {
+          reject(
+            Object.assign(new Error('انتهت مهلة نافذة تسجيل الدخول عبر جوجل.'), {
+              code: 'auth/popup-timeout',
+            })
+          );
+        }, 22_000);
+      });
+
+      await Promise.race([popupPromise, timeoutPromise]);
+      if (googleAttemptRef.current !== attemptId) return;
       setAuthError(null);
       if (isAuthenticated) {
         setActionBanner('تم ربط حساب جوجل وتفعيل المزامنة السحابية بين الأجهزة بنجاح.');
       }
     } catch (err) {
+      if (googleAttemptRef.current !== attemptId) return;
       const code =
         typeof (err as { code?: unknown })?.code === 'string'
           ? ((err as { code: string }).code)
@@ -1028,7 +1123,9 @@ export default function App() {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       let friendlyMsg: string;
 
-      if (combined.includes('auth/unauthorized-domain')) {
+      if (combined.includes('auth/popup-timeout')) {
+        friendlyMsg = `استغرقت نافذة جوجل وقتاً طويلاً دون رد (أو حُجبت داخل الإطار). افتح اللوحة في تبويب مستقل أو تأكد من السماح بالنوافذ المنبثقة وإضافة (${host}) في Firebase Authorized Domains.`;
+      } else if (combined.includes('auth/unauthorized-domain')) {
         friendlyMsg = `الدومين (${host}) غير مُصرّح به في Firebase Authorized Domains. تأكد من إضافة هذا الدومين بالضبط (بدون https://) أو أعد قبول تفعيل Firebase.`;
       } else if (combined.includes('auth/popup-blocked')) {
         friendlyMsg = 'المتصفح منع نافذة تسجيل الدخول المنبثقة (Popup). اسمح بالنوافذ المنبثقة أو افتح اللوحة في نافذة مستقلة وحاول مجدداً.';
@@ -1050,7 +1147,13 @@ export default function App() {
         setActionBanner(friendlyMsg);
       }
     } finally {
-      setGoogleLoading(false);
+      if (googleTimeoutRef.current !== null) {
+        window.clearTimeout(googleTimeoutRef.current);
+        googleTimeoutRef.current = null;
+      }
+      if (googleAttemptRef.current === attemptId) {
+        setGoogleLoading(false);
+      }
     }
   };
 
@@ -1709,6 +1812,7 @@ export default function App() {
           includeDesktopPlayInAutoSolve: s.includeDesktopPlayInAutoSolve,
           badgeHoursTotal: s.badgeHoursTotal,
           accountVoiceConfigs: s.accountVoiceConfigs ?? {},
+          accountPresences: s.accountPresences ?? {},
           voiceConfig: s.voiceGuildId
             ? {
                 guildId: s.voiceGuildId,
@@ -1814,6 +1918,7 @@ export default function App() {
           authError={authError}
           discordStatus={discordStatus}
           onSignInGoogle={handleSignInGoogle}
+          onCancelGoogleSignIn={handleCancelGoogleSignIn}
           onDiscordConnected={handleDiscordConnected}
         />
       </MotionConfig>
@@ -1836,7 +1941,7 @@ export default function App() {
     profile: 'بروفايل ديسكورد والشارات',
     voice: 'الروم الصوتي والبث',
     tools: 'مركز الحساب والأدوات الذكية',
-    connect: 'الحسابات واستضافة جافا',
+    connect: 'الحسابات والخزنة والسكربتات',
   };
 
   const authUserLabel =
@@ -1846,6 +1951,15 @@ export default function App() {
     'مستخدم Damnit';
   const authUserAvatar =
     discordStatus.user?.avatarUrl || firebaseUser?.photoURL || null;
+  const headerAccount = selectedAccount ?? primaryAccount;
+  const headerAvatar =
+    headerAccount?.avatarUrl ||
+    authUserAvatar ||
+    '/assets/aistudio/damnit_avatar_3_4048e908.gif';
+  const headerDisplayName =
+    headerAccount?.globalName || headerAccount?.username || authUserLabel;
+  const headerOnline =
+    headerAccount ? headerAccount.gatewayStatus === 'ready' : isAuthenticated;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1871,6 +1985,7 @@ export default function App() {
           authError={authError}
           onSyncNow={firebaseUser ? () => void handleSaveWorkspaceNow() : undefined}
           onLinkGoogle={!firebaseUser ? () => void handleSignInGoogle() : undefined}
+          onCancelGoogleSignIn={handleCancelGoogleSignIn}
           onSignOut={handleSignOut}
         />
 
@@ -1895,7 +2010,58 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                data-testid="header-account-status"
+                title={headerDisplayName}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0A0A0A] hover:bg-white/10 px-2.5 py-1.5 text-xs transition-colors shrink-0 max-w-[190px]"
+              >
+                <span className="relative shrink-0">
+                  <img
+                    src={headerAvatar}
+                    alt={headerDisplayName}
+                    referrerPolicy="no-referrer"
+                    className="h-6 w-6 rounded-full object-cover border border-white/30 bg-black"
+                  />
+                  <span
+                    className={`absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-full border-2 border-black ${
+                      headerAccount?.gatewayStatus === 'error'
+                        ? 'bg-red-500'
+                        : headerOnline
+                          ? 'bg-white damnit-live-dot'
+                          : 'bg-amber-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span className="hidden md:inline font-semibold text-white truncate">
+                  {headerDisplayName}
+                </span>
+                <span className="hidden xl:inline text-[10px] text-zinc-300 shrink-0">
+                  {headerAccount?.gatewayStatus === 'error'
+                    ? 'تنبيه'
+                    : headerOnline
+                      ? 'أونلاين'
+                      : 'اتصال'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('overview')}
+                data-testid="header-main-menu-btn"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'overview'
+                    ? 'border-white bg-white text-black'
+                    : 'border-white/15 bg-white/6 text-white hover:bg-white/12'
+                }`}
+              >
+                <LayoutDashboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">القائمة الرئيسية</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setQuickPopupOpen(true)}
@@ -2002,11 +2168,14 @@ export default function App() {
                     primaryAccount={primaryAccount}
                     bot={engineState.bot}
                     presence={engineState.presence}
+                    accountPresences={engineState.accountPresences ?? {}}
                     voiceConfig={engineState.voiceConfig}
+                    accountVoiceConfigs={engineState.accountVoiceConfigs ?? {}}
                     voiceSession={engineState.voiceSession}
                     autoSolveNewQuests={engineState.autoSolveNewQuests}
                     statusRotatorEnabled={Boolean(engineState.statusRotator?.enabled)}
                     security={engineState.security}
+                    ownerEmail={firebaseUser?.email ?? null}
                     logs={engineState.logs}
                     onSelectTab={setActiveTab}
                     onSelectAccount={handleSelectAccount}
@@ -2049,6 +2218,7 @@ export default function App() {
                     accounts={engineState.accounts}
                     selectedAccount={selectedAccount}
                     presence={engineState.presence}
+                    accountPresences={engineState.accountPresences ?? {}}
                     onSearchGames={handleSearchGames}
                     onSearchMusic={handleSearchMusic}
                     onFetchRelatedMusic={handleFetchRelatedMusic}
@@ -2205,8 +2375,8 @@ export default function App() {
                     { id: 'presence' as const, label: 'استوديو الحالات والأنشطة', icon: <Sparkles className="h-4 w-4 text-white" /> },
                     { id: 'profile' as const, label: 'البروفايل والشارات', icon: <UserCheck className="h-4 w-4 text-white" /> },
                     { id: 'voice' as const, label: 'الروم الصوتي 24/7 والبث', icon: <Radio className="h-4 w-4 text-white" /> },
-                    { id: 'tools' as const, label: 'إعدادات وأمان الحساب الشخصي', icon: <Wrench className="h-4 w-4 text-white" /> },
-                    { id: 'connect' as const, label: 'إدارة الحسابات واستضافة Java', icon: <PlugZap className="h-4 w-4 text-white" /> },
+                    { id: 'tools' as const, label: 'مركز الحساب والأدوات الذكية', icon: <Wrench className="h-4 w-4 text-white" /> },
+                    { id: 'connect' as const, label: 'الحسابات والخزنة والسكربتات', icon: <PlugZap className="h-4 w-4 text-white" /> },
                   ].map((item) => (
                     <button
                       key={item.id}

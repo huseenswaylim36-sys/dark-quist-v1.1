@@ -32,6 +32,7 @@ export interface PersistedPreferences {
   voiceConnectedActive?: boolean;
   badgeHoursTotal?: number;
   presence?: PresenceConfig;
+  accountPresences?: Record<string, PresenceConfig>;
   statusRotator?: StatusRotatorConfig;
   alertConfig?: WebhookAlertConfig;
   scheduledMessages?: ScheduledMessageTask[];
@@ -374,6 +375,7 @@ export function saveOwnerPreferences(
     voiceConnectedActive: Boolean(state.voiceSession?.connected),
     badgeHoursTotal: Number((state.voiceSession?.badgeHoursTotal ?? 0).toFixed(4)),
     presence: state.presence,
+    accountPresences: state.accountPresences ?? {},
     statusRotator: state.statusRotator,
     alertConfig: state.alertConfig,
     scheduledMessages: Array.isArray(state.scheduledMessages) ? state.scheduledMessages.slice(0, 5) : [],

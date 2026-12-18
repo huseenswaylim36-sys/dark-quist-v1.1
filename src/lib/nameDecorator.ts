@@ -79,6 +79,8 @@ export function generateDecoratedNames(rawName: string): DecoratedNameVariant[] 
   ];
 }
 
+export type ProfilePresetCategoryId = 'all' | 'luxury' | 'gaming' | 'anime' | 'video' | 'music';
+
 export interface ProfilePresetIdea {
   id: string;
   titleAr: string;
@@ -592,4 +594,256 @@ export const PROFILE_PRESET_IDEAS: ProfilePresetIdea[] = [
       }),
     ],
   },
+  {
+    id: 'anime-solo-leveling-jinwoo',
+    titleAr: 'سونغ جين وو — سولو ليفلينغ (Solo Leveling)',
+    categoryId: 'anime',
+    categoryAr: 'أنمي · Shadow Monarch',
+    sourceName: 'Solo Leveling',
+    accentHex: '#6D28D9',
+    avatarUrl: 'https://cdn.myanimelist.net/images/characters/15/525801.jpg',
+    bannerUrl: 'https://cdn.myanimelist.net/images/anime/1926/140799l.jpg',
+    nameTemplate: (n) => `♛ ${mapChars(n.trim() || 'Monarch', SCRIPT_MAP)} ♛`.slice(0, 32),
+    bio: '🌑 ARISE · Shadow Extraction\nSolo Leveling — Monarch Mode',
+    onlineStatus: 'dnd',
+    activities: [
+      createDefaultActivityItem(3, {
+        enabled: true,
+        name: 'Solo Leveling: Arise from the Shadow',
+        episodeNumber: 'الحلقة 12',
+        details: 'Jeju Island Raid',
+        stateText: 'S-Rank Monarch',
+        timerMode: 'countup_open',
+      }),
+    ],
+  },
+  {
+    id: 'anime-vinland-thorfinn',
+    titleAr: 'ثورفين — فينلاند ساغا (Vinland Saga)',
+    categoryId: 'anime',
+    categoryAr: 'أنمي · Seinen',
+    sourceName: 'Vinland Saga',
+    accentHex: '#0F766E',
+    avatarUrl: 'https://cdn.myanimelist.net/images/characters/9/517635.jpg',
+    bannerUrl: 'https://cdn.myanimelist.net/images/anime/1170/124312l.jpg',
+    nameTemplate: (n) => `【 ${mapChars(n.trim() || 'Thorfinn', FRAKTUR_MAP)} 】`.slice(0, 32),
+    bio: '🌾 I have no enemies.\nSearching for True Peace in Vinland',
+    onlineStatus: 'idle',
+    activities: [
+      createDefaultActivityItem(3, {
+        enabled: true,
+        name: 'Vinland Saga Season 2',
+        episodeNumber: 'الحلقة 24',
+        details: 'A True Warrior',
+        stateText: 'Farmland Arc',
+        timerMode: 'countup_open',
+      }),
+    ],
+  },
+  {
+    id: 'gaming-cs2-pro',
+    titleAr: 'كاونتر سترايك 2 (Counter-Strike 2)',
+    categoryId: 'gaming',
+    categoryAr: 'ألعاب · Valve Competitive',
+    sourceName: 'Steam CS2',
+    accentHex: '#EA580C',
+    avatarUrl: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/730/header.jpg',
+    bannerUrl: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/730/ss_2b9e362287b509bb3864fa7bad654fe1fda0f7ed.1920x1080.jpg',
+    nameTemplate: (n) => `⚡ ${toMathBold(n.trim() || 'AWPer')}`.slice(0, 32),
+    bio: '🎯 FACEIT Level 10 · 2800 Elo\nMirage & Inferno Only',
+    onlineStatus: 'online',
+    activities: [
+      createDefaultActivityItem(5, {
+        enabled: true,
+        name: 'Counter-Strike 2',
+        details: 'Premier 26,000+ Rating',
+        stateText: '5v5 Competitive · Mirage',
+        applicationId: '1124339356871663686',
+        timerMode: 'countup_open',
+      }),
+    ],
+  },
+  {
+    id: 'luxury-obsidian-minimal',
+    titleAr: 'أوبسيديان فاخر — أبيض وأسود نقي',
+    categoryId: 'luxury',
+    categoryAr: 'ستايل فاخر · Monochrome',
+    sourceName: 'Damnit Noir',
+    accentHex: '#18181B',
+    avatarUrl: 'https://static.tvmaze.com/uploads/images/original_untouched/42/106817.jpg',
+    bannerUrl: 'https://static.tvmaze.com/uploads/images/original_untouched/19/49635.jpg',
+    nameTemplate: (n) => `◈ ${addArabicKashida(n.trim() || 'Dark Hussein')} ◈`.slice(0, 32),
+    bio: '🖤 Less noise, more precision.\nBlack & White Aesthetic · 24/7',
+    onlineStatus: 'online',
+    activities: [
+      createDefaultActivityItem(2, {
+        enabled: true,
+        name: 'Noir Night Drive Mix',
+        details: 'After Hours Radio',
+        stateText: 'Lossless Audio',
+        timerMode: 'countup_open',
+      }),
+    ],
+  },
+  {
+    id: 'video-mr-robot-fsociety',
+    titleAr: 'مستر روبوت (Mr. Robot)',
+    categoryId: 'video',
+    categoryAr: 'مسلسلات · Cyber Drama',
+    sourceName: 'TVMaze',
+    accentHex: '#DC2626',
+    avatarUrl: 'https://static.tvmaze.com/uploads/images/original_untouched/211/528026.jpg',
+    bannerUrl: 'https://static.tvmaze.com/uploads/images/original_untouched/1/4664.jpg',
+    nameTemplate: (n) => `// ${mapChars((n.trim() || 'elliot').toLowerCase(), SMALL_CAPS_MAP)}`.slice(0, 32),
+    bio: '🖥️ hello, friend.\nfsociety00.dat · Season 4',
+    onlineStatus: 'dnd',
+    activities: [
+      createDefaultActivityItem(3, {
+        enabled: true,
+        name: 'Mr. Robot',
+        episodeNumber: 'الحلقة 13',
+        details: 'Hello, Elliot',
+        stateText: 'Final Season',
+        timerMode: 'countup_open',
+      }),
+    ],
+  },
 ];
+
+const UNLIMITED_STYLE_FRAMES: Array<{
+  titlePrefix: string;
+  categoryId: Exclude<ProfilePresetCategoryId, 'all'>;
+  categoryAr: string;
+  accentHex: string;
+  status: DiscordOnlineStatus;
+  wrap: (name: string) => string;
+  bioLines: string[];
+  activityType: 0 | 1 | 2 | 3 | 5;
+  activityTitles: string[];
+  activitySubtitles: string[];
+}> = [
+  {
+    titlePrefix: 'نخبة فاخرة',
+    categoryId: 'luxury',
+    categoryAr: 'ستايل فاخر · مولّد لا محدود',
+    accentHex: '#18181B',
+    status: 'online',
+    wrap: (n) => `♛ ${toMathBold(n)} ♛`,
+    bioLines: [
+      '✦ الهدوء قمة الفخامة.\nأسلوب نقي أبيض وأسود 24/7',
+      '◈ حضور لا يُنسى · تفاصيل مختارة بعناية.\nPrivate Circle',
+      '🖤 تركيز أعلى، ضجيج أقل.\nMonochrome Collection',
+    ],
+    activityType: 2,
+    activityTitles: ['Noir Symphony Mix', 'Midnight Jazz Club', 'Late Night Chill Beats', 'Velvet Lounge Radio'],
+    activitySubtitles: ['24-bit Studio Master', 'After Midnight', 'Deep Focus Session'],
+  },
+  {
+    titlePrefix: 'أبطال الأنمي',
+    categoryId: 'anime',
+    categoryAr: 'أنمي · مولّد لا محدود',
+    accentHex: '#7C3AED',
+    status: 'dnd',
+    wrap: (n) => `「${mapChars(n, FRAKTUR_MAP)}」`,
+    bioLines: [
+      '⚔️ شغف الأنمي الكلاسيكي والحديث.\nSubtitled · High Bitrate',
+      '⛩️ رحلة لا تنتهي في عوالم الشونين والسينين.\nAnime Night Live',
+      '🌙 بين الظلال يولد الأساطير.\nCurated Anime Profile',
+    ],
+    activityType: 3,
+    activityTitles: ['Jujutsu Kaisen', 'Attack on Titan', 'Solo Leveling', 'Demon Slayer', 'Death Note'],
+    activitySubtitles: ['Blu-ray Edition', 'Japanese Audio', 'Archival Marathon'],
+  },
+  {
+    titlePrefix: 'إسبورتس وألعاب',
+    categoryId: 'gaming',
+    categoryAr: 'ألعاب · مولّد لا محدود',
+    accentHex: '#B91C1C',
+    status: 'online',
+    wrap: (n) => `★彡 ${mapChars(n.toLowerCase(), SMALL_CAPS_MAP)} 彡★`,
+    bioLines: [
+      '🎮 جاهز دائماً للمنافسة والتحدي.\nHigh Rank Grind',
+      '⚡ دقة، سرعة، وتركيز كامل داخل القيم.\nCompetitive Squad',
+      '🏆 الفوز عادة يومية وليست صدفة.\nRanked Lobby Open',
+    ],
+    activityType: 5,
+    activityTitles: ['Valorant Premier', 'League of Legends Clash', 'Counter-Strike 2', 'Rocket League Cup', 'Apex Legends Ranked'],
+    activitySubtitles: ['Finals Bracket', 'Grandmaster Lobby', 'Team Captain'],
+  },
+  {
+    titlePrefix: 'سينما ومسلسلات',
+    categoryId: 'video',
+    categoryAr: 'مسلسلات · مولّد لا محدود',
+    accentHex: '#0F766E',
+    status: 'idle',
+    wrap: (n) => `『 ${addArabicKashida(n)} 』`,
+    bioLines: [
+      '🎬 ليالي السينما الخاصة لا تتوقف.\n4K HDR Watchlist',
+      '🍿 مختارات درامية وجريمة من الطراز الرفيع.\nCinema Club',
+      '📽️ كل مشهد يروي حكاية مختلفة.\nDirector Cut',
+    ],
+    activityType: 3,
+    activityTitles: ['Breaking Bad', 'Peaky Blinders', 'Dark (Netflix)', 'Better Call Saul', 'Mr. Robot'],
+    activitySubtitles: ['4K Remastered', 'Season Finale', 'Critics Choice'],
+  },
+];
+
+const VERIFIED_ART_POOL = PROFILE_PRESET_IDEAS.map((item) => ({
+  avatarUrl: item.avatarUrl,
+  bannerUrl: item.bannerUrl,
+  sourceName: item.sourceName,
+  categoryId: item.categoryId,
+}));
+
+export function generateUnlimitedProfilePresets(
+  batchSeed = 0,
+  category: ProfilePresetCategoryId = 'all',
+  count = 8
+): ProfilePresetIdea[] {
+  const safeSeed = Math.max(0, Math.floor(batchSeed));
+  const safeCount = Math.max(4, Math.min(24, Math.floor(count)));
+  const frames =
+    category === 'all'
+      ? UNLIMITED_STYLE_FRAMES
+      : UNLIMITED_STYLE_FRAMES.filter((f) => f.categoryId === category);
+  const activeFrames = frames.length > 0 ? frames : UNLIMITED_STYLE_FRAMES;
+
+  const out: ProfilePresetIdea[] = [];
+  for (let i = 0; i < safeCount; i += 1) {
+    const idx = safeSeed * safeCount + i;
+    const frame = activeFrames[idx % activeFrames.length];
+    const artPoolByCategory = VERIFIED_ART_POOL.filter((a) => a.categoryId === frame.categoryId);
+    const pool = artPoolByCategory.length > 0 ? artPoolByCategory : VERIFIED_ART_POOL;
+    const avatarEntry = pool[(idx * 3 + safeSeed) % pool.length];
+    const bannerEntry = pool[(idx * 5 + 1 + safeSeed) % pool.length];
+
+    const actTitle = frame.activityTitles[(idx + safeSeed) % frame.activityTitles.length];
+    const actSubtitle = frame.activitySubtitles[(idx * 2 + safeSeed) % frame.activitySubtitles.length];
+    const bio = frame.bioLines[(idx + safeSeed) % frame.bioLines.length];
+
+    out.push({
+      id: `unlimited-${category}-${safeSeed}-${i}`,
+      titleAr: `${frame.titlePrefix} #${idx + 1} — ${actTitle}`,
+      categoryId: frame.categoryId,
+      categoryAr: frame.categoryAr,
+      sourceName: `${avatarEntry.sourceName} · Infinite Studio`,
+      accentHex: frame.accentHex,
+      avatarUrl: avatarEntry.avatarUrl,
+      bannerUrl: bannerEntry.bannerUrl,
+      nameTemplate: (n: string) => frame.wrap((n || 'Damnit').trim() || 'Damnit').slice(0, 32),
+      bio,
+      onlineStatus: frame.status,
+      activities: [
+        createDefaultActivityItem(frame.activityType, {
+          enabled: true,
+          name: actTitle,
+          details: actSubtitle,
+          stateText: `Damnit Preset #${idx + 1}`,
+          timerMode: 'countup_open',
+        }),
+      ],
+    });
+  }
+  return out;
+}
+

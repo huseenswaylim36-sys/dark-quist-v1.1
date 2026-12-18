@@ -21,9 +21,7 @@ import {
   generateQuestRunnerScript,
   generateWatcherBotScript,
 } from '../lib/botScriptGenerator';
-import { generateJavaHostFiles } from '../lib/javaHostGenerator';
 import { validateDiscordTokenFormat } from '../lib/questEngine';
-import { buildZipBlob } from '../lib/zipBuilder';
 import type {
   AutomationLogEntry,
   BotConnectionSummary,
@@ -110,8 +108,7 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   const [backupError, setBackupError] = useState<string | null>(null);
   const [copiedPingUrl, setCopiedPingUrl] = useState(false);
 
-  const [scriptTab, setScriptTab] = useState<'java' | 'bot' | 'quests'>('java');
-  const [javaFileIdx, setJavaFileIdx] = useState(0);
+  const [scriptTab, setScriptTab] = useState<'bot' | 'quests'>('bot');
   const [copied, setCopied] = useState(false);
 
   const keepAlivePingUrl =
@@ -122,20 +119,12 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
     return active?.quests ?? [];
   }, [accounts, selectedAccountId]);
 
-  const javaFiles = useMemo(
-    () => generateJavaHostFiles(voiceConfig, presence),
-    [voiceConfig, presence]
-  );
-
   const generatedCode = useMemo(() => {
-    if (scriptTab === 'java') {
-      return javaFiles[javaFileIdx]?.content ?? javaFiles[0].content;
-    }
     if (scriptTab === 'bot') {
       return generateWatcherBotScript(voiceConfig);
     }
     return generateQuestRunnerScript(selectedQuests.map((q) => q.id));
-  }, [scriptTab, javaFiles, javaFileIdx, voiceConfig, selectedQuests]);
+  }, [scriptTab, voiceConfig, selectedQuests]);
 
   const handleAccountSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,18 +204,6 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
   };
 
   const handleDownload = () => {
-    if (scriptTab === 'java') {
-      const zipBlob = buildZipBlob(javaFiles);
-      const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'damnit-java-host.zip';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      return;
-    }
     const filename =
       scriptTab === 'bot' ? 'discord-sentinel-bot.mjs' : 'quest-auto-runner.mjs';
     const blob = new Blob([generatedCode], { type: 'text/javascript;charset=utf-8' });
@@ -779,30 +756,21 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
         </section>
       )}
 
-      {/* Standalone Java & Node.js Exporter */}
+      {/* Standalone Node.js Exporter */}
       <section className="rounded-xl bg-[#0A0A0A] border border-white/12 overflow-hidden">
         <div className="p-5 border-b border-white/12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Code2 className="h-4 w-4 text-white" aria-hidden="true" />
-              تصدير مشروع الاستضافة الدائمة (Java + لوحة تحكم ويب)
+              تصدير سكربتات Node.js للتشغيل المستمر
             </h3>
             <p className="mt-1 text-xs text-zinc-400">
-              مشروع Java 17+ كامل بدون مكتبات خارجية مع لوحة تحكم عربية على أي هوست (Pterodactyl / VPS / Docker / Railway) أو سكربتات Node.js.
+              سكربتات Node.js رسمية جاهزة لمراقبة الروم الصوتي 24/7 أو تشغيل المهام تلقائياً على جهازك أو أي خادم.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex flex-wrap rounded-lg bg-black border border-white/12 p-1">
-              <button
-                type="button"
-                onClick={() => setScriptTab('java')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                  scriptTab === 'java' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                مشروع جافا الكامل (Java)
-              </button>
               <button
                 type="button"
                 onClick={() => setScriptTab('bot')}
@@ -847,29 +815,10 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 whitespace-nowrap"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              {scriptTab === 'java' ? 'تحميل مشروع الجافا (.zip)' : 'تحميل الملف'}
+              تحميل الملف
             </button>
           </div>
         </div>
-
-        {scriptTab === 'java' && (
-          <div className="px-5 py-2.5 bg-[#080808] border-b border-white/12 flex flex-wrap items-center gap-2">
-            {javaFiles.map((file, idx) => (
-              <button
-                key={file.path}
-                type="button"
-                onClick={() => setJavaFileIdx(idx)}
-                className={`rounded-md px-2.5 py-1 text-xs font-mono transition-colors ${
-                  javaFileIdx === idx
-                    ? 'bg-white/25 text-white border border-white/50'
-                    : 'text-zinc-400 hover:text-white border border-transparent'
-                }`}
-              >
-                {file.path}
-              </button>
-            ))}
-          </div>
-        )}
 
         <pre
           dir="ltr"

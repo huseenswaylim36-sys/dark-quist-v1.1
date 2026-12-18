@@ -55,6 +55,7 @@ import {
   buildGatewayActivitiesPayload,
   computeRateLimitBackoffMs,
   createDefaultActivityItem,
+  createDefaultPresenceConfig,
   createInitialEngineState,
   decodeDiscordPublicFlagsBadges,
   decodeDiscordSnowflakeTimestamp,
@@ -66,6 +67,7 @@ import {
   isQuestAutoSolveEligible,
   parseDiscordInviteCode,
   parseDiscordQuestsWithStats,
+  resolveAccountEffectivePresence,
   resolveAccountRole,
   resolveActiveScheduledActivities,
   sanitizeHttpUrl,
@@ -87,7 +89,6 @@ import type {
   AppEngineState,
   AutomationLogEntry,
   DetectableGame,
-  DiscordAuthSessionItem,
   DiscordBadgeInfo,
   DiscordConnectionItem,
   DiscordDmChannelSummary,
@@ -95,7 +96,6 @@ import type {
   DiscordGuildInfo,
   DiscordInviteInspection,
   DiscordMutualsResult,
-  DiscordOAuthTokenItem,
   DiscordOnlineStatus,
   DiscordPersonalSettings,
   DiscordProfileInfo,
@@ -140,7 +140,7 @@ const FIREBASE_PROJECT_ID = (() => {
 })();
 
 const DISCORD_DESKTOP_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9175 Chrome/131.0.6778.205 Electron/33.2.1 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 let cachedBuildNumber = 495000;
 let cachedBuildNumberAt = 0;
@@ -177,19 +177,19 @@ async function getDiscordClientProperties() {
   const buildNumber = await getLiveClientBuildNumber();
   return {
     os: 'Windows',
-    browser: 'Discord Client',
-    release_channel: 'stable',
-    client_version: '1.0.9175',
-    os_version: '10.0.22631',
-    os_arch: 'x64',
-    app_arch: 'x64',
+    browser: 'Chrome',
+    device: '',
     system_locale: 'en-US',
     has_client_mods: false,
     browser_user_agent: DISCORD_DESKTOP_UA,
-    browser_version: '33.2.1',
-    os_sdk_version: '22631',
+    browser_version: '131.0.0.0',
+    os_version: '10',
+    referrer: '',
+    referring_domain: '',
+    referrer_current: '',
+    referring_domain_current: '',
+    release_channel: 'stable',
     client_build_number: buildNumber,
-    native_build_number: 56907,
     client_event_source: null,
   };
 }
@@ -520,6 +520,51 @@ function persistSessionPreferences(session: ServerSession) {
   syncSecurityMeta(session);
 }
 
+function sanitizePresenceConfig(raw: unknown): PresenceConfig {
+  const pr = (raw && typeof raw === 'object' ? raw : {}) as Partial<PresenceConfig>;
+  const rawActs = Array.isArray(pr.activities) ? pr.activities : [];
+  const defaultTypes: ActivityType[] = [0, 2, 3, 1, 5];
+  const hydratedActivities = defaultTypes.map((t) => {
+    const match = rawActs.find((a) => a && Number(a.activityType) === t);
+    return match ? createDefaultActivityItem(t, match) : createDefaultActivityItem(t);
+  });
+  const allowedStatus: DiscordOnlineStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+  const onlineStatus: DiscordOnlineStatus = allowedStatus.includes(pr.onlineStatus as DiscordOnlineStatus)
+    ? (pr.onlineStatus as DiscordOnlineStatus)
+    : 'online';
+  return {
+    active: Boolean(pr.active),
+    onlineStatus,
+    applyToAllAccounts: Boolean(pr.applyToAllAccounts),
+    scheduleMode: pr.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
+    timezone:
+      typeof pr.timezone === 'string' && pr.timezone.trim()
+        ? pr.timezone.trim().slice(0, 64)
+        : 'Asia/Riyadh',
+    keepAlive247: typeof pr.keepAlive247 === 'boolean' ? pr.keepAlive247 : true,
+    customStatusText: typeof pr.customStatusText === 'string' ? pr.customStatusText.slice(0, 128) : '',
+    customStatusEmoji: typeof pr.customStatusEmoji === 'string' ? pr.customStatusEmoji.slice(0, 16) : '',
+    activities: hydratedActivities,
+    startedAt: typeof pr.startedAt === 'string' ? pr.startedAt : null,
+    lastBroadcastAt: typeof pr.lastBroadcastAt === 'string' ? pr.lastBroadcastAt : null,
+    lastBroadcastSummary: typeof pr.lastBroadcastSummary === 'string' ? pr.lastBroadcastSummary : null,
+  };
+}
+
+function sanitizeAccountPresencesMap(raw: unknown): Record<string, PresenceConfig> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, PresenceConfig> = {};
+  for (const [accId, val] of Object.entries(raw as Record<string, unknown>).slice(0, 25)) {
+    if (!validateSnowflake(accId) || !val || typeof val !== 'object') continue;
+    result[accId] = sanitizePresenceConfig(val);
+  }
+  return result;
+}
+
+function getEffectiveAccountPresence(session: ServerSession, accountId?: string | null): PresenceConfig {
+  return resolveAccountEffectivePresence(session.state.accountPresences, session.state.presence, accountId);
+}
+
 function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: string) {
   const prefs = loadOwnerPreferences(ownerKey);
   if (prefs.selectedAccountId && validateSnowflake(prefs.selectedAccountId)) {
@@ -551,29 +596,27 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
   if (prefs.accountVoiceConfigs) {
     session.state.accountVoiceConfigs = sanitizeAccountVoiceConfigsMap(prefs.accountVoiceConfigs);
   }
+  if (prefs.accountPresences && typeof prefs.accountPresences === 'object') {
+    session.state.accountPresences = sanitizeAccountPresencesMap(prefs.accountPresences);
+  } else {
+    session.state.accountPresences = {};
+  }
   if (prefs.presence) {
-    const rawActs = Array.isArray(prefs.presence.activities) ? prefs.presence.activities : [];
-    const defaultTypes: ActivityType[] = [0, 2, 3, 1, 5];
-    const hydratedActivities = defaultTypes.map((t) => {
-      const match = rawActs.find((a) => a && a.activityType === t);
-      return match ? createDefaultActivityItem(t, match) : createDefaultActivityItem(t);
-    });
-    session.state.presence = {
-      active: Boolean(prefs.presence.active),
-      onlineStatus: prefs.presence.onlineStatus || 'online',
-      applyToAllAccounts: Boolean(prefs.presence.applyToAllAccounts),
-      scheduleMode:
-        prefs.presence.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
-      timezone:
-        typeof prefs.presence.timezone === 'string' && prefs.presence.timezone.trim()
-          ? prefs.presence.timezone.trim()
-          : 'Asia/Riyadh',
-      keepAlive247: typeof prefs.presence.keepAlive247 === 'boolean' ? prefs.presence.keepAlive247 : true,
-      customStatusText: typeof prefs.presence.customStatusText === 'string' ? prefs.presence.customStatusText.slice(0, 128) : '',
-      customStatusEmoji: typeof prefs.presence.customStatusEmoji === 'string' ? prefs.presence.customStatusEmoji.slice(0, 16) : '',
-      activities: hydratedActivities,
-      startedAt: prefs.presence.startedAt ?? null,
-    };
+    session.state.presence = sanitizePresenceConfig(prefs.presence);
+  }
+  const activeSelId = session.state.selectedAccountId ?? session.state.primaryAccountId;
+  if (
+    activeSelId &&
+    !session.state.presence.applyToAllAccounts &&
+    session.state.accountPresences?.[activeSelId]
+  ) {
+    session.state.presence = sanitizePresenceConfig(session.state.accountPresences[activeSelId]);
+  } else if (
+    activeSelId &&
+    prefs.presence &&
+    !session.state.accountPresences?.[activeSelId]
+  ) {
+    session.state.accountPresences[activeSelId] = sanitizePresenceConfig(session.state.presence);
   }
   if (prefs.statusRotator && typeof prefs.statusRotator === 'object') {
     const rawRot = prefs.statusRotator;
@@ -1255,121 +1298,66 @@ function computePresenceSignature(
   account: AccountRuntime,
   nowMs: number = Date.now()
 ): string {
+  const effective = getEffectiveAccountPresence(session, account.id);
   const hasEnabled =
-    session.state.presence.activities.some(
+    effective.activities.some(
       (a) => a.enabled && a.name.trim().length > 0
     ) ||
-    Boolean(session.state.presence.customStatusText?.trim()) ||
-    Boolean(session.state.presence.customStatusEmoji?.trim());
+    Boolean(effective.customStatusText?.trim()) ||
+    Boolean(effective.customStatusEmoji?.trim());
   const targetAccountId = session.state.primaryAccountId ?? session.state.selectedAccountId;
+  const hasOwnAccountPresence = Boolean(session.state.accountPresences?.[account.id]);
   const shouldUse =
-    session.state.presence.active &&
+    effective.active &&
     hasEnabled &&
     (session.state.presence.applyToAllAccounts ||
+      hasOwnAccountPresence ||
       account.id === targetAccountId);
   if (!shouldUse) {
-    return `idle:${session.state.presence.onlineStatus}`;
+    return `idle:${effective.onlineStatus}`;
   }
-  const activeItems = resolveActiveScheduledActivities(session.state.presence, nowMs);
+  const activeItems = resolveActiveScheduledActivities(effective, nowMs);
   const sig = activeItems
     .map(
       (a) =>
         `${a.activityType}:${a.name}:${a.details}:${a.stateText}:${a.imageUrl}:${a.button1Url}:${a.button2Url}:${a.episodeNumber}:${a.timerMode}:${getEffectiveDurationSeconds(a) ?? ''}:${a.startedAt ?? ''}:${a.startTime}-${a.endTime}`
     )
     .join('|');
-  const customSig = `${session.state.presence.customStatusEmoji || ''}:${session.state.presence.customStatusText || ''}`;
-  return `custom:${session.state.presence.onlineStatus}:${session.state.presence.scheduleMode}:${customSig}:${sig}`;
-}
-
-async function syncDiscordUserSettings(
-  session: ServerSession,
-  account: AccountRuntime,
-  force = false
-): Promise<void> {
-  const targetAccountId = session.state.primaryAccountId ?? session.state.selectedAccountId;
-  const shouldApplyToAccount =
-    session.state.presence.applyToAllAccounts ||
-    account.id === targetAccountId;
-  if (!shouldApplyToAccount) return;
-  if (Date.now() < account.rateLimitedUntilMs) return;
-
-  const status = session.state.presence.onlineStatus || 'online';
-  const customText = session.state.presence.active
-    ? (session.state.presence.customStatusText || '').trim().slice(0, 128)
-    : '';
-  const customEmoji = session.state.presence.active
-    ? (session.state.presence.customStatusEmoji || '').trim().slice(0, 16)
-    : '';
-
-  const settingsSig = `${status}|${customText}|${customEmoji}`;
-  const now = Date.now();
-  // Never spam PATCH /users/@me/settings — enforce >= 120s cooldown per account
-  if (now - account.lastSettingsSyncAt < 120_000) {
-    return;
-  }
-  if (!force && settingsSig === account.lastSettingsSignature) {
-    return;
-  }
-
-  account.lastSettingsSyncAt = now;
-  account.lastSettingsSignature = settingsSig;
-
-  const customStatusPayload =
-    customText || customEmoji
-      ? {
-          text: customText || '',
-          ...(customEmoji ? { emoji_name: customEmoji } : {}),
-          expires_at: null,
-        }
-      : null;
-
-  try {
-    await discordUserRestFetch(
-      session,
-      account,
-      `${DISCORD_API_V9}/users/@me/settings`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({
-          status,
-          custom_status: customStatusPayload,
-        }),
-        signal: AbortSignal.timeout(5000),
-      },
-      'تحديث إعدادات الحالة'
-    );
-  } catch {
-    // Non-fatal: Gateway OP 3 still broadcasts presence live
-  }
+  const customSig = `${effective.customStatusEmoji || ''}:${effective.customStatusText || ''}`;
+  return `custom:${effective.onlineStatus}:${effective.scheduleMode}:${customSig}:${sig}`;
 }
 
 function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
   if (account.summary.gatewayStatus !== 'ready') return;
 
   const nowMs = Date.now();
+  const effective = getEffectiveAccountPresence(session, account.id);
   account.lastPresenceSignature = computePresenceSignature(session, account, nowMs);
   account.gw.lastPresenceKeepAliveAt = nowMs;
 
   const hasEnabledActivities =
-    session.state.presence.activities.some(
+    effective.activities.some(
       (a) => a.enabled && a.name.trim().length > 0
     ) ||
-    Boolean(session.state.presence.customStatusText?.trim()) ||
-    Boolean(session.state.presence.customStatusEmoji?.trim());
+    Boolean(effective.customStatusText?.trim()) ||
+    Boolean(effective.customStatusEmoji?.trim());
 
   const targetAccountId = session.state.primaryAccountId ?? session.state.selectedAccountId;
+  const hasOwnAccountPresence = Boolean(session.state.accountPresences?.[account.id]);
   const shouldUseCustomPresence =
-    session.state.presence.active &&
+    effective.active &&
     hasEnabledActivities &&
     (session.state.presence.applyToAllAccounts ||
+      hasOwnAccountPresence ||
       account.id === targetAccountId);
 
-  const status = session.state.presence.onlineStatus || 'online';
+  const status = effective.onlineStatus || 'online';
   const sinceVal = status === 'idle' ? nowMs : 0;
+  const isSelectedView = account.id === (session.state.selectedAccountId ?? session.state.primaryAccountId);
 
   if (shouldUseCustomPresence) {
     const activitiesPayload = buildGatewayActivitiesPayload(
-      session.state.presence,
+      effective,
       (appId, imageUrl) => externalAssetCache.get(`${appId}::${imageUrl}`) ?? null,
       nowMs
     );
@@ -1380,15 +1368,22 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
       activities: activitiesPayload,
     });
     if (sent) {
-      session.state.presence.lastBroadcastAt = new Date(nowMs).toISOString();
+      const broadcastAt = new Date(nowMs).toISOString();
       const parts: string[] = [];
-      if (session.state.presence.customStatusText?.trim() || session.state.presence.customStatusEmoji?.trim()) {
+      if (effective.customStatusText?.trim() || effective.customStatusEmoji?.trim()) {
         parts.push('حالة نصية');
       }
       const richCount = activitiesPayload.filter((a) => a.type !== 4).length;
       if (richCount > 0) parts.push(`${richCount} نشاط`);
-      session.state.presence.lastBroadcastSummary =
-        parts.length > 0 ? `${parts.join(' + ')} · ${status}` : status;
+      const summaryText = parts.length > 0 ? `${parts.join(' + ')} · ${status}` : status;
+      if (session.state.accountPresences?.[account.id]) {
+        session.state.accountPresences[account.id].lastBroadcastAt = broadcastAt;
+        session.state.accountPresences[account.id].lastBroadcastSummary = summaryText;
+      }
+      if (isSelectedView || session.state.presence.applyToAllAccounts) {
+        session.state.presence.lastBroadcastAt = broadcastAt;
+        session.state.presence.lastBroadcastSummary = summaryText;
+      }
     }
     return;
   }
@@ -1399,18 +1394,15 @@ function syncAccountPresence(session: ServerSession, account: AccountRuntime) {
     afk: status === 'idle',
     activities: [],
   });
-  if (sentIdle) {
+  if (sentIdle && (isSelectedView || session.state.presence.applyToAllAccounts)) {
     session.state.presence.lastBroadcastAt = new Date(nowMs).toISOString();
     session.state.presence.lastBroadcastSummary = `حالة الاتصال: ${status}`;
   }
 }
 
-function syncAllAccountsPresence(session: ServerSession, syncUserSettings = false) {
+function syncAllAccountsPresence(session: ServerSession) {
   for (const account of session.accounts.values()) {
     syncAccountPresence(session, account);
-    if (syncUserSettings) {
-      void syncDiscordUserSettings(session, account, true);
-    }
   }
 }
 
@@ -1924,14 +1916,15 @@ function connectAccountGateway(
         }
 
         const clientProps = await getDiscordClientProperties();
-        const initialActivities = session.state.presence.active
+        const effectiveInitPresence = getEffectiveAccountPresence(session, account.id);
+        const initialActivities = effectiveInitPresence.active
           ? buildGatewayActivitiesPayload(
-              session.state.presence,
+              effectiveInitPresence,
               (appId, imageUrl) => externalAssetCache.get(`${appId}::${imageUrl}`) ?? null,
               Date.now()
             )
           : [];
-        const initStatus = session.state.presence.onlineStatus || 'online';
+        const initStatus = effectiveInitPresence.onlineStatus || 'online';
         ws.send(
           JSON.stringify({
             op: 2,
@@ -2005,8 +1998,9 @@ function connectAccountGateway(
         }
 
         syncAccountsArray(session);
-        if (session.state.presence.active) {
-          const activeItems = session.state.presence.activities.filter((a) => a.enabled && a.name.trim());
+        const readyEffectivePresence = getEffectiveAccountPresence(session, account.id);
+        if (readyEffectivePresence.active) {
+          const activeItems = readyEffectivePresence.activities.filter((a) => a.enabled && a.name.trim());
           void resolveExternalAssetsForActivities(
             account.token,
             activeItems,
@@ -2016,15 +2010,9 @@ function connectAccountGateway(
             .catch(() => undefined)
             .finally(() => {
               syncAccountPresence(session, account);
-              if (session.state.presence.keepAlive247 !== false) {
-                void syncDiscordUserSettings(session, account, false);
-              }
             });
         } else {
           syncAccountPresence(session, account);
-          if (session.state.presence.keepAlive247 !== false) {
-            void syncDiscordUserSettings(session, account, false);
-          }
         }
 
         account.voice.lastJoinSignature = '';
@@ -2063,22 +2051,21 @@ function connectAccountGateway(
         );
       }
 
-      // Immediately re-assert Damnit 24/7 Online + Presence if phone/desktop Discord connects or disconnects
+      // Immediately re-assert Damnit 24/7 Online + Presence via Gateway OP 3 if phone/desktop Discord connects or disconnects (never call REST PATCH from background)
       if (
         payload.op === 0 &&
         (payload.t === 'SESSIONS_REPLACE' || payload.t === 'USER_SETTINGS_UPDATE') &&
-        session.state.presence.keepAlive247 !== false
+        getEffectiveAccountPresence(session, account.id).keepAlive247 !== false
       ) {
         if (account.presenceResyncTimer) {
           clearTimeout(account.presenceResyncTimer);
         }
         account.presenceResyncTimer = setTimeout(() => {
           account.presenceResyncTimer = null;
-          if (account.summary.gatewayStatus === 'ready' && session.state.presence.keepAlive247 !== false) {
+          if (account.summary.gatewayStatus === 'ready' && getEffectiveAccountPresence(session, account.id).keepAlive247 !== false) {
             syncAccountPresence(session, account);
-            void syncDiscordUserSettings(session, account, false);
           }
-        }, 1500);
+        }, 1800);
       }
 
       if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d && typeof payload.d === 'object') {
@@ -3784,7 +3771,7 @@ setInterval(() => {
       session.state.presence.customStatusEmoji = rotatorRes.activeItem.emoji;
       session.state.presence.customStatusText = rotatorRes.activeItem.text;
       persistSessionPreferences(session);
-      syncAllAccountsPresence(session, true);
+      syncAllAccountsPresence(session);
       addLog(
         session,
         'presence',
@@ -3953,17 +3940,18 @@ setInterval(() => {
         }
       }
 
-      // Scheduled Presence Window Transition Check + 24/7 Dual Online Keep-Alive Rebroadcast (every 45s)
+      // Scheduled Presence Window Transition Check + 24/7 Dual Online Keep-Alive Rebroadcast via Gateway OP 3 (every 45s)
       if (account.summary.gatewayStatus === 'ready') {
+        const effPresence = getEffectiveAccountPresence(session, account.id);
         const nextSig = computePresenceSignature(session, account, now);
         const keepAliveDue =
-          (session.state.presence.active || session.state.presence.keepAlive247 !== false) &&
+          (effPresence.active || effPresence.keepAlive247 !== false) &&
           now - account.gw.lastPresenceKeepAliveAt >= 45_000;
 
         if (nextSig !== account.lastPresenceSignature) {
           syncAccountPresence(session, account);
-          if (session.state.presence.active) {
-            const activeItems = resolveActiveScheduledActivities(session.state.presence, now);
+          if (effPresence.active) {
+            const activeItems = resolveActiveScheduledActivities(effPresence, now);
             if (activeItems.length > 0) {
               addLog(
                 session,
@@ -3982,9 +3970,6 @@ setInterval(() => {
           }
         } else if (keepAliveDue) {
           syncAccountPresence(session, account);
-          if (session.state.presence.keepAlive247 !== false) {
-            void syncDiscordUserSettings(session, account, false);
-          }
         }
       }
 
@@ -4400,53 +4385,41 @@ async function startServer() {
         ...sanitizeAccountVoiceConfigsMap(body.accountVoiceConfigs),
       };
     }
-    if (body.presence && typeof body.presence === 'object') {
-      const pr = body.presence as Partial<PresenceConfig>;
-      const allowedTypes: ActivityType[] = [0, 2, 3, 1, 5];
-      const incomingActs = Array.isArray(pr.activities) ? pr.activities : [];
-      const nextActs = allowedTypes.map((t) => {
-        const found = incomingActs.find((a) => a && Number(a.activityType) === t);
-        return found ? createDefaultActivityItem(t, found) : createDefaultActivityItem(t);
-      });
-      const nextCustomText =
-        typeof pr.customStatusText === 'string'
-          ? pr.customStatusText.trim().slice(0, 128)
-          : session.state.presence.customStatusText ?? '';
-      const nextCustomEmoji =
-        typeof pr.customStatusEmoji === 'string'
-          ? pr.customStatusEmoji.trim().slice(0, 16)
-          : session.state.presence.customStatusEmoji ?? '';
-      const hasEnabledActs = nextActs.some((a) => a.enabled && a.name.trim());
-      const hasCustom = Boolean(nextCustomText || nextCustomEmoji);
-      const nextActive =
-        typeof pr.active === 'boolean'
-          ? pr.active || hasEnabledActs || hasCustom
-          : session.state.presence.active || hasEnabledActs || hasCustom;
-
-      session.state.presence = {
-        ...session.state.presence,
-        active: nextActive,
-        onlineStatus: pr.onlineStatus || session.state.presence.onlineStatus,
-        applyToAllAccounts:
-          typeof pr.applyToAllAccounts === 'boolean'
-            ? pr.applyToAllAccounts
-            : session.state.presence.applyToAllAccounts,
-        scheduleMode: pr.scheduleMode === 'scheduled' ? 'scheduled' : 'simultaneous',
-        timezone:
-          typeof pr.timezone === 'string' && pr.timezone.trim()
-            ? pr.timezone
-            : session.state.presence.timezone,
-        keepAlive247:
-          typeof pr.keepAlive247 === 'boolean'
-            ? pr.keepAlive247
-            : session.state.presence.keepAlive247 !== false,
-        customStatusText: nextCustomText,
-        customStatusEmoji: nextCustomEmoji,
-        startedAt: nextActive
-          ? session.state.presence.startedAt || new Date().toISOString()
-          : null,
-        activities: nextActs,
+    if (body.accountPresences && typeof body.accountPresences === 'object') {
+      session.state.accountPresences = {
+        ...(session.state.accountPresences ?? {}),
+        ...sanitizeAccountPresencesMap(body.accountPresences),
       };
+    }
+
+    if (body.presence && typeof body.presence === 'object') {
+      const nextGlobalPresence = sanitizePresenceConfig({
+        ...session.state.presence,
+        ...body.presence,
+      });
+      const hasEnabledActs = nextGlobalPresence.activities.some((a) => a.enabled && a.name.trim());
+      const hasCustom = Boolean(nextGlobalPresence.customStatusText?.trim() || nextGlobalPresence.customStatusEmoji?.trim());
+      const nextActive = nextGlobalPresence.active || hasEnabledActs || hasCustom;
+      nextGlobalPresence.active = nextActive;
+      nextGlobalPresence.startedAt = nextActive
+        ? nextGlobalPresence.startedAt || new Date().toISOString()
+        : null;
+      session.state.presence = nextGlobalPresence;
+
+      const selId = session.state.selectedAccountId ?? session.state.primaryAccountId;
+      if (selId && !nextGlobalPresence.applyToAllAccounts && !session.state.accountPresences?.[selId]) {
+        if (!session.state.accountPresences) session.state.accountPresences = {};
+        session.state.accountPresences[selId] = sanitizePresenceConfig(nextGlobalPresence);
+      }
+    }
+
+    const hydratedActiveSel = session.state.selectedAccountId ?? session.state.primaryAccountId;
+    if (
+      hydratedActiveSel &&
+      !session.state.presence.applyToAllAccounts &&
+      session.state.accountPresences?.[hydratedActiveSel]
+    ) {
+      session.state.presence = sanitizePresenceConfig(session.state.accountPresences[hydratedActiveSel]);
     }
 
     if (body.statusRotator && typeof body.statusRotator === 'object') {
@@ -4534,10 +4507,10 @@ async function startServer() {
         session.botUserId,
         session.lastPublicOrigin
       )
-        .then(() => syncAllAccountsPresence(session, true))
-        .catch(() => syncAllAccountsPresence(session, true));
+        .then(() => syncAllAccountsPresence(session))
+        .catch(() => syncAllAccountsPresence(session));
     } else if (session.accounts.size > 0) {
-      syncAllAccountsPresence(session, true);
+      syncAllAccountsPresence(session);
     }
 
     if (
@@ -6086,34 +6059,52 @@ async function startServer() {
   app.post('/api/accounts/quick-status', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     const allowedOnline: DiscordOnlineStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+    const targetAccountId =
+      typeof req.body?.accountId === 'string' && session.accounts.has(req.body.accountId.trim())
+        ? req.body.accountId.trim()
+        : session.state.selectedAccountId ?? session.state.primaryAccountId;
+
+    const currentEffective = getEffectiveAccountPresence(session, targetAccountId);
     const onlineStatus: DiscordOnlineStatus = allowedOnline.includes(req.body?.onlineStatus)
       ? req.body.onlineStatus
-      : session.state.presence.onlineStatus || 'online';
+      : currentEffective.onlineStatus || 'online';
 
     const nextCustomText =
       typeof req.body?.customStatusText === 'string'
         ? req.body.customStatusText.trim().slice(0, 128)
-        : session.state.presence.customStatusText ?? '';
+        : currentEffective.customStatusText ?? '';
     const nextCustomEmoji =
       typeof req.body?.customStatusEmoji === 'string'
         ? req.body.customStatusEmoji.trim().slice(0, 16)
-        : session.state.presence.customStatusEmoji ?? '';
+        : currentEffective.customStatusEmoji ?? '';
 
-    session.state.presence = {
-      ...session.state.presence,
+    const updatedPresence: PresenceConfig = {
+      ...currentEffective,
       onlineStatus,
       customStatusText: nextCustomText,
       customStatusEmoji: nextCustomEmoji,
       active:
-        session.state.presence.active ||
+        currentEffective.active ||
         Boolean(nextCustomText || nextCustomEmoji) ||
-        session.state.presence.activities.some((a) => a.enabled && a.name.trim()),
+        currentEffective.activities.some((a) => a.enabled && a.name.trim()),
     };
+
+    if (!session.state.accountPresences) session.state.accountPresences = {};
+    if (targetAccountId) {
+      session.state.accountPresences[targetAccountId] = updatedPresence;
+    }
+    if (
+      updatedPresence.applyToAllAccounts ||
+      !targetAccountId ||
+      targetAccountId === session.state.selectedAccountId
+    ) {
+      session.state.presence = updatedPresence;
+    }
 
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
     }
-    syncAllAccountsPresence(session, true);
+    syncAllAccountsPresence(session);
     persistSessionPreferences(session);
     addLog(session, 'presence', `تم تحديث حالة التواجد السريع (${onlineStatus}) وحفظها 24/7.`, 'success');
     res.json({ state: session.state });
@@ -6146,6 +6137,12 @@ async function startServer() {
       return;
     }
     session.state.selectedAccountId = accountId;
+    if (!session.state.presence.applyToAllAccounts) {
+      const storedForAcc = session.state.accountPresences?.[accountId];
+      session.state.presence = storedForAcc
+        ? sanitizePresenceConfig(storedForAcc)
+        : createDefaultPresenceConfig({ applyToAllAccounts: false });
+    }
     syncAccountsArray(session);
     persistSessionPreferences(session);
     res.json({ state: session.state });
@@ -6161,11 +6158,17 @@ async function startServer() {
     }
     session.state.primaryAccountId = accountId;
     session.state.selectedAccountId = accountId;
+    if (!session.state.presence.applyToAllAccounts) {
+      const storedForAcc = session.state.accountPresences?.[accountId];
+      session.state.presence = storedForAcc
+        ? sanitizePresenceConfig(storedForAcc)
+        : createDefaultPresenceConfig({ applyToAllAccounts: false });
+    }
     syncAccountsArray(session);
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
     }
-    syncAllAccountsPresence(session, false);
+    syncAllAccountsPresence(session);
     persistSessionPreferences(session);
     addLog(session, 'bot', `تم تعيين (${targetAcc.summary.username}) كالحساب الأساسي للحضور والمهام.`, 'success');
     res.json({ state: session.state });
@@ -6186,6 +6189,9 @@ async function startServer() {
       removeOwnerAccountToken(session.ownerKey, accountId);
     }
     delete session.state.accountVoiceConfigs[accountId];
+    if (session.state.accountPresences) {
+      delete session.state.accountPresences[accountId];
+    }
     session.state.voiceConfig.watchStreamAccountIds =
       session.state.voiceConfig.watchStreamAccountIds.filter((id) => id !== accountId);
     if (session.state.selectedAccountId === accountId) {
@@ -7109,10 +7115,15 @@ async function startServer() {
       });
     });
 
+    const targetAccountId =
+      typeof req.body?.targetAccountId === 'string' && session.accounts.has(req.body.targetAccountId.trim())
+        ? req.body.targetAccountId.trim()
+        : session.state.selectedAccountId ?? session.state.primaryAccountId;
+
     const activeEnabled = sanitizedActivities.filter((a) => a.enabled && a.name.trim());
     const hasCustomStatus = Boolean(customStatusText || customStatusEmoji);
     if (activeEnabled.length === 0 && !hasCustomStatus) {
-      session.state.presence = {
+      const nextStoppedPresence: PresenceConfig = {
         ...session.state.presence,
         active: false,
         onlineStatus,
@@ -7125,11 +7136,18 @@ async function startServer() {
         activities: sanitizedActivities,
         startedAt: null,
       };
+      if (!session.state.accountPresences) session.state.accountPresences = {};
+      if (targetAccountId) {
+        session.state.accountPresences[targetAccountId] = nextStoppedPresence;
+      }
+      if (applyToAllAccounts || targetAccountId === session.state.selectedAccountId || !targetAccountId) {
+        session.state.presence = nextStoppedPresence;
+      }
       for (const acc of session.accounts.values()) {
         acc.lastPresenceSignature = '';
       }
       persistSessionPreferences(session);
-      syncAllAccountsPresence(session, true);
+      syncAllAccountsPresence(session);
       addLog(
         session,
         'presence',
@@ -7140,15 +7158,15 @@ async function startServer() {
       return;
     }
 
-    const selected = getSelectedAccount(session);
+    const targetAccount = (targetAccountId ? session.accounts.get(targetAccountId) : null) ?? getSelectedAccount(session);
     const publicOrigin = getPublicOriginFromRequest(req);
     if (publicOrigin) {
       session.lastPublicOrigin = publicOrigin;
     }
     let assetWarnings: string[] = [];
-    if (selected && activeEnabled.length > 0) {
+    if (targetAccount && activeEnabled.length > 0) {
       const resolution = await resolveExternalAssetsForActivities(
-        selected.token,
+        targetAccount.token,
         activeEnabled,
         session.botUserId,
         publicOrigin
@@ -7156,7 +7174,7 @@ async function startServer() {
       assetWarnings = resolution.failedNames;
     }
 
-    session.state.presence = {
+    const savedPresence: PresenceConfig = {
       ...session.state.presence,
       active: true,
       onlineStatus,
@@ -7170,13 +7188,26 @@ async function startServer() {
       startedAt: new Date().toISOString(),
     };
 
+    if (!session.state.accountPresences) session.state.accountPresences = {};
+    if (targetAccountId) {
+      session.state.accountPresences[targetAccountId] = savedPresence;
+    }
+    if (applyToAllAccounts || targetAccountId === session.state.selectedAccountId || !targetAccountId) {
+      session.state.presence = savedPresence;
+    } else if (applyToAllAccounts !== session.state.presence.applyToAllAccounts) {
+      session.state.presence = {
+        ...session.state.presence,
+        applyToAllAccounts,
+      };
+    }
+
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
     }
     persistSessionPreferences(session);
-    syncAllAccountsPresence(session, true);
+    syncAllAccountsPresence(session);
 
-    const activeNow = resolveActiveScheduledActivities(session.state.presence, Date.now());
+    const activeNow = resolveActiveScheduledActivities(savedPresence, Date.now());
     const customLabel = [customStatusEmoji, customStatusText].filter(Boolean).join(' ');
     const summaryLabels =
       activeEnabled.length === 0 && customLabel
@@ -7192,7 +7223,7 @@ async function startServer() {
     addLog(
       session,
       'presence',
-      `تم تفعيل وبث الحالات (${scheduleMode === 'scheduled' ? 'حسب الوقت' : 'معاً في نفس الوقت'}): ${summaryLabels}${
+      `تم تفعيل وبث الحالات (${scheduleMode === 'scheduled' ? 'حسب الوقت' : 'معاً في نفس الوقت'}) لحساب (${targetAccount?.summary.username || 'النشط'}): ${summaryLabels}${
         applyToAllAccounts ? ' على جميع الحسابات' : ''
       }.${assetWarnings.length > 0 ? ` (تنبيه صور: ${assetWarnings.join('، ')})` : ''}`,
       assetWarnings.length > 0 ? 'warning' : 'success'
@@ -7202,23 +7233,35 @@ async function startServer() {
 
   app.post('/api/presence/clear', requireSession, (req: AuthedRequest, res) => {
     const session = req.engineSession!;
-    session.state.presence = {
-      ...session.state.presence,
+    const targetAccountId =
+      typeof req.body?.targetAccountId === 'string' && session.accounts.has(req.body.targetAccountId.trim())
+        ? req.body.targetAccountId.trim()
+        : session.state.selectedAccountId ?? session.state.primaryAccountId;
+
+    const clearedPresence: PresenceConfig = {
+      ...getEffectiveAccountPresence(session, targetAccountId),
       active: false,
       startedAt: null,
       customStatusText: '',
       customStatusEmoji: '',
-      activities: session.state.presence.activities.map((a) => ({
+      activities: getEffectiveAccountPresence(session, targetAccountId).activities.map((a) => ({
         ...a,
         enabled: false,
         startedAt: null,
       })),
     };
+    if (!session.state.accountPresences) session.state.accountPresences = {};
+    if (targetAccountId) {
+      session.state.accountPresences[targetAccountId] = clearedPresence;
+    }
+    if (session.state.presence.applyToAllAccounts || targetAccountId === session.state.selectedAccountId || !targetAccountId) {
+      session.state.presence = clearedPresence;
+    }
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
     }
     persistSessionPreferences(session);
-    syncAllAccountsPresence(session, true);
+    syncAllAccountsPresence(session);
     addLog(session, 'presence', 'تم إيقاف الحالات المخصصة وإلغاء جميع المؤقتات فوراً.', 'info');
     res.json({ state: session.state });
   });
@@ -7234,7 +7277,8 @@ async function startServer() {
       session.lastPublicOrigin = origin;
     }
     const selected = getSelectedAccount(session);
-    const activeEnabled = session.state.presence.activities.filter((a) => a.enabled && a.name.trim());
+    const effectiveSelected = getEffectiveAccountPresence(session, selected?.id);
+    const activeEnabled = effectiveSelected.activities.filter((a) => a.enabled && a.name.trim());
     if (selected && activeEnabled.length > 0) {
       await resolveExternalAssetsForActivities(
         selected.token,
@@ -7245,9 +7289,8 @@ async function startServer() {
     }
     for (const acc of session.accounts.values()) {
       acc.lastPresenceSignature = '';
-      acc.lastSettingsSignature = '';
     }
-    syncAllAccountsPresence(session, true);
+    syncAllAccountsPresence(session);
     addLog(session, 'presence', 'تمت إعادة بث الحالة والنشاط المخصص إلى ديسكورد فوراً.', 'success');
     res.json({ state: session.state });
   });
@@ -8278,11 +8321,16 @@ async function startServer() {
     }
 
     try {
-      const leaveRes = await fetch(`${DISCORD_API_V9}/users/@me/guilds/${guildId}`, {
-        method: 'DELETE',
-        headers: await buildDiscordUserHeaders(account.token),
-        signal: AbortSignal.timeout(8000),
-      });
+      const leaveRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/users/@me/guilds/${guildId}`,
+        {
+          method: 'DELETE',
+          signal: AbortSignal.timeout(8000),
+        },
+        'مغادرة السيرفر'
+      );
       if (!leaveRes.ok) {
         res.status(leaveRes.status).json({ error: 'تعذر مغادرة هذا السيرفر (قد تكون المالك).' });
         return;
@@ -8305,10 +8353,13 @@ async function startServer() {
       return;
     }
     try {
-      const dmRes = await fetch(`${DISCORD_API_V9}/users/@me/channels`, {
-        headers: await buildDiscordUserHeaders(account.token),
-        signal: AbortSignal.timeout(8000),
-      });
+      const dmRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/users/@me/channels`,
+        { signal: AbortSignal.timeout(8000) },
+        'جلب محادثات الخاص'
+      );
       if (!dmRes.ok) {
         res.status(502).json({ error: 'تعذر جلب محادثات الخاص من ديسكورد.' });
         return;
@@ -8359,10 +8410,13 @@ async function startServer() {
       return;
     }
     try {
-      const msgRes = await fetch(`${DISCORD_API_V9}/channels/${channelId}/messages?limit=35`, {
-        headers: await buildDiscordUserHeaders(account.token),
-        signal: AbortSignal.timeout(8000),
-      });
+      const msgRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/channels/${channelId}/messages?limit=35`,
+        { signal: AbortSignal.timeout(8000) },
+        'قراءة رسائل الخاص'
+      );
       if (!msgRes.ok) {
         res.status(502).json({ error: 'تعذر جلب رسائل هذه المحادثة.' });
         return;
@@ -8401,11 +8455,16 @@ async function startServer() {
       return;
     }
     try {
-      const delRes = await fetch(`${DISCORD_API_V9}/channels/${channelId}/messages/${messageId}`, {
-        method: 'DELETE',
-        headers: await buildDiscordUserHeaders(account.token),
-        signal: AbortSignal.timeout(8000),
-      });
+      const delRes = await discordUserRestFetch(
+        session,
+        account,
+        `${DISCORD_API_V9}/channels/${channelId}/messages/${messageId}`,
+        {
+          method: 'DELETE',
+          signal: AbortSignal.timeout(8000),
+        },
+        'حذف رسالة خاص'
+      );
       if (!delRes.ok) {
         res.status(delRes.status).json({ error: 'تعذر حذف الرسالة (تحقق من الصلاحية أو Rate Limit).' });
         return;
@@ -8443,7 +8502,7 @@ async function startServer() {
       session.state.presence.customStatusEmoji = cleanItems[0].emoji;
       session.state.presence.customStatusText = cleanItems[0].text;
       session.state.statusRotator.lastRotatedAt = new Date().toISOString();
-      syncAllAccountsPresence(session, true);
+      syncAllAccountsPresence(session);
     }
 
     persistSessionPreferences(session);
@@ -8669,173 +8728,7 @@ async function startServer() {
     }
   });
 
-  // ===== Personal Discord Account Security, Sessions & Live Settings Routes =====
-
-  app.get('/api/account/oauth-apps', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account) {
-      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/oauth2/tokens`,
-        { signal: AbortSignal.timeout(8000) },
-        'فحص التطبيقات المصرح لها'
-      );
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر جلب التطبيقات المصرح لها من ديسكورد.' });
-        return;
-      }
-      const raw = (await r.json()) as Array<{
-        id: string;
-        scopes?: string[];
-        application?: {
-          id?: string;
-          name?: string;
-          icon?: string | null;
-          description?: string | null;
-          flags?: number;
-        };
-      }>;
-      const apps: DiscordOAuthTokenItem[] = (Array.isArray(raw) ? raw : []).map((t) => {
-        const appId = t.application?.id ?? '';
-        const iconHash = t.application?.icon;
-        const flags = Number(t.application?.flags ?? 0);
-        return {
-          id: t.id,
-          applicationId: appId,
-          applicationName: t.application?.name || 'تطبيق ديسكورد',
-          applicationIconUrl:
-            appId && iconHash && /^[a-zA-Z0-9_-]+$/.test(iconHash)
-              ? `https://cdn.discordapp.com/app-icons/${appId}/${iconHash}.png?size=128`
-              : null,
-          applicationDescription: t.application?.description?.trim() || null,
-          botVerified: (flags & (1 << 16)) !== 0 || (flags & (1 << 17)) !== 0,
-          scopes: Array.isArray(t.scopes) ? t.scopes : [],
-        };
-      });
-      res.json({ apps });
-    } catch {
-      res.status(502).json({ error: 'تعذر تحميل قائمة التطبيقات المرتبطة من ديسكورد.' });
-    }
-  });
-
-  app.delete('/api/account/oauth-apps/:tokenId', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const tokenId = typeof req.params.tokenId === 'string' ? req.params.tokenId.trim() : '';
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account || !validateSnowflake(tokenId)) {
-      res.status(400).json({ error: 'بيانات الحساب أو معرف التصريح غير صالحة.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/oauth2/tokens/${tokenId}`,
-        { method: 'DELETE', signal: AbortSignal.timeout(8000) },
-        'إلغاء تصريح تطبيق'
-      );
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر إلغاء صلاحية هذا التطبيق في ديسكورد.' });
-        return;
-      }
-      addLog(session, 'bot', `تم سحب تصريح تطبيق OAuth (${tokenId}) من الحساب (${account.summary.username}).`, 'success');
-      res.json({ ok: true });
-    } catch {
-      res.status(502).json({ error: 'فشل الاتصال بديسكورد لإلغاء التصريح.' });
-    }
-  });
-
-  app.get('/api/account/sessions', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId.trim() : '';
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account) {
-      res.status(404).json({ error: 'يرجى ربط حساب ديسكورد أولاً.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/auth/sessions`,
-        { signal: AbortSignal.timeout(8000) },
-        'فحص الجلسات النشطة'
-      );
-      if (!r.ok) {
-        res.status(r.status).json({ error: 'تعذر جلب جلسات تسجيل الدخول لهذا الحساب.' });
-        return;
-      }
-      const data = (await r.json()) as {
-        user_sessions?: Array<{
-          id_hash: string;
-          approx_last_used_time?: string | null;
-          client_info?: { os?: string; platform?: string; location?: string };
-        }>;
-      };
-      const items: DiscordAuthSessionItem[] = (Array.isArray(data.user_sessions) ? data.user_sessions : []).map(
-        (s, idx) => ({
-          idHash: s.id_hash,
-          os: s.client_info?.os || 'نظام غير معروف',
-          platform: s.client_info?.platform || 'Discord Client',
-          location: s.client_info?.location || 'موقع غير محدد',
-          approximateLastUsedTime: s.approx_last_used_time ?? null,
-          current: idx === 0,
-        })
-      );
-      res.json({ sessions: items });
-    } catch {
-      res.status(502).json({ error: 'تعذر تحميل الأجهزة النشطة من ديسكورد.' });
-    }
-  });
-
-  app.post('/api/account/sessions/logout', requireSession, async (req: AuthedRequest, res) => {
-    const session = req.engineSession!;
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-    const rawHashes = Array.isArray(req.body?.sessionIdHashes) ? req.body.sessionIdHashes : [];
-    const sessionIdHashes = rawHashes
-      .map((h: unknown) => (typeof h === 'string' ? h.trim() : ''))
-      .filter((h: string) => h.length > 0 && h.length <= 160)
-      .slice(0, 20);
-    const account = (accountId ? session.accounts.get(accountId) : null) ?? getSelectedAccount(session);
-    if (!account || sessionIdHashes.length === 0) {
-      res.status(400).json({ error: 'حدد جلسة واحدة على الأقل لتسجيل خروجها.' });
-      return;
-    }
-    try {
-      const r = await discordUserRestFetch(
-        session,
-        account,
-        `${DISCORD_API_V9}/auth/sessions/logout`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ session_id_hashes: sessionIdHashes }),
-          signal: AbortSignal.timeout(8000),
-        },
-        'تسجيل خروج جلسة عن بعد'
-      );
-      if (!r.ok) {
-        const errBody = await r.text().catch(() => '');
-        res.status(r.status).json({
-          error: errBody.includes('60003')
-            ? 'يتطلب ديسكورد تأكيد التحقق بخطوتين (2FA) لإغلاق الجلسات البعيدة.'
-            : 'تعذر إنهاء الجلسة المحددة من ديسكورد.',
-        });
-        return;
-      }
-      addLog(session, 'bot', `تم إغلاق ${sessionIdHashes.length} جلسة دخول بعيدة للحساب (${account.summary.username}).`, 'success');
-      res.json({ ok: true });
-    } catch {
-      res.status(502).json({ error: 'تعذر الاتصال بديسكورد لإغلاق الجلسة.' });
-    }
-  });
+  // ===== Personal Discord Account Live Settings Routes =====
 
   app.get('/api/account/settings', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
