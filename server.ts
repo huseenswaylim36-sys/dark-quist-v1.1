@@ -460,19 +460,22 @@ async function discordUserRestFetch(
     }
 
     const elapsedSinceLast = now - account.lastRestRequestAtMs;
-    const minPacingGapMs = 2500 + Math.floor(Math.random() * 450);
+    const minPacingGapMs = 1200 + Math.floor(Math.random() * 400);
     if (elapsedSinceLast < minPacingGapMs) {
       await new Promise((r) => setTimeout(r, minPacingGapMs - elapsedSinceLast));
     }
 
-    const headers = await buildDiscordUserHeaders(account.token);
+    const explicitHeaders = init.headers as Record<string, string> | undefined;
+    const hasCustomFingerprint = Boolean(
+      explicitHeaders && ('X-Super-Properties' in explicitHeaders || 'x-super-properties' in explicitHeaders)
+    );
+    const baseHeaders = hasCustomFingerprint ? {} : await buildDiscordUserHeaders(account.token);
     const mergedHeaders: Record<string, string> = {
-      ...headers,
-      ...(init.headers as Record<string, string> | undefined),
+      ...baseHeaders,
+      ...(explicitHeaders ?? {}),
     };
     const methodUpper = (init.method ?? 'GET').toUpperCase();
     if (!init.body && (methodUpper === 'GET' || methodUpper === 'DELETE' || methodUpper === 'HEAD')) {
-      const explicitHeaders = init.headers as Record<string, string> | undefined;
       if (!explicitHeaders || !('Content-Type' in explicitHeaders)) {
         delete mergedHeaders['Content-Type'];
       }
@@ -486,23 +489,23 @@ async function discordUserRestFetch(
     });
 
     if (res.status === 401) {
-      // Immediately halt all background activity for this account so we never hammer Discord with a revoked/challenged token
-      account.gw.lastCloseCode = 4004;
-      account.gw.intentionalClose = true;
-      account.rateLimitedUntilMs = Date.now() + 24 * 3600 * 1000;
-      account.summary.gatewayStatus = 'error';
+      // A 401 on a specific quest endpoint (e.g. desktop-only/activity-only check) must NOT kill the account Gateway or lock it for 24h
+      if (url.includes('/quests/')) {
+        return res;
+      }
+      // For core account endpoints returning 401, pause briefly (2 min) instead of 24 hours and stop running quests cleanly
+      account.rateLimitedUntilMs = Date.now() + 120_000;
+      account.summary.rateLimitedUntil = new Date(account.rateLimitedUntilMs).toISOString();
       account.summary.lastQuestsError =
-        'رفض ديسكورد التوكن أو سجّل الخروج (HTTP 401). تم إيقاف كل الطلبات التلقائية لهذا الحساب فوراً لحمايته.';
+        'رفض ديسكورد التوكن أو الجلسة (HTTP 401). تم إيقاف المهام مؤقتاً لحماية الحساب.';
       for (const q of account.summary.quests) {
         if (q.status === 'running') q.status = 'available';
       }
-      closeVoiceWebSocket(account.voice, true);
-      closeGatewayHandle(account.gw, true);
       addLog(
         session,
         'bot',
-        `تم إيقاف حساب (${account.summary.username}) تلقائياً بعد رفض الجلسة (401) لمنع التكرار أو التقييد.`,
-        'error'
+        `توقف احترازي قصير لحساب (${account.summary.username}) بعد استجابة 401 على ${contextLabel}.`,
+        'warning'
       );
       syncAccountsArray(session);
       return res;
@@ -2598,13 +2601,21 @@ async function enrollQuestOnDiscord(
   if (Date.now() < account.rateLimitedUntilMs) return false;
 
   try {
-    // Send a single consistent request (no multi-endpoint / UA-switching retry storms)
+    const isDesktopQuest =
+      quest.type === 'PLAY_ON_DESKTOP' ||
+      quest.type === 'ACHIEVEMENT_IN_GAME' ||
+      quest.type === 'STREAM_ON_DESKTOP';
+    const enrollHeaders = isDesktopQuest
+      ? await buildDiscordDesktopQuestHeaders(account.token)
+      : undefined;
+
     const res = await discordUserRestFetch(
       session,
       account,
       `${DISCORD_API_V9}/quests/${quest.id}/enroll`,
       {
         method: 'POST',
+        ...(enrollHeaders ? { headers: enrollHeaders } : {}),
         body: JSON.stringify({ location: 11, is_targeted: false, metadata_raw: null }),
       },
       'التسجيل في مهمة'
@@ -2623,22 +2634,17 @@ async function enrollQuestOnDiscord(
       );
       return true;
     }
-    if (res.status === 401) {
-      quest.status = 'available';
-      quest.lastError = 'تم إيقاف الحساب لحمايته (HTTP 401).';
-      return false;
-    }
     if (res.status === 429) {
       quest.lastError = 'فترة تهدئة لحماية الحساب';
       return false;
     }
     const errText = await res.text().catch(() => '');
     const formattedErr = formatDiscordQuestRejection(res.status, errText, quest.type);
+    quest.status = 'available';
     quest.lastError = formattedErr;
     account.lastQuestErrorById.set(quest.id, formattedErr);
     if (res.status === 403 || res.status === 400 || res.status === 404) {
-      quest.status = 'available';
-      account.questCooldownUntilMs.set(quest.id, Date.now() + 15 * 60_000);
+      account.questCooldownUntilMs.set(quest.id, Date.now() + 60_000);
       account.nextAutoQueueAt = 0;
     }
     addLog(
@@ -2654,19 +2660,18 @@ async function enrollQuestOnDiscord(
 }
 
 function scheduleNextQuestTick(
-  session: ServerSession,
+  _session: ServerSession,
   account: AccountRuntime,
   quest: DiscordQuest
 ) {
   const isVideo =
     quest.type === 'WATCH_VIDEO' || quest.type === 'WATCH_VIDEO_ON_MOBILE';
-  // Calm anti-spam intervals (~32-40s for Play/Stream, ~8.5-11.5s for Video)
-  const baseMs = isVideo ? 8500 : 32_000;
+  // Match Discord client cadence: ~7-9s for Video (1x playback), ~20-24s for Play/Stream/Activity heartbeat
+  const baseMs = isVideo ? 7000 : 20_000;
   const jitterMs = isVideo
-    ? Math.floor(Math.random() * 3000)
-    : Math.floor(Math.random() * 8000);
-  const safeExtra = session.state.safeQuestMode ? 4000 : 0;
-  account.nextQuestTickAt.set(quest.id, Date.now() + baseMs + jitterMs + safeExtra);
+    ? Math.floor(Math.random() * 2000)
+    : Math.floor(Math.random() * 4000);
+  account.nextQuestTickAt.set(quest.id, Date.now() + baseMs + jitterMs);
 }
 
 async function sendRealQuestTick(
@@ -2719,13 +2724,18 @@ async function sendRealQuestTick(
     let resp: globalThis.Response;
 
     if (isVideo) {
-      const step = session.state.safeQuestMode ? 5 : 6;
-      const nextTimestamp = Math.min(quest.targetSeconds, quest.progressSeconds + step);
-      // Single clean request (no v9/v10 retry burst)
+      // Advance at realistic 1x playback speed (~8s per 7-9s tick)
+      const nextTimestamp = Math.min(quest.targetSeconds, quest.progressSeconds + 8);
       resp = await postQuestEndpoint(DISCORD_API_V9, 'video-progress', {
         timestamp: nextTimestamp,
       });
+      if (resp.status === 404 || resp.status === 400) {
+        resp = await postQuestEndpoint(DISCORD_API_V10, 'video-progress', {
+          timestamp: nextTimestamp,
+        });
+      }
     } else if (quest.type === 'STREAM_ON_DESKTOP') {
+      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
       const accVoice = session.state.accountVoiceConfigs[account.id];
       const streamGuildId =
         accVoice?.enabled && validateSnowflake(accVoice.guildId)
@@ -2741,19 +2751,32 @@ async function sendRealQuestTick(
           ? `guild:${streamGuildId}:${streamChannelId}:${account.id}`
           : `call:${account.id}:1`;
 
-      // Single consistent request using unified browser fingerprint (no UA switching)
-      resp = await postQuestEndpoint(DISCORD_API_V9, 'heartbeat', {
-        stream_key: streamKey,
-        terminal: false,
-      });
+      resp = await postQuestEndpoint(
+        DISCORD_API_V9,
+        'heartbeat',
+        { stream_key: streamKey, terminal: false },
+        desktopHeaders
+      );
     } else if (quest.type === 'PLAY_ON_DESKTOP' || quest.type === 'ACHIEVEMENT_IN_GAME') {
+      // Discord requires Discord Desktop Client X-Super-Properties for desktop play/game quests
+      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
       const hasValidAppId = Boolean(quest.applicationId && validateSnowflake(quest.applicationId));
-      const body = hasValidAppId
+      const primaryBody = hasValidAppId
         ? { application_id: quest.applicationId, terminal: false }
         : { stream_key: `call:${account.id}:1`, terminal: false };
-      resp = await postQuestEndpoint(DISCORD_API_V9, 'heartbeat', body);
+
+      resp = await postQuestEndpoint(DISCORD_API_V9, 'heartbeat', primaryBody, desktopHeaders);
+      if ((resp.status === 400 || resp.status === 403 || resp.status === 404) && hasValidAppId) {
+        // One fallback payload using stream_key if Discord rejects application_id for this quest
+        resp = await postQuestEndpoint(
+          DISCORD_API_V9,
+          'heartbeat',
+          { stream_key: `call:${account.id}:1`, terminal: false },
+          desktopHeaders
+        );
+      }
     } else {
-      // PLAY_ACTIVITY / ACHIEVEMENT_IN_ACTIVITY (single clean request, no fallback storm)
+      // PLAY_ACTIVITY / ACHIEVEMENT_IN_ACTIVITY
       const accVoice = session.state.accountVoiceConfigs[account.id];
       const activeGuildId =
         accVoice?.enabled && validateSnowflake(accVoice.guildId)
@@ -2772,6 +2795,19 @@ async function sendRealQuestTick(
         stream_key: streamKey,
         terminal: false,
       });
+      if (
+        (resp.status === 400 || resp.status === 403 || resp.status === 404) &&
+        quest.applicationId &&
+        validateSnowflake(quest.applicationId)
+      ) {
+        const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
+        resp = await postQuestEndpoint(
+          DISCORD_API_V9,
+          'heartbeat',
+          { application_id: quest.applicationId, terminal: false },
+          desktopHeaders
+        );
+      }
     }
 
     if (resp.status === 429) {
@@ -2780,8 +2816,17 @@ async function sendRealQuestTick(
     }
 
     if (resp.status === 401) {
+      const errBody = await resp.text().catch(() => '');
+      const formattedErr = formatDiscordQuestRejection(resp.status, errBody, quest.type);
       quest.status = 'available';
-      quest.lastError = 'تم إيقاف الحساب لحمايته بعد رفض الجلسة (HTTP 401).';
+      quest.lastError = formattedErr;
+      account.lastQuestErrorById.set(quest.id, formattedErr);
+      addLog(
+        session,
+        'quests',
+        `تعذر متابعة مهمة «${quest.title}» (401): ${formattedErr}`,
+        'warning'
+      );
       syncAccountsArray(session);
       return;
     }
@@ -2849,7 +2894,7 @@ async function sendRealQuestTick(
         Math.max(quest.progressSeconds, reportedVal)
       );
     } else if (isVideo) {
-      quest.progressSeconds = Math.min(quest.targetSeconds, quest.progressSeconds + 5);
+      quest.progressSeconds = Math.min(quest.targetSeconds, quest.progressSeconds + 8);
     }
 
     if (completedAt || quest.progressSeconds >= quest.targetSeconds) {
@@ -6445,6 +6490,11 @@ async function startServer() {
     quest.lastError = null;
     account.questCooldownUntilMs.delete(quest.id);
     account.lastQuestErrorById.delete(quest.id);
+    // Clear any stale local >5min lockout (real Discord 429 caps at 5 min) when user explicitly clicks a quest
+    if (nextStatus === 'running' && account.rateLimitedUntilMs > Date.now() + 300_000) {
+      account.rateLimitedUntilMs = 0;
+      account.summary.rateLimitedUntil = null;
+    }
     syncAccountsArray(session);
     syncAccountPresence(session, account);
 
