@@ -460,7 +460,7 @@ async function discordUserRestFetch(
     }
 
     const elapsedSinceLast = now - account.lastRestRequestAtMs;
-    const minPacingGapMs = 950;
+    const minPacingGapMs = 2500 + Math.floor(Math.random() * 450);
     if (elapsedSinceLast < minPacingGapMs) {
       await new Promise((r) => setTimeout(r, minPacingGapMs - elapsedSinceLast));
     }
@@ -484,6 +484,29 @@ async function discordUserRestFetch(
       headers: mergedHeaders,
       signal: init.signal ?? AbortSignal.timeout(9000),
     });
+
+    if (res.status === 401) {
+      // Immediately halt all background activity for this account so we never hammer Discord with a revoked/challenged token
+      account.gw.lastCloseCode = 4004;
+      account.gw.intentionalClose = true;
+      account.rateLimitedUntilMs = Date.now() + 24 * 3600 * 1000;
+      account.summary.gatewayStatus = 'error';
+      account.summary.lastQuestsError =
+        'رفض ديسكورد التوكن أو سجّل الخروج (HTTP 401). تم إيقاف كل الطلبات التلقائية لهذا الحساب فوراً لحمايته.';
+      for (const q of account.summary.quests) {
+        if (q.status === 'running') q.status = 'available';
+      }
+      closeVoiceWebSocket(account.voice, true);
+      closeGatewayHandle(account.gw, true);
+      addLog(
+        session,
+        'bot',
+        `تم إيقاف حساب (${account.summary.username}) تلقائياً بعد رفض الجلسة (401) لمنع التكرار أو التقييد.`,
+        'error'
+      );
+      syncAccountsArray(session);
+      return res;
+    }
 
     if (res.status === 429) {
       let retrySec = 15;
@@ -670,7 +693,7 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
     const rawRot = prefs.statusRotator;
     session.state.statusRotator = {
       enabled: Boolean(rawRot.enabled),
-      intervalSeconds: Math.max(20, Math.min(3600, Math.round(Number(rawRot.intervalSeconds) || 60))),
+      intervalSeconds: Math.max(300, Math.min(3600, Math.round(Number(rawRot.intervalSeconds) || 600))),
       currentIndex: Math.max(0, Math.round(Number(rawRot.currentIndex) || 0)),
       lastRotatedAt: typeof rawRot.lastRotatedAt === 'string' ? rawRot.lastRotatedAt : null,
       items: Array.isArray(rawRot.items)
@@ -714,9 +737,8 @@ function hydrateSessionPreferencesFromDisk(session: ServerSession, ownerKey: str
   if (typeof prefs.safeQuestMode === 'boolean') {
     session.state.safeQuestMode = prefs.safeQuestMode;
   }
-  if (typeof prefs.autoSolveNewQuests === 'boolean') {
-    session.state.autoSolveNewQuests = prefs.autoSolveNewQuests;
-  }
+  session.state.autoSolveNewQuests = false;
+  session.state.nextAutoQuestScanAt = null;
   if (typeof prefs.includeDesktopPlayInAutoSolve === 'boolean') {
     session.state.includeDesktopPlayInAutoSolve = prefs.includeDesktopPlayInAutoSolve;
   }
@@ -1861,7 +1883,7 @@ function connectAccountGateway(
   account: AccountRuntime,
   useResume = true
 ) {
-  const shouldForceFreshIdentify = account.gw.consecutiveFailures >= 2;
+  const shouldForceFreshIdentify = account.gw.consecutiveFailures >= 4;
   const effectiveResume = useResume && !shouldForceFreshIdentify;
   closeGatewayHandle(account.gw, !effectiveResume);
   account.gw.intentionalClose = false;
@@ -2117,22 +2139,8 @@ function connectAccountGateway(
         );
       }
 
-      // Immediately re-assert Damnit 24/7 Online + Presence via Gateway OP 3 if phone/desktop Discord connects or disconnects (never call REST PATCH from background)
-      if (
-        payload.op === 0 &&
-        (payload.t === 'SESSIONS_REPLACE' || payload.t === 'USER_SETTINGS_UPDATE') &&
-        getEffectiveAccountPresence(session, account.id).keepAlive247 !== false
-      ) {
-        if (account.presenceResyncTimer) {
-          clearTimeout(account.presenceResyncTimer);
-        }
-        account.presenceResyncTimer = setTimeout(() => {
-          account.presenceResyncTimer = null;
-          if (account.summary.gatewayStatus === 'ready' && getEffectiveAccountPresence(session, account.id).keepAlive247 !== false) {
-            syncAccountPresence(session, account);
-          }
-        }, 1800);
-      }
+      // Respect the user's real phone/desktop Discord client instead of fighting SESSIONS_REPLACE with OP 3 spam
+      // (Fighting the user's live client from a cloud IP triggers compromised-account logout checks.)
 
       if (payload.op === 0 && payload.t === 'GUILD_CREATE' && payload.d && typeof payload.d === 'object') {
         const info = extractGuildInfoFromGateway(payload.d as Record<string, unknown>);
@@ -2204,15 +2212,15 @@ function connectAccountGateway(
     }
     syncAccountsArray(session);
 
-    // Always auto-reconnect account Gateways 24/7 regardless of voice settings
-    if (session.accounts.has(account.id)) {
+    // Auto-reconnect account Gateways gently with conservative backoff (avoid rapid IDENTIFY spam)
+    if (session.accounts.has(account.id) && code !== 4004) {
       const delayMs = Math.min(
-        25_000,
-        Math.round(1800 * Math.pow(1.35, Math.min(5, account.gw.consecutiveFailures - 1)))
+        90_000,
+        Math.round(5000 * Math.pow(1.65, Math.min(6, account.gw.consecutiveFailures - 1)))
       );
       if (account.gw.reconnectTimer) clearTimeout(account.gw.reconnectTimer);
       account.gw.reconnectTimer = setTimeout(() => {
-        if (session.accounts.has(account.id)) {
+        if (session.accounts.has(account.id) && account.gw.lastCloseCode !== 4004) {
           connectAccountGateway(session, account, true);
         }
       }, delayMs);
@@ -2590,28 +2598,17 @@ async function enrollQuestOnDiscord(
   if (Date.now() < account.rateLimitedUntilMs) return false;
 
   try {
-    const sendEnroll = async (base: string, body: Record<string, unknown>, useDesktop = false) => {
-      const extraHeaders = useDesktop ? await buildDiscordDesktopQuestHeaders(account.token) : undefined;
-      return discordUserRestFetch(
-        session,
-        account,
-        `${base}/quests/${quest.id}/enroll`,
-        {
-          method: 'POST',
-          ...(extraHeaders ? { headers: extraHeaders } : {}),
-          body: JSON.stringify(body),
-        },
-        'التسجيل في مهمة'
-      );
-    };
-
-    let res = await sendEnroll(DISCORD_API_V9, { location: 11, is_targeted: false, metadata_raw: null });
-    if (res.status === 400 || res.status === 404) {
-      res = await sendEnroll(DISCORD_API_V9, { location: 11, is_targeted: false });
-    }
-    if (res.status === 400 || res.status === 404 || res.status === 401 || res.status === 403) {
-      res = await sendEnroll(DISCORD_API_V10, { location: 11, is_targeted: false }, true);
-    }
+    // Send a single consistent request (no multi-endpoint / UA-switching retry storms)
+    const res = await discordUserRestFetch(
+      session,
+      account,
+      `${DISCORD_API_V9}/quests/${quest.id}/enroll`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ location: 11, is_targeted: false, metadata_raw: null }),
+      },
+      'التسجيل في مهمة'
+    );
 
     if (res.ok) {
       quest.enrolled = true;
@@ -2626,6 +2623,11 @@ async function enrollQuestOnDiscord(
       );
       return true;
     }
+    if (res.status === 401) {
+      quest.status = 'available';
+      quest.lastError = 'تم إيقاف الحساب لحمايته (HTTP 401).';
+      return false;
+    }
     if (res.status === 429) {
       quest.lastError = 'فترة تهدئة لحماية الحساب';
       return false;
@@ -2634,10 +2636,10 @@ async function enrollQuestOnDiscord(
     const formattedErr = formatDiscordQuestRejection(res.status, errText, quest.type);
     quest.lastError = formattedErr;
     account.lastQuestErrorById.set(quest.id, formattedErr);
-    if (res.status === 401 || res.status === 403 || res.status === 400) {
+    if (res.status === 403 || res.status === 400 || res.status === 404) {
       quest.status = 'available';
-      account.questCooldownUntilMs.set(quest.id, Date.now() + 8 * 60_000);
-      account.nextAutoQueueAt = session.state.safeQuestMode ? Date.now() + 2000 : 0;
+      account.questCooldownUntilMs.set(quest.id, Date.now() + 15 * 60_000);
+      account.nextAutoQueueAt = 0;
     }
     addLog(
       session,
@@ -2658,12 +2660,12 @@ function scheduleNextQuestTick(
 ) {
   const isVideo =
     quest.type === 'WATCH_VIDEO' || quest.type === 'WATCH_VIDEO_ON_MOBILE';
-  // Conservative Discord Desktop intervals (~26-31s for Play/Stream, ~4.8-6.8s for Video)
-  const baseMs = isVideo ? 4800 : 25_500;
+  // Calm anti-spam intervals (~32-40s for Play/Stream, ~8.5-11.5s for Video)
+  const baseMs = isVideo ? 8500 : 32_000;
   const jitterMs = isVideo
-    ? Math.floor(Math.random() * 1900)
-    : Math.floor(Math.random() * 5200);
-  const safeExtra = session.state.safeQuestMode ? 1800 : 0;
+    ? Math.floor(Math.random() * 3000)
+    : Math.floor(Math.random() * 8000);
+  const safeExtra = session.state.safeQuestMode ? 4000 : 0;
   account.nextQuestTickAt.set(quest.id, Date.now() + baseMs + jitterMs + safeExtra);
 }
 
@@ -2719,20 +2721,10 @@ async function sendRealQuestTick(
     if (isVideo) {
       const step = session.state.safeQuestMode ? 5 : 6;
       const nextTimestamp = Math.min(quest.targetSeconds, quest.progressSeconds + step);
+      // Single clean request (no v9/v10 retry burst)
       resp = await postQuestEndpoint(DISCORD_API_V9, 'video-progress', {
         timestamp: nextTimestamp,
       });
-      if (resp.status === 400 || resp.status === 404) {
-        const conservativeTs = Math.min(quest.targetSeconds, quest.progressSeconds + 3);
-        resp = await postQuestEndpoint(DISCORD_API_V9, 'video-progress', {
-          timestamp: conservativeTs,
-        });
-      }
-      if (resp.status === 400 || resp.status === 404) {
-        resp = await postQuestEndpoint(DISCORD_API_V10, 'video-progress', {
-          timestamp: Math.min(quest.targetSeconds, quest.progressSeconds + 3),
-        });
-      }
     } else if (quest.type === 'STREAM_ON_DESKTOP') {
       const accVoice = session.state.accountVoiceConfigs[account.id];
       const streamGuildId =
@@ -2749,69 +2741,19 @@ async function sendRealQuestTick(
           ? `guild:${streamGuildId}:${streamChannelId}:${account.id}`
           : `call:${account.id}:1`;
 
-      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
-      resp = await postQuestEndpoint(
-        DISCORD_API_V9,
-        'heartbeat',
-        { stream_key: streamKey, terminal: false },
-        desktopHeaders
-      );
-      if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 404) {
-        resp = await postQuestEndpoint(
-          DISCORD_API_V9,
-          'heartbeat',
-          { stream_key: `call:${account.id}:1`, terminal: false },
-          desktopHeaders
-        );
-      }
-      if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 404) {
-        resp = await postQuestEndpoint(DISCORD_API_V10, 'heartbeat', {
-          stream_key: streamKey,
-          terminal: false,
-        });
-      }
+      // Single consistent request using unified browser fingerprint (no UA switching)
+      resp = await postQuestEndpoint(DISCORD_API_V9, 'heartbeat', {
+        stream_key: streamKey,
+        terminal: false,
+      });
     } else if (quest.type === 'PLAY_ON_DESKTOP' || quest.type === 'ACHIEVEMENT_IN_GAME') {
-      // Ensure Discord Gateway presence advertises the quest game while solving desktop quests
-      syncAccountPresence(session, account);
-      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
       const hasValidAppId = Boolean(quest.applicationId && validateSnowflake(quest.applicationId));
-
-      const candidateBodies: Array<{ base: string; body: Record<string, unknown>; desktop: boolean }> = [];
-      if (hasValidAppId) {
-        candidateBodies.push(
-          { base: DISCORD_API_V9, body: { application_id: quest.applicationId, terminal: false }, desktop: true },
-          { base: DISCORD_API_V10, body: { application_id: quest.applicationId, terminal: false }, desktop: true }
-        );
-      }
-      candidateBodies.push(
-        { base: DISCORD_API_V9, body: { stream_key: `call:${account.id}:1`, terminal: false }, desktop: true },
-        {
-          base: DISCORD_API_V9,
-          body: hasValidAppId
-            ? { stream_key: `call:${account.id}:1`, application_id: quest.applicationId, terminal: false }
-            : { stream_key: `call:${account.id}:1`, terminal: false },
-          desktop: false,
-        }
-      );
-
-      resp = await postQuestEndpoint(
-        candidateBodies[0].base,
-        'heartbeat',
-        candidateBodies[0].body,
-        candidateBodies[0].desktop ? desktopHeaders : undefined
-      );
-      for (let idx = 1; idx < candidateBodies.length; idx += 1) {
-        if (resp.ok || resp.status === 429) break;
-        const cand = candidateBodies[idx];
-        resp = await postQuestEndpoint(
-          cand.base,
-          'heartbeat',
-          cand.body,
-          cand.desktop ? desktopHeaders : undefined
-        );
-      }
+      const body = hasValidAppId
+        ? { application_id: quest.applicationId, terminal: false }
+        : { stream_key: `call:${account.id}:1`, terminal: false };
+      resp = await postQuestEndpoint(DISCORD_API_V9, 'heartbeat', body);
     } else {
-      // PLAY_ACTIVITY / ACHIEVEMENT_IN_ACTIVITY (Embedded Activities inside Discord)
+      // PLAY_ACTIVITY / ACHIEVEMENT_IN_ACTIVITY (single clean request, no fallback storm)
       const accVoice = session.state.accountVoiceConfigs[account.id];
       const activeGuildId =
         accVoice?.enabled && validateSnowflake(accVoice.guildId)
@@ -2821,65 +2763,37 @@ async function sendRealQuestTick(
         accVoice?.enabled && validateSnowflake(accVoice.channelId)
           ? accVoice.channelId
           : session.state.voiceConfig.channelId;
-      const hasValidAppId = Boolean(quest.applicationId && validateSnowflake(quest.applicationId));
-      const desktopHeaders = await buildDiscordDesktopQuestHeaders(account.token);
+      const streamKey =
+        validateSnowflake(activeGuildId) && validateSnowflake(activeChannelId)
+          ? `guild:${activeGuildId}:${activeChannelId}:${account.id}`
+          : `call:${account.id}:1`;
 
-      const candidates: Array<{ base: string; body: Record<string, unknown>; desktop: boolean }> = [
-        { base: DISCORD_API_V9, body: { stream_key: `call:${account.id}:1`, terminal: false }, desktop: false },
-        { base: DISCORD_API_V9, body: { stream_key: `call:${account.id}:1`, terminal: false }, desktop: true },
-      ];
-      if (validateSnowflake(activeGuildId) && validateSnowflake(activeChannelId)) {
-        candidates.push({
-          base: DISCORD_API_V9,
-          body: { stream_key: `guild:${activeGuildId}:${activeChannelId}:${account.id}`, terminal: false },
-          desktop: false,
-        });
-      }
-      if (hasValidAppId) {
-        candidates.push({
-          base: DISCORD_API_V9,
-          body: { application_id: quest.applicationId, terminal: false },
-          desktop: true,
-        });
-      }
-      candidates.push({
-        base: DISCORD_API_V10,
-        body: { stream_key: `call:${account.id}:1`, terminal: false },
-        desktop: true,
+      resp = await postQuestEndpoint(DISCORD_API_V9, 'heartbeat', {
+        stream_key: streamKey,
+        terminal: false,
       });
-
-      resp = await postQuestEndpoint(
-        candidates[0].base,
-        'heartbeat',
-        candidates[0].body,
-        candidates[0].desktop ? desktopHeaders : undefined
-      );
-      for (let idx = 1; idx < candidates.length; idx += 1) {
-        if (resp.ok || resp.status === 429) break;
-        const cand = candidates[idx];
-        resp = await postQuestEndpoint(
-          cand.base,
-          'heartbeat',
-          cand.body,
-          cand.desktop ? desktopHeaders : undefined
-        );
-      }
     }
 
     if (resp.status === 429) {
-      account.nextQuestTickAt.set(quest.id, account.rateLimitedUntilMs + 1500);
+      account.nextQuestTickAt.set(quest.id, account.rateLimitedUntilMs + 5000);
       return;
     }
 
-    if (resp.status === 401 || resp.status === 403) {
+    if (resp.status === 401) {
+      quest.status = 'available';
+      quest.lastError = 'تم إيقاف الحساب لحمايته بعد رفض الجلسة (HTTP 401).';
+      syncAccountsArray(session);
+      return;
+    }
+
+    if (resp.status === 403) {
       const errBody = await resp.text().catch(() => '');
       const formattedErr = formatDiscordQuestRejection(resp.status, errBody, quest.type);
       quest.status = 'available';
       quest.lastError = formattedErr;
       account.lastQuestErrorById.set(quest.id, formattedErr);
-      account.questCooldownUntilMs.set(quest.id, Date.now() + 8 * 60_000);
-      // Immediately advance safe queue to another eligible quest (e.g. Video / Activity) instead of deadlocking
-      account.nextAutoQueueAt = session.state.safeQuestMode ? Date.now() + 2000 : 0;
+      account.questCooldownUntilMs.set(quest.id, Date.now() + 15 * 60_000);
+      account.nextAutoQueueAt = 0;
       addLog(
         session,
         'quests',
@@ -2887,7 +2801,6 @@ async function sendRealQuestTick(
         'warning'
       );
       syncAccountsArray(session);
-      syncAccountPresence(session, account);
       return;
     }
 
@@ -2899,7 +2812,7 @@ async function sendRealQuestTick(
       if (resp.status === 400 || resp.status === 404) {
         quest.status = 'available';
         account.questCooldownUntilMs.set(quest.id, Date.now() + 5 * 60_000);
-        account.nextAutoQueueAt = session.state.safeQuestMode ? Date.now() + 2000 : 0;
+        account.nextAutoQueueAt = 0;
       }
       addLog(
         session,
@@ -2982,10 +2895,7 @@ async function sendRealQuestTick(
       syncAccountsArray(session);
       syncAccountPresence(session, account);
 
-      // In safeQuestMode, wait 6-9 seconds before queueing next active quest
-      if (session.state.safeQuestMode) {
-        account.nextAutoQueueAt = Date.now() + 6000 + Math.floor(Math.random() * 3500);
-      }
+      account.nextAutoQueueAt = 0;
     } else {
       syncAccountsArray(session);
     }
@@ -3565,77 +3475,11 @@ async function getDetectableGames(): Promise<DetectableGame[]> {
 
 async function autoScanAndSolveAccountQuests(
   session: ServerSession,
-  account: AccountRuntime
+  _account: AccountRuntime
 ) {
-  if (account.questScanInFlight || Date.now() < account.rateLimitedUntilMs) {
-    return;
-  }
-  account.questScanInFlight = true;
-  try {
-    const prevIds = new Set(account.summary.quests.map((q) => q.id));
-    const quests = await fetchRealQuests(session, account);
-    session.state.lastAutoQuestScanAt = new Date().toISOString();
-    session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
-
-    const includeDesktop = Boolean(session.state.includeDesktopPlayInAutoSolve);
-    const cooldownIds = getActiveQuestCooldownIds(account);
-    const eligibleQuests = quests.filter(
-      (q) => isQuestAutoSolveEligible(q.type, includeDesktop) && !cooldownIds.has(q.id)
-    );
-    const newQuests = eligibleQuests.filter((q) => !prevIds.has(q.id) && q.status === 'available');
-    const availableQuests = eligibleQuests.filter((q) => q.status === 'available');
-    const runningQuests = eligibleQuests.filter((q) => q.status === 'running');
-
-    if (
-      session.state.autoSolveNewQuests &&
-      availableQuests.length > 0 &&
-      (!session.state.safeQuestMode || runningQuests.length === 0)
-    ) {
-      account.summary.quests = startAllIncompleteQuests(
-        account.summary.quests,
-        session.state.safeQuestMode,
-        includeDesktop,
-        cooldownIds
-      );
-      syncAccountsArray(session);
-      syncAccountPresence(session, account);
-
-      const startedList = account.summary.quests.filter((q) => q.status === 'running');
-      for (const q of startedList) {
-        if (!account.nextQuestTickAt.has(q.id) || (account.nextQuestTickAt.get(q.id) ?? 0) === 0) {
-          account.nextQuestTickAt.set(q.id, 0);
-          void sendRealQuestTick(session, account, q);
-        }
-      }
-
-      if (newQuests.length > 0) {
-        addLog(
-          session,
-          'quests',
-          `رصد الفحص التلقائي (${newQuests.length}) مهمة جديدة على (${account.summary.username}) وبدأ حلّها تلقائياً!`,
-          'success'
-        );
-        void dispatchWebhookAlert(
-          session,
-          'newQuest',
-          `رصد ${newQuests.length} مهمة ديسكورد جديدة`,
-          `تم رصد المهام الجديدة على حساب **${account.summary.username}**: ${newQuests.map((q) => q.title).join('، ')}`,
-          0x3b82f6
-        );
-      } else {
-        addLog(
-          session,
-          'quests',
-          `بدأ الحل التلقائي للمهام المتاحة على (${account.summary.username}).`,
-          'info'
-        );
-      }
-    }
-  } catch {
-    // Keep silent on transient auto-scan failures
-  } finally {
-    account.questScanInFlight = false;
-  }
+  // Automatic background quest scanning & auto-solving permanently disabled (manual-only mode).
+  session.state.autoSolveNewQuests = false;
+  session.state.nextAutoQuestScanAt = null;
 }
 
 async function connectDiscordAccountToSession(
@@ -3765,12 +3609,11 @@ async function connectDiscordAccountToSession(
     syncAccountsArray(session);
     connectAccountGateway(session, runtime, false);
 
-    // Gentle pacing before initial REST sync so Discord never flags rapid cloud bursts
-    await new Promise((r) => setTimeout(r, options?.silentLog ? 350 : 650));
-
-    try {
-      const quests = await fetchRealQuests(session, runtime);
-      if (!options?.silentLog) {
+    // Manual-only mode: fetch quests only on explicit user connect, never on silent background vault restore
+    if (!options?.silentLog) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        const quests = await fetchRealQuests(session, runtime);
         const incompleteCount = quests.filter((q) => q.status !== 'completed').length;
         const completedCount = quests.filter((q) => q.status === 'completed').length;
         addLog(
@@ -3779,9 +3622,7 @@ async function connectDiscordAccountToSession(
           `تم ربط حساب (${user.username}) وجلب ${quests.length} مهمة نشطة (${incompleteCount} غير منجزة · ${completedCount} منجزة).`,
           'success'
         );
-      }
-    } catch (err) {
-      if (!options?.silentLog) {
+      } catch (err) {
         addLog(
           session,
           'quests',
@@ -4149,24 +3990,14 @@ setInterval(() => {
           (account.summary.voiceStreamDurationSeconds ?? 0) + 1;
       }
 
-      // Staggered Safe Auto Quest Watcher & Solver (~35s-42s per account so multiple accounts never burst together)
-      if (session.state.autoSolveNewQuests) {
-        const staggerMs = 35_000 + Math.min(idx, 6) * 3000;
-        const nextScanAt = account.lastQuestsFetchMs + staggerMs;
-        if (nextScanAt < earliestNextScan) {
-          earliestNextScan = nextScanAt;
-        }
-        if (!account.questScanInFlight && now >= nextScanAt) {
-          void autoScanAndSolveAccountQuests(session, account);
-        }
-      }
+      // Automatic background quest scanning permanently removed (manual-only mode).
 
-      // Voice AFK Watchdog: ensure accounts expected inside a voice room NEVER silently drop out (every 20s)
+      // Calm Voice AFK Watchdog (check every 90s; cycle OP 4 null->rejoin at most once every 10 minutes)
       if (
         account.summary.gatewayStatus === 'ready' &&
         account.voice.expectedGuildId &&
         account.voice.expectedChannelId &&
-        now - account.voice.lastVerifyAt >= 20_000
+        now - account.voice.lastVerifyAt >= 90_000
       ) {
         account.voice.lastVerifyAt = now;
         if (
@@ -4181,10 +4012,9 @@ setInterval(() => {
             : 0;
           if (
             sameChannelButNoWs &&
-            disconnectedDuration >= 25_000 &&
-            now - account.voice.voiceRejoinCycleAt >= 30_000
+            disconnectedDuration >= 180_000 &&
+            now - account.voice.voiceRejoinCycleAt >= 600_000
           ) {
-            // Gateway thinks user is still in same room while Voice WS is dead -> cycle OP 4 null -> rejoin
             account.voice.voiceRejoinCycleAt = now;
             sendGatewayPayload(account.gw, 4, {
               guild_id: account.voice.expectedGuildId,
@@ -4197,21 +4027,18 @@ setInterval(() => {
                 account.voice.lastJoinSignature = '';
                 syncVoiceAndStreamGateway(session);
               }
-            }, 700);
-          } else {
+            }, 1500);
+          } else if (!sameChannelButNoWs) {
             account.voice.lastJoinSignature = '';
             syncVoiceAndStreamGateway(session);
           }
         }
       }
 
-      // Scheduled Presence Window Transition Check + 24/7 Dual Online Keep-Alive Rebroadcast via Gateway OP 3 (every 45s)
+      // Only send Gateway OP 3 when the scheduled presence signature actually changes (no 45s keep-alive spam!)
       if (account.summary.gatewayStatus === 'ready') {
         const effPresence = getEffectiveAccountPresence(session, account.id);
         const nextSig = computePresenceSignature(session, account, now);
-        const keepAliveDue =
-          (effPresence.active || effPresence.keepAlive247 !== false) &&
-          now - account.gw.lastPresenceKeepAliveAt >= 45_000;
 
         if (nextSig !== account.lastPresenceSignature) {
           syncAccountPresence(session, account);
@@ -4233,55 +4060,25 @@ setInterval(() => {
               );
             }
           }
-        } else if (keepAliveDue) {
-          syncAccountPresence(session, account);
         }
       }
 
       const runningQuests = account.summary.quests.filter((q) => q.status === 'running');
 
-      // Sequential anti-ban auto-queue progression
-      if (
-        session.state.safeQuestMode &&
-        runningQuests.length === 0 &&
-        account.nextAutoQueueAt > 0 &&
-        now >= account.nextAutoQueueAt
-      ) {
-        account.nextAutoQueueAt = 0;
-        const cooldownIds = getActiveQuestCooldownIds(account, now);
-        const nextAvail = pickNextEligibleAutoQuest(
-          account.summary.quests,
-          includeDesktop,
-          cooldownIds
-        );
-        if (nextAvail) {
-          nextAvail.status = 'running';
-          nextAvail.lastError = null;
-          syncAccountPresence(session, account);
-          account.nextQuestTickAt.set(nextAvail.id, 0);
-          addLog(
-            session,
-            'quests',
-            `بدأت المهمة التالية في الطابور الآمن: «${nextAvail.title}» (${account.summary.username}).`,
-            'info'
-          );
-        }
-      }
+      // Manual-only mode: never auto-chain into another quest without an explicit user click.
+      account.nextAutoQueueAt = 0;
 
       for (const quest of runningQuests) {
         const nextAt = account.nextQuestTickAt.get(quest.id) ?? 0;
         if (now >= nextAt) {
-          account.nextQuestTickAt.set(quest.id, now + 35_000); // guard against concurrent overlap
+          account.nextQuestTickAt.set(quest.id, now + 60_000); // guard against concurrent overlap
           void sendRealQuestTick(session, account, quest);
         }
       }
     }
 
-    if (session.state.autoSolveNewQuests && Number.isFinite(earliestNextScan)) {
-      session.state.nextAutoQuestScanAt = new Date(Math.max(now, earliestNextScan)).toISOString();
-    } else if (!session.state.autoSolveNewQuests) {
-      session.state.nextAutoQuestScanAt = null;
-    }
+    session.state.autoSolveNewQuests = false;
+    session.state.nextAutoQuestScanAt = null;
 
     if (session.state.voiceSession.connected) {
       const activeWatchers = session.state.voiceConfig.watchStreamAccountIds.filter(
@@ -4614,12 +4411,8 @@ async function startServer() {
     if (typeof body.safeQuestMode === 'boolean') {
       session.state.safeQuestMode = body.safeQuestMode;
     }
-    if (typeof body.autoSolveNewQuests === 'boolean') {
-      session.state.autoSolveNewQuests = body.autoSolveNewQuests;
-      session.state.nextAutoQuestScanAt = body.autoSolveNewQuests
-        ? new Date(Date.now() + 30_000).toISOString()
-        : null;
-    }
+    session.state.autoSolveNewQuests = false;
+    session.state.nextAutoQuestScanAt = null;
     if (typeof body.includeDesktopPlayInAutoSolve === 'boolean') {
       session.state.includeDesktopPlayInAutoSolve = body.includeDesktopPlayInAutoSolve;
     }
@@ -4694,7 +4487,7 @@ async function startServer() {
       const rawRot = body.statusRotator as Partial<StatusRotatorConfig>;
       session.state.statusRotator = {
         enabled: Boolean(rawRot.enabled),
-        intervalSeconds: Math.max(20, Math.min(3600, Math.round(Number(rawRot.intervalSeconds) || 60))),
+        intervalSeconds: Math.max(300, Math.min(3600, Math.round(Number(rawRot.intervalSeconds) || 600))),
         currentIndex: Math.max(0, Math.round(Number(rawRot.currentIndex) || 0)),
         lastRotatedAt: typeof rawRot.lastRotatedAt === 'string' ? rawRot.lastRotatedAt : null,
         items: Array.isArray(rawRot.items)
@@ -4875,7 +4668,8 @@ async function startServer() {
           targetSession.state.presence = { ...currentSession.state.presence };
           targetSession.state.voiceSession.connected = currentSession.state.voiceSession.connected;
           targetSession.state.safeQuestMode = currentSession.state.safeQuestMode;
-          targetSession.state.autoSolveNewQuests = currentSession.state.autoSolveNewQuests;
+          targetSession.state.autoSolveNewQuests = false;
+          targetSession.state.nextAutoQuestScanAt = null;
           persistSessionPreferences(targetSession);
         }
         currentSession.accounts.clear();
@@ -6520,53 +6314,21 @@ async function startServer() {
   app.post('/api/quests/include-desktop-play', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
     session.state.includeDesktopPlayInAutoSolve = Boolean(req.body?.includeDesktopPlayInAutoSolve);
+    session.state.autoSolveNewQuests = false;
+    session.state.nextAutoQuestScanAt = null;
     persistSessionPreferences(session);
-
-    if (session.state.autoSolveNewQuests && session.accounts.size > 0) {
-      await Promise.allSettled(
-        Array.from(session.accounts.values()).map((acc) =>
-          autoScanAndSolveAccountQuests(session, acc)
-        )
-      );
-      syncAccountsArray(session);
-    }
-
-    addLog(
-      session,
-      'quests',
-      session.state.includeDesktopPlayInAutoSolve
-        ? 'تم تضمين مهام لعب الكمبيوتر (15 دقيقة) في الحل التلقائي مع ألعاب داخل ديسكورد والفيديو.'
-        : 'التركيز التلقائي الآن على ألعاب وأنشطة داخل ديسكورد والفيديو والبث (ويمكن تشغيل مهام الكمبيوتر يدوياً).',
-      'info'
-    );
     res.json({ state: session.state });
   });
 
   app.post('/api/quests/auto-solve', requireSession, async (req: AuthedRequest, res) => {
     const session = req.engineSession!;
-    session.state.autoSolveNewQuests = Boolean(req.body?.autoSolveNewQuests);
-    if (!session.state.autoSolveNewQuests) {
-      session.state.nextAutoQuestScanAt = null;
-    } else {
-      session.state.nextAutoQuestScanAt = new Date(Date.now() + 30_000).toISOString();
-    }
+    session.state.autoSolveNewQuests = false;
+    session.state.nextAutoQuestScanAt = null;
     persistSessionPreferences(session);
-
-    if (session.state.autoSolveNewQuests && session.accounts.size > 0) {
-      await Promise.allSettled(
-        Array.from(session.accounts.values()).map((acc) =>
-          autoScanAndSolveAccountQuests(session, acc)
-        )
-      );
-      syncAccountsArray(session);
-    }
-
     addLog(
       session,
       'quests',
-      session.state.autoSolveNewQuests
-        ? 'تم تفعيل الحل التلقائي الفوري للمهام (ألعاب وأنشطة داخل ديسكورد، الفيديو، والبث كل 30 ثانية).'
-        : 'تم إيقاف الفحص التلقائي كل 30 ثانية.',
+      'تم إلغاء الرصد والبحث التلقائي للمهام بالكامل — اضغط على المهمة التي تريدها لتشغيلها يدوياً.',
       'info'
     );
     res.json({ state: session.state });
@@ -8763,7 +8525,7 @@ async function startServer() {
 
     session.state.statusRotator = {
       enabled: Boolean(body.enabled) && cleanItems.length > 0,
-      intervalSeconds: Math.max(20, Math.min(3600, Math.round(Number(body.intervalSeconds) || 60))),
+      intervalSeconds: Math.max(300, Math.min(3600, Math.round(Number(body.intervalSeconds) || 600))),
       currentIndex: 0,
       lastRotatedAt: null,
       items: cleanItems,

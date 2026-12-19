@@ -74,11 +74,11 @@ import {
   saveUploadedMediaToDisk,
 } from '../../server/workspaceStore';
 
-test('initial state starts empty, safeQuestMode & autoSolveNewQuests enabled, simultaneous presence mode default, and 5 presence slots ready', () => {
+test('initial state starts empty, safeQuestMode enabled & autoSolveNewQuests opt-in, simultaneous presence mode default, and 5 presence slots ready', () => {
   const initial = createInitialEngineState();
   assert.equal(initial.accounts.length, 0);
   assert.equal(initial.safeQuestMode, true);
-  assert.equal(initial.autoSolveNewQuests, true);
+  assert.equal(initial.autoSolveNewQuests, false);
   assert.equal(initial.presence.scheduleMode, 'simultaneous');
   assert.equal(initial.presence.activities.length, 5);
 });

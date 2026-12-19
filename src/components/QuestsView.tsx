@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   KeyRound,
   Pause,
   Play,
@@ -11,7 +10,6 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Sparkles,
   Users,
   Zap,
 } from 'lucide-react';
@@ -83,32 +81,11 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [togglingAuto, setTogglingAuto] = useState(false);
   const [startingAccountAll, setStartingAccountAll] = useState(false);
   const [startingAllAccounts, setStartingAllAccounts] = useState(false);
-  const [countdownSec, setCountdownSec] = useState<number | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [query, setQuery] = useState('');
-
-  useEffect(() => {
-    if (!autoSolveNewQuests || !nextAutoQuestScanAt) {
-      setCountdownSec(null);
-      return;
-    }
-    const update = () => {
-      const targetMs = Date.parse(nextAutoQuestScanAt);
-      if (!Number.isFinite(targetMs)) {
-        setCountdownSec(null);
-        return;
-      }
-      const diff = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
-      setCountdownSec(diff);
-    };
-    update();
-    const timer = setInterval(update, 1000);
-    return () => clearInterval(timer);
-  }, [autoSolveNewQuests, nextAutoQuestScanAt]);
 
   const quests = useMemo(
     () => selectedAccount?.quests ?? [],
@@ -384,7 +361,7 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-zinc-200">
             <ShieldCheck className="h-3.5 w-3.5 text-white shrink-0" aria-hidden="true" />
             <span>
-              درع منع الليميت مفعّل · طابور طلبات آمن وبصمة عميل موحدة لمنع تسجيل الخروج المفاجئ
+              وضع يدوي بالكامل · بدون أي بحث تلقائي في الخلفية أو انتقال تلقائي لمهام أخرى، وطلب واحد موحّد مع توقف فوري عند أي 401
             </span>
           </div>
           <span className="font-mono-tabular text-zinc-400">
@@ -479,92 +456,37 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
         </div>
       </section>
 
-      {/* 1-Click Auto-Activate Any New Quest (Play Quests Excluded & Hidden) */}
-      <section className="rounded-xl bg-[#0A0A0A] border border-white/30 px-4 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      {/* Manual-Only Mode Notice */}
+      <section
+        data-testid="manual-only-quests-banner"
+        className="rounded-xl bg-[#0A0A0A] border border-white/20 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+      >
         <div className="flex items-start sm:items-center gap-3">
-          <span
-            className={`flex h-10 w-10 items-center justify-center rounded-lg border shrink-0 ${
-              autoSolveNewQuests
-                ? 'bg-white border-white text-black'
-                : 'bg-white/15 border-white/35 text-white'
-            }`}
-          >
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white shrink-0">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
             <p className="text-xs sm:text-sm font-bold text-white">
-              زر التفعيل التلقائي الفوري لأي كويست ينزل
+              الوضع اليدوي فقط — تم إلغاء الرصد والبحث التلقائي
             </p>
-            <p className="text-[11px] text-zinc-400 mt-0.5 flex flex-wrap items-center gap-2">
-              {autoSolveNewQuests ? (
-                <>
-                  <span className="inline-flex items-center gap-1 text-white font-semibold">
-                    <Clock className="h-3 w-3" aria-hidden="true" />
-                    مفعّل ·{' '}
-                    {countdownSec !== null
-                      ? `الفحص القادم خلال ${countdownSec} ثانية`
-                      : 'يفحص كل 30 ثانية ويحل فوراً'}
-                  </span>
-                  {lastAutoQuestScanAt && (
-                    <span className="text-zinc-500">
-                      · آخر فحص: {new Date(lastAutoQuestScanAt).toLocaleTimeString('ar-EG')}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span>اضغط الزر لإنجاز ألعاب وأنشطة داخل ديسكورد والفيديو والبث تلقائياً فور ظهورها.</span>
-              )}
-              <span className="text-zinc-500">· يدعم ألعاب شاشة ديسكورد التفاعلية والفيديو والبث.</span>
+            <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
+              لا يقوم الموقع بالبحث في الخلفية أو تشغيل أي مهمة من تلقاء نفسه. اضغط «تحديث المهام» عند الحاجة، ثم اضغط «تشغيل الإنجاز» على المهمة التي تريدها فقط.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="one-click-auto-quests"
-            disabled={togglingAuto}
-            onClick={async () => {
-              setTogglingAuto(true);
-              try {
-                await onToggleAutoSolveQuests(true);
-              } finally {
-                setTogglingAuto(false);
-              }
-            }}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-              autoSolveNewQuests
-                ? 'border border-white/35 bg-white/15 hover:bg-white/25 text-white'
-                : 'bg-white hover:bg-zinc-200 text-black'
-            } disabled:opacity-50`}
-          >
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            {togglingAuto
-              ? 'جاري الفحص والتفعيل...'
-              : autoSolveNewQuests
-                ? 'فحص وتفعيل فوري الآن'
-                : 'تفعيل أي كويست ينزل تلقائياً'}
-          </button>
-
-          {autoSolveNewQuests && (
-            <button
-              type="button"
-              disabled={togglingAuto}
-              onClick={async () => {
-                setTogglingAuto(true);
-                try {
-                  await onToggleAutoSolveQuests(false);
-                } finally {
-                  setTogglingAuto(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-black px-3 py-2.5 text-xs font-medium text-zinc-300 hover:bg-white/5 hover:text-white whitespace-nowrap shrink-0"
-            >
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-              إيقاف
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={() => void handleRefresh()}
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-white hover:bg-zinc-200 px-4 py-2 text-xs font-semibold text-black whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          {refreshing ? 'جاري التحديث...' : 'تحديث المهام يدوياً'}
+        </button>
       </section>
 
       {/* Filter & Safe Anti-Ban Toolbar */}
@@ -621,15 +543,6 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
               تم إخفاء {selectedAccount.expiredHiddenCount} مهمة منتهية
             </span>
           )}
-          <label className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap shrink-0">
-            <input
-              type="checkbox"
-              checked={includeDesktopPlayInAutoSolve}
-              onChange={(e) => void onToggleIncludeDesktopPlay(e.target.checked)}
-              className="h-3.5 w-3.5 accent-white"
-            />
-            <span>تضمين لعب الكمبيوتر (15 د) بالتلقائي</span>
-          </label>
           <label className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-xs font-medium text-white cursor-pointer whitespace-nowrap shrink-0">
             <input
               type="checkbox"
@@ -888,10 +801,10 @@ export const QuestsView: React.FC<QuestsViewProps> = ({
                       : isRunning
                         ? 'يرسل نبضات طبيعية آمنة إلى ديسكورد'
                         : quest.lastError
-                          ? 'انقر إعادة المحاولة أو دع الطابور الآمن يكمل المهام الأخرى'
+                          ? 'انقر إعادة المحاولة يدوياً عند الحاجة'
                           : quest.enrolled
                             ? 'مسجّل وجاهز للتشغيل'
-                            : 'سيتم التسجيل والإنجاز تلقائياً'}
+                            : 'اضغط «تشغيل الإنجاز» للبدء يدوياً'}
                   </span>
 
                   {isCompleted ? (

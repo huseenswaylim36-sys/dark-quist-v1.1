@@ -379,6 +379,23 @@ export const ConnectExportView: React.FC<ConnectExportViewProps> = ({
           <p className="text-xs text-white font-medium">{vaultBanner}</p>
         )}
 
+        {/* Honest Anti-Spam & Tokenless Account Explanation */}
+        <div
+          data-testid="anti-spam-safety-card"
+          className="rounded-lg bg-black border border-white/15 p-4 space-y-2 text-xs leading-relaxed text-zinc-300"
+        >
+          <p className="font-bold text-white flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
+            <span>حماية ضد تسجيل الخروج والسبام — والبديل الرسمي بدون توكن</span>
+          </p>
+          <p>
+            تم إلغاء الرصد والبحث التلقائي للمهام بالكامل، وإيقاف كل الحركات المسببة للسبام في الخلفية: لا يتم إرسال تحديثات حالة كل 45 ثانية، ولا محاربة ديسكورد على هاتفك أو كمبيوترك، ولا إعادة محاولات متكررة، ولا انتقال تلقائي من مهمة لأخرى. المهام تعمل فقط عند الضغط عليها يدوياً، وأي رفض 401 يوقف الحساب فوراً لحمايته.
+          </p>
+          <p className="text-zinc-400">
+            <span className="text-white font-semibold">مهم بخصوص OAuth و«بدون توكن»:</span> ديسكورد لا يوفّر صلاحية OAuth كاملة للتحكم بالحساب الشخصي أو إنجاز الكويستات أو تعديل البروفايل أو دخول الروم الصوتي؛ لذلك أي استخدام لتوكن شخصي من خادم سحابي يبقى تحت رقابة ديسكورد. للعمل 24 ساعة بأمان تام وبدون تسجيل خروج أبداً، استخدم <span className="text-white font-semibold">توكن البوت الرسمي</span> أدناه.
+          </p>
+        </div>
+
         {/* 24/7 Keep-Alive Endpoint + Portable Encrypted .damnit Vault */}
         <div className="pt-3 border-t border-white/10 grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="rounded-lg bg-black border border-white/10 p-3.5 space-y-2">

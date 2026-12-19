@@ -172,8 +172,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   }> = [
     {
       tab: 'quests',
-      title: 'مهام ديسكورد التلقائية',
-      desc: 'متابعة وحل كويستات الألعاب التفاعلية والفيديو والبث بفحص تلقائي كل 30 ثانية.',
+      title: 'مهام ديسكورد (يدوي)',
+      desc: 'تحديث المهام بالضغط فقط وتشغيل كل مهمة يدوياً بدون أي بحث تلقائي في الخلفية.',
       badge: runningQuests > 0 ? `${runningQuests} قيد الإنجاز` : `${totalQuests} مهمة`,
       icon: <ListChecks className="h-4 w-4 text-white" aria-hidden="true" />,
     },
@@ -336,7 +336,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               />
             </div>
             <p className="text-[11px] text-zinc-400 flex items-center justify-between">
-              <span>{autoSolveNewQuests ? 'الفحص كل 30ث نشط' : 'فحص يدوي'}</span>
+              <span>وضع يدوي بالكامل</span>
               <span className="font-mono-tabular">{questsPct}%</span>
             </p>
           </div>

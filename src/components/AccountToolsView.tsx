@@ -147,7 +147,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
   // Status Rotator draft
   const [rotatorDraft, setRotatorDraft] = useState<StatusRotatorConfig>(() => ({
     enabled: statusRotator?.enabled ?? false,
-    intervalSeconds: statusRotator?.intervalSeconds ?? 60,
+    intervalSeconds: Math.max(300, statusRotator?.intervalSeconds ?? 600),
     currentIndex: statusRotator?.currentIndex ?? 0,
     lastRotatedAt: statusRotator?.lastRotatedAt ?? null,
     items: statusRotator?.items?.length
@@ -193,7 +193,7 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
     if (!rotatorDirty && statusRotator) {
       setRotatorDraft({
         enabled: statusRotator.enabled,
-        intervalSeconds: statusRotator.intervalSeconds,
+        intervalSeconds: Math.max(300, statusRotator.intervalSeconds),
         currentIndex: statusRotator.currentIndex,
         lastRotatedAt: statusRotator.lastRotatedAt ?? null,
         items: statusRotator.items.length > 0 ? statusRotator.items : [{ id: 'rot-1', emoji: '🔥', text: 'متصل 24/7' }],
@@ -1510,10 +1510,10 @@ export const AccountToolsView: React.FC<AccountToolsViewProps> = ({
                     }}
                     className="rounded-lg bg-black border border-white/15 px-3 py-1.5 text-xs text-white focus:border-white focus:outline-none"
                   >
-                    <option value={30}>كل 30 ثانية</option>
-                    <option value={60}>كل دقيقة (60 ثانية)</option>
-                    <option value={180}>كل 3 دقائق</option>
-                    <option value={600}>كل 10 دقائق</option>
+                    <option value={300}>كل 5 دقائق (آمن)</option>
+                    <option value={600}>كل 10 دقائق (موصى به)</option>
+                    <option value={1800}>كل 30 دقيقة</option>
+                    <option value={3600}>كل ساعة</option>
                   </select>
                 </label>
 

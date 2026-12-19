@@ -1831,7 +1831,7 @@ export function createInitialEngineState(): AppEngineState {
     accountPresences: {},
     statusRotator: {
       enabled: false,
-      intervalSeconds: 60,
+      intervalSeconds: 600,
       currentIndex: 0,
       lastRotatedAt: null,
       items: [
@@ -1853,7 +1853,7 @@ export function createInitialEngineState(): AppEngineState {
       lastSelfPingAt: null,
     },
     safeQuestMode: true,
-    autoSolveNewQuests: true,
+    autoSolveNewQuests: false,
     includeDesktopPlayInAutoSolve: false,
     lastAutoQuestScanAt: null,
     nextAutoQuestScanAt: null,

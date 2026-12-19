@@ -2075,13 +2075,11 @@ export default function App() {
                 selectedAccount ? (
                   <button
                     type="button"
-                    onClick={() => void handleToggleAutoSolveQuests(true)}
+                    onClick={() => void handleRefreshQuests(selectedAccount.id)}
                     className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                   >
-                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    {engineState.autoSolveNewQuests
-                      ? 'فحص وتفعيل الكويستات فوراً'
-                      : 'تفعيل أي كويست تلقائياً'}
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    تحديث المهام
                   </button>
                 ) : (
                   <button
